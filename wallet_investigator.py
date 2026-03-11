@@ -28,21 +28,17 @@ from web3 import Web3
 load_dotenv()
 
 # ─────────────────────────────────────────────────────────────────
+# SCRIPT DIRECTORY — all output paths resolve relative to this
+# Works correctly whether called directly or imported as a module
+# ─────────────────────────────────────────────────────────────────
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_CHECKPOINT_DIR = os.path.join(_SCRIPT_DIR, "checkpoints")
+
+# ─────────────────────────────────────────────────────────────────
 # CHAIN CONFIG
-# Add RPC URLs to your .env file for each chain you want to use:
-#   ALCHEMY_MAINNET_URL=https://eth-mainnet.g.alchemy.com/v2/YOUR_KEY
-#   BSC_RPC_URL=https://bsc-dataseed.binance.org/
-#   POLYGON_RPC_URL=https://polygon-rpc.com/
-#   ARBITRUM_RPC_URL=https://arb1.arbitrum.io/rpc
-#   BASE_RPC_URL=https://mainnet.base.org
-#   OPTIMISM_RPC_URL=https://mainnet.optimism.io
-#   AVALANCHE_RPC_URL=https://api.avax.network/ext/bc/C/rpc
 # ─────────────────────────────────────────────────────────────────
 
 CHAIN_CONFIG = {
-    # All chains use Etherscan API V2 — single endpoint, single API key.
-    # The chainid parameter routes the request to the correct chain.
-    # Full list of supported chain IDs: https://docs.etherscan.io/etherscan-v2
     "ethereum": {
         "chain_id":      1,
         "native_token":  "ETH",
@@ -87,16 +83,14 @@ CHAIN_CONFIG = {
     },
 }
 
-# Single V2 endpoint — all chains route through here via chainid param
 ETHERSCAN_V2_URL = "https://api.etherscan.io/v2/api"
 
 # ─────────────────────────────────────────────────────────────────
 # KNOWN LABELS DATABASE
-# Extend this as you build intelligence over time
 # ─────────────────────────────────────────────────────────────────
 
 KNOWN_LABELS = {
-    # Centralized Exchanges
+    # ── Centralized Exchanges ─────────────────────────────────────
     "0x28c6c06298d514db089934071355e5743bf21d60": {"label": "Binance Hot Wallet 14",  "category": "cex"},
     "0x21a31ee1afc51d94c2efccaa2092ad1028285549": {"label": "Binance Hot Wallet 20",  "category": "cex"},
     "0xdfd5293d8e347dfe59e90efd55b2956a1343963d": {"label": "Binance Hot Wallet 6",   "category": "cex"},
@@ -158,6 +152,8 @@ KNOWN_LABELS = {
     "0x9008d19f58aabd9ed0d60971565aa8510560ab41": {"label": "CoW Protocol Settlement",     "category": "defi"},
     "0xdef1c0ded9bec7f1a1670819833240f027b25eff": {"label": "0x Exchange Proxy",            "category": "defi"},
     "0xd9aaec86b65d86f6a7b5b1b0c42ffa531710b6ca": {"label": "0x Exchange Proxy V4",        "category": "defi"},
+    "0x40a50cf069e992aa4536211b23f286ef88752187": {"label": "CoW Protocol ETH Flow",        "category": "defi"},
+    "0xba3cb449bd2b4adddbc894d8697f5170800eadec": {"label": "CoW Protocol ETH Flow 2",      "category": "defi"},
 
     # ── Aave ──────────────────────────────────────────────────────
     "0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2": {"label": "Aave V3 Pool",                "category": "defi"},
@@ -189,24 +185,53 @@ KNOWN_LABELS = {
     "0xdac17f958d2ee523a2206206994597c13d831ec7": {"label": "USDT",                        "category": "defi"},
     "0x6b175474e89094c44da98b954eedeac495271d0f": {"label": "DAI",                         "category": "defi"},
 
-    # Bridges
-    "0x40ec5b33f54e0e8a33a975908c5ba1c14e5bbbdf": {"label": "Polygon Bridge",         "category": "bridge"},
-    "0x99c9fc46f92e8a1c0dec1b1747d010903e884be1": {"label": "Optimism Bridge",        "category": "bridge"},
-    "0x3154cf16ccdb4c6d922629664174b904d80f2c35": {"label": "Base Bridge",            "category": "bridge"},
-    "0x5e809a85aa182a9921edd10a4163745bb3e36284": {"label": "Owlto Finance Bridge 2", "category": "bridge"},
-    "0x13b432914a996b0a48695df9b2d701eda45ff264": {"label": "Owlto Finance Bridge 1", "category": "bridge"},
-    "0x1231deb6f5749ef6ce6943a275a1d3e7486f4eae": {"label": "LiFi Diamond",           "category": "bridge"},
-    "0x9af1298993dc1f397f8b6df2d5f7c742b2c13e19": {"label": "Stargate Bridge",        "category": "bridge"},
-    "0x8731d54e9d02c286767d56ac03e8037c07e01e98": {"label": "Stargate Router",        "category": "bridge"},
-    "0xd31a59c85ae9d8edefec411d448f90841571b89c": {"label": "Wormhole Bridge",        "category": "bridge"},
-    "0x3ee18b2214aff97000d974cf647e7c347e8fa585": {"label": "Wormhole Token Bridge",  "category": "bridge"},
-    "0xf70da97812cb96acdf810712aa562db8dfa3dbef": {"label": "Relay Solver",           "category": "bridge"},
+    # ── Bridges ───────────────────────────────────────────────────
+    "0x40ec5b33f54e0e8a33a975908c5ba1c14e5bbbdf": {"label": "Polygon Bridge",              "category": "bridge"},
+    "0x99c9fc46f92e8a1c0dec1b1747d010903e884be1": {"label": "Optimism Bridge",             "category": "bridge"},
+    "0x3154cf16ccdb4c6d922629664174b904d80f2c35": {"label": "Base Bridge",                 "category": "bridge"},
+    "0x5e809a85aa182a9921edd10a4163745bb3e36284": {"label": "Owlto Finance Bridge 2",      "category": "bridge"},
+    "0x13b432914a996b0a48695df9b2d701eda45ff264": {"label": "Owlto Finance Bridge 1",      "category": "bridge"},
+    "0x1231deb6f5749ef6ce6943a275a1d3e7486f4eae": {"label": "LiFi Diamond",                "category": "bridge"},
+    "0x9af1298993dc1f397f8b6df2d5f7c742b2c13e19": {"label": "Stargate Bridge",             "category": "bridge"},
+    "0x8731d54e9d02c286767d56ac03e8037c07e01e98": {"label": "Stargate Router",             "category": "bridge"},
+    "0xd31a59c85ae9d8edefec411d448f90841571b89c": {"label": "Wormhole Bridge",             "category": "bridge"},
+    "0x3ee18b2214aff97000d974cf647e7c347e8fa585": {"label": "Wormhole Token Bridge",       "category": "bridge"},
+    "0xf70da97812cb96acdf810712aa562db8dfa3dbef": {"label": "Relay Solver",                "category": "bridge"},
+    "0x5427fefa711eff984124bfbb1ab6fbf5e3da1820": {"label": "Celer cBridge V2",            "category": "bridge"},
+    "0x32400084c286cf3e17e7b677ea9583e60a000324": {"label": "zkSync Era Diamond Proxy",    "category": "bridge"},
+    "0x150f94b44927f078737562f0fcf3c95c01cc2376": {"label": "Stargate Finance ETH Router 2","category": "bridge"},
+    "0x3a23f943181408eac424116af7b7790c94cb97a5": {"label": "Socket Gateway",               "category": "bridge"},
 
-    # High Risk / Sanctioned
-    "0xd90e2f925da726b50c4ed8d0fb90ad053324f31b": {"label": "Tornado Cash Router",   "category": "mixer"},
-    "0x12d66f87a04a9e220c9d1f4b94f4b05ff3ef51f0": {"label": "Tornado Cash 1 ETH",    "category": "mixer"},
-    "0x47ce0c6ed5b0ce3d3a51fdb1c52dc66a7c3c2936": {"label": "Tornado Cash 10 ETH",   "category": "mixer"},
-    "0x910cbd523d972eb0a6f4cae4618ad62622b39dbf": {"label": "Tornado Cash 100 ETH",  "category": "mixer"},
+    # ── High Risk / Sanctioned ────────────────────────────────────
+    "0xd90e2f925da726b50c4ed8d0fb90ad053324f31b": {"label": "Tornado Cash Router",         "category": "mixer"},
+    "0x12d66f87a04a9e220c9d1f4b94f4b05ff3ef51f0": {"label": "Tornado Cash 1 ETH",          "category": "mixer"},
+    "0x47ce0c6ed5b0ce3d3a51fdb1c52dc66a7c3c2936": {"label": "Tornado Cash 10 ETH",         "category": "mixer"},
+    "0x910cbd523d972eb0a6f4cae4618ad62622b39dbf": {"label": "Tornado Cash 100 ETH",        "category": "mixer"},
+
+    # ── NFT Marketplace ────────────────────────────────────────────
+    "0x00000000000001ad428e4906ae43d8f9852d0dd6": {"label": "OpenSea Seaport 1.4", "category": "defi"},
+    "0xe7d3982e214f9dfd53d23a7f72851a7044072250": {"label": "Manifold NFT Contract", "category": "defi"},
+    "0x00000000006c3852cbef3e08e8df289169ede581": {"label": "OpenSea Seaport 1.1", "category": "defi"},
+
+     # ── MetaMask ──────────────────────────────────────────────────
+    "0x881d40237659c251811cec9c364ef91dc08d300c": {"label": "MetaMask Swap Router",          "category": "defi"},
+
+     # ── OpenSea ───────────────────────────────────────────────────
+    "0x00000000006c3852cbef3e08e8df289169ede581": {"label": "OpenSea Seaport 1.1",           "category": "defi"},
+    "0x00000000000001ad428e4906ae43d8f9852d0dd6": {"label": "OpenSea Seaport 1.4",           "category": "defi"},
+    "0x7f268357a8c2552623316e2562d90e642bb538e5": {"label": "OpenSea Wyvern Exchange V2",    "category": "defi"},
+
+     # ── Manifold ──────────────────────────────────────────────────
+    "0xe7d3982e214f9dfd53d23a7f72851a7044072250": {"label": "Manifold NFT Contract",         "category": "defi"},
+
+      # ── Webaverse ─────────────────────────────────────────────────
+    "0x543d43f390b7d681513045e8a85707438c463d80": {"label": "Webaverse Genesis Pass NFT",    "category": "defi"},
+
+    # ── CoW Protocol ──────────────────────────────────────────────
+    "0xba3cb449bd2b4adddbc894d8697f5170800eadec": {"label": "CoW Protocol ETH Flow 2",       "category": "defi"},
+
+    # ── Socket ────────────────────────────────────────────────────
+    "0x3a23f943181408eac424116af7b7790c94cb97a5": {"label": "Socket Gateway",                "category": "bridge"},
 }
 
 KNOWN_SELECTORS = {
@@ -229,7 +254,7 @@ KNOWN_SELECTORS = {
 class EtherscanClient:
     """
     Multi-chain explorer API client with rate limiting and pagination.
-    Works with any Etherscan-compatible explorer (BscScan, PolygonScan, etc.)
+    Checkpoints save to py_analysis/checkpoints/ subfolder.
     """
 
     def __init__(self, api_key: str = None, rate_limit: float = 0.25,
@@ -238,17 +263,19 @@ class EtherscanClient:
         self.rate_limit = rate_limit
         self._last_req  = 0.0
 
-        # Load chain config
         if chain not in CHAIN_CONFIG:
             raise ValueError(f"Unknown chain '{chain}'. "
                              f"Supported: {list(CHAIN_CONFIG.keys())}")
         self.chain_cfg  = CHAIN_CONFIG[chain]
-        self.BASE_URL   = ETHERSCAN_V2_URL          # single endpoint for all chains
+        self.BASE_URL   = ETHERSCAN_V2_URL
         self.chain_id   = self.chain_cfg["chain_id"]
         self.chain_name = chain
 
         if not self.api_key:
             raise ValueError("ETHERSCAN_API_KEY not set in environment.")
+
+        # Ensure checkpoints directory exists
+        os.makedirs(_CHECKPOINT_DIR, exist_ok=True)
 
     def _wait(self):
         elapsed = time.time() - self._last_req
@@ -259,7 +286,7 @@ class EtherscanClient:
     def _get(self, params: dict, retries: int = 3) -> dict:
         self._wait()
         params["apikey"]  = self.api_key
-        params["chainid"] = self.chain_id   # V2 routes all chains via chainid
+        params["chainid"] = self.chain_id
 
         for attempt in range(retries):
             try:
@@ -309,9 +336,13 @@ class EtherscanClient:
             all_results.extend(batch)
             print(f"    Fetched {len(all_results):,} records so far...")
 
-            checkpoint_df = pd.DataFrame(all_results)
-            checkpoint_df.to_csv(f"checkpoint_{len(all_results)}.csv", index=False)
-            print(f"    [>>] Checkpoint saved.")
+            # Save checkpoint to checkpoints/ subfolder
+            checkpoint_path = os.path.join(
+                _CHECKPOINT_DIR,
+                f"checkpoint_{len(all_results)}.csv"
+            )
+            pd.DataFrame(all_results).to_csv(checkpoint_path, index=False)
+            print(f"    [>>] Checkpoint saved → checkpoints/checkpoint_{len(all_results)}.csv")
 
             if len(batch) < 10000:
                 print(f"  Done. Total: {len(all_results):,} records.")
@@ -686,13 +717,6 @@ class WalletInvestigator:
     """
     Full-stack wallet investigation tool.
     Supports Ethereum and all Etherscan-compatible chains.
-
-    Examples:
-        inv = WalletInvestigator()                    # Ethereum (default)
-        inv = WalletInvestigator(chain="bsc")         # BNB Smart Chain
-        inv = WalletInvestigator(chain="polygon")     # Polygon
-        inv = WalletInvestigator(chain="arbitrum")    # Arbitrum
-        report = inv.investigate("0xADDRESS")
     """
 
     def __init__(self, rpc_url: str = None, etherscan_key: str = None,
@@ -705,7 +729,6 @@ class WalletInvestigator:
         self.chain     = chain
         self.chain_cfg = CHAIN_CONFIG[chain]
 
-        # RPC — use provided URL or load from chain-specific env var
         url = rpc_url or os.getenv(self.chain_cfg["rpc_env_var"])
         if not url:
             raise ValueError(
@@ -869,12 +892,10 @@ class WalletInvestigator:
         def flag(rule, severity, evidence):
             flags.append({"rule": rule, "severity": severity, "evidence": evidence})
 
-        # 1. Single-use wallet
         if identity["nonce"] <= 3:
             flag("LOW_NONCE", "medium",
                  f"Nonce={identity['nonce']} — wallet has sent very few transactions")
 
-        # 2. Direct mixer interaction (normal transactions)
         if not counterparties.empty and "address_is_mixer" in counterparties.columns:
             mixer_cps = counterparties[counterparties["address_is_mixer"] == True]
             if not mixer_cps.empty:
@@ -882,9 +903,6 @@ class WalletInvestigator:
                     flag("MIXER_INTERACTION", "high",
                          f"Direct interaction with {row.get('address_label', row['address'])}")
 
-        # 2b. Mixer interaction via internal transactions
-        # Catches sophisticated actors who route mixer interactions through
-        # contract calls — these appear as internal txs and are missed above.
         internal = data.get("internal", pd.DataFrame())
         if not internal.empty:
             mixer_addresses = {
@@ -916,21 +934,18 @@ class WalletInvestigator:
                         f"(missed by normal tx scan)"
                     )
 
-        # 3. Burst activity
         bursts = self.detector.detect_bursts(normal, window_minutes=60, threshold=8)
         if not bursts.empty:
             top = bursts.iloc[0]
             flag("TRANSACTION_BURST", "medium",
                  f"{top['tx_count']} txs in 60-min window starting {top['window_start']}")
 
-        # 4. Single funder
         if not counterparties.empty:
             funders = counterparties[counterparties["eth_received"] > 0]
             if len(funders) == 1:
                 flag("SINGLE_FUNDER", "medium",
                      f"All ETH received from one address: {funders.iloc[0]['address']}")
 
-        # 5. Pass-through pattern
         if not normal.empty:
             eth_in  = normal[normal["direction"] == "in"]["value_eth"].sum()
             eth_out = normal[normal["direction"] == "out"]["value_eth"].sum()
@@ -941,7 +956,6 @@ class WalletInvestigator:
                          f"In={eth_in:.4f} ETH, Out={eth_out:.4f} ETH — "
                          f"{passthrough_ratio*100:.1f}% forwarded with low nonce")
 
-        # 6. Likely automated
         intervals = self.detector.compute_intervals(normal)
         if intervals.get("likely_automated"):
             flag("LIKELY_AUTOMATED", "medium",
@@ -1092,12 +1106,6 @@ class WalletInvestigator:
 # ─────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    # Usage: python wallet_investigator.py <address> [chain]
-    # Examples:
-    #   python wallet_investigator.py 0xABC123
-    #   python wallet_investigator.py 0xABC123 bsc
-    #   python wallet_investigator.py 0xABC123 polygon
-
     TARGET = sys.argv[1] if len(sys.argv) > 1 else "0xd8bC7Ea538c2E9f178a18cc148892Ae914a55D08"
     CHAIN  = sys.argv[2] if len(sys.argv) > 2 else "ethereum"
 
@@ -1106,7 +1114,7 @@ if __name__ == "__main__":
     inv.print_report(report)
 
     short   = f"{TARGET[:8]}...{TARGET[-4:]}"
-    out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), short)
+    out_dir = os.path.join(_SCRIPT_DIR, short)
     os.makedirs(out_dir, exist_ok=True)
 
     for name, df in report["raw_data"].items():

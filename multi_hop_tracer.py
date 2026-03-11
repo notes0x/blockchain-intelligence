@@ -103,10 +103,11 @@ class NodeClassifier:
         w3:        Web3,
         etherscan: VolumeAwareEtherscanClient,
     ):
-        self.enricher        = enricher
-        self.w3              = w3
-        self.etherscan       = etherscan
-        self._contract_cache = {}
+        self.enricher            = enricher
+        self.w3                  = w3
+        self.etherscan           = etherscan
+        self._contract_cache     = {}
+        self.unknown_high_volume = []   # collects addresses for manual review
 
     def classify(self, address: str) -> dict:
         addr       = address.lower()
@@ -173,6 +174,13 @@ class NodeClassifier:
             is_contract = self._is_contract(addr)
 
             if is_contract:
+                self.unknown_high_volume.append({
+                    "address": addr,
+                    "nonce":   None,
+                    "reason":  "high_volume_contract",
+                    "chain":   self.etherscan.chain_name,
+                })
+                print(f"    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: {addr}")
                 return self._halt(
                     addr,
                     "high_volume_infrastructure",
@@ -185,6 +193,13 @@ class NodeClassifier:
             )
 
             if nonce > self.HIGH_VOLUME_THRESHOLD:
+                self.unknown_high_volume.append({
+                    "address": addr,
+                    "nonce":   nonce,
+                    "reason":  "nonce_threshold",
+                    "chain":   self.etherscan.chain_name,
+                })
+                print(f"    [!!] UNKNOWN HIGH-VOLUME WALLET logged for review: {addr}")
                 return self._halt(
                     addr,
                     "high_volume_infrastructure",
@@ -404,7 +419,14 @@ class MultiHopTracer:
                     queue.append((next_addr, depth + 1, current_addr))
 
         for node in G.nodes():
-            info = self.enricher.lookup(node)
+            info = self.enricher._cache.get(node.lower())
+            if info is None:
+                info = KNOWN_LABELS.get(node.lower())
+                if info:
+                    info = {"label": info["label"], "is_cex": info["category"] == "cex",
+                            "is_mixer": info["category"] == "mixer"}
+                else:
+                    info = {}
             G.nodes[node]["label"]    = info.get("label") or info.get("ens") or ""
             G.nodes[node]["is_cex"]   = info.get("is_cex", False)
             G.nodes[node]["is_mixer"] = info.get("is_mixer", False)
@@ -412,13 +434,49 @@ class MultiHopTracer:
         hops_df = pd.DataFrame(list(hops.values()))
         summary = self._build_summary(seed, hops_df, G)
 
+        # DEBUG
+        print(f"[DEBUG] unknown_high_volume list: {self.classifier.unknown_high_volume}")   
+
+        # ── Export unknown high-volume addresses for manual review ──
+        unknown_hv = self.classifier.unknown_high_volume
+        if unknown_hv:
+            hv_df = pd.DataFrame(unknown_hv).drop_duplicates(subset="address")
+
+            # Build wallet folder path — same convention as wallet_investigator.py
+            short    = f"{seed_address[:8]}...{seed_address[-4:]}"
+            hv_dir   = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)),
+                short
+            )
+            os.makedirs(hv_dir, exist_ok=True)
+
+            hv_path  = os.path.join(hv_dir, f"unknown_high_volume_{self.chain}.csv")
+
+            # Append to existing file so it accumulates across runs
+            if os.path.exists(hv_path):
+                existing = pd.read_csv(hv_path)
+                hv_df    = pd.concat([existing, hv_df]).drop_duplicates(subset="address")
+
+            hv_df.to_csv(hv_path, index=False)
+
+            print(f"\n[+] {len(unknown_hv)} unknown high-volume address(es) logged.")
+            print(f"    Saved to : {hv_path}")
+            print(f"    Review each on Etherscan and add to KNOWN_LABELS if identified.")
+            print()
+            for entry in unknown_hv:
+                nonce_str = f"nonce={entry['nonce']:,}" if entry["nonce"] else "contract"
+                print(f"    https://etherscan.io/address/{entry['address']}  ({nonce_str})")
+
+
         return {
-            "seed":      seed,
-            "chain":     self.chain,
-            "direction": direction,
-            "hops":      hops_df,
-            "graph":     G,
-            "summary":   summary,
+            "seed":                seed,
+            "chain":               self.chain,
+            "direction":           direction,
+            "hops":                hops_df,
+            "graph":               G,
+            "summary":             summary,
+            "unknown_high_volume": pd.DataFrame(unknown_hv).drop_duplicates(subset="address")
+                                   if unknown_hv else pd.DataFrame(),
         }
 
     # ── PEEL CHAIN DETECTOR ──────────────────────────────────────
@@ -619,12 +677,6 @@ class MultiHopTracer:
 # ─────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    # Usage: python multi_hop_tracer.py <address> [forward|backward] [depth] [min_eth] [chain]
-    # Examples:
-    #   python multi_hop_tracer.py 0xABC123 backward 3 0.001
-    #   python multi_hop_tracer.py 0xABC123 forward  2 0.01  bsc
-    #   python multi_hop_tracer.py 0xABC123 forward  2 0.01  polygon
-
     if len(sys.argv) < 2:
         print("Usage: python multi_hop_tracer.py <address> [forward|backward] [depth] [min_eth] [chain]")
         sys.exit(1)
