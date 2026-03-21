@@ -13,17 +13,21 @@ Halt hierarchy (cheapest to most expensive):
   4. max_nodes limit                      → no API calls
   5. max_depth limit                      → no API calls
 
+Stage 1 — Cross-Chain Bridge Detection:
+  When a bridge halt is encountered, the tracer now records the
+  full bridge event (amount, timestamp, destination chain) so
+  the investigator knows exactly where funds left the chain and
+  can continue the trace manually or via Stage 2 (same_address
+  matching) when that is built out.
+
 Usage:
     from multi_hop_tracer import MultiHopTracer
-    tracer = MultiHopTracer()                        # Ethereum (default)
-    tracer = MultiHopTracer(chain="bsc")             # BNB Smart Chain
-    result = tracer.trace("0xSTART_ADDRESS", max_depth=3, direction="forward")
+    tracer = MultiHopTracer()
+    result = tracer.trace("0xADDRESS", max_depth=3, direction="forward")
     tracer.print_trace(result)
 
 CLI:
-    python multi_hop_tracer.py <address> [forward|backward] [max_depth] [min_eth] [chain]
-    python multi_hop_tracer.py 0xABC123 backward 3 0.001 ethereum
-    python multi_hop_tracer.py 0xABC123 forward  2 0.01  bsc
+    python multi_hop_tracer.py <address> [forward|backward] [depth] [min_eth] [chain]
 """
 
 import os
@@ -41,12 +45,15 @@ from wallet_investigator import (
     DataNormalizer,
     LabelEnricher,
     GraphBuilder,
+    BridgeDetector,
     KNOWN_LABELS,
+    BRIDGE_CONTRACTS,
     CHAIN_CONFIG,
-    ETHERSCAN_V2_URL,
 )
 
 load_dotenv()
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -56,7 +63,8 @@ load_dotenv()
 class VolumeAwareEtherscanClient(EtherscanClient):
     """
     Extends EtherscanClient with a single-page volume probe.
-    Works across all supported chains — URL is inherited from chain config.
+    Used to cheaply detect high-volume contracts/wallets before
+    committing to a full transaction fetch.
     """
 
     def get_normal_transactions_probe(self, address: str) -> list[dict]:
@@ -107,7 +115,7 @@ class NodeClassifier:
         self.w3                  = w3
         self.etherscan           = etherscan
         self._contract_cache     = {}
-        self.unknown_high_volume = []   # collects addresses for manual review
+        self.unknown_high_volume = []   # accumulates for end-of-run export
 
     def classify(self, address: str) -> dict:
         addr       = address.lower()
@@ -115,9 +123,11 @@ class NodeClassifier:
         category   = label_info.get("category")
         label      = label_info.get("label") or label_info.get("ens")
 
+        # ── Level 1: KNOWN_LABELS exact match ────────────────────
         if category in self.HALT_CATEGORIES:
             return self._halt(addr, category, label, f"Known {category}: {label}")
 
+        # ── Level 2: ENS keyword match ───────────────────────────
         ens       = (label_info.get("ens") or "").lower()
         ens_label = label_info.get("ens")
 
@@ -138,10 +148,12 @@ class NodeClassifier:
                 return self._halt(addr, "defi", ens_label,
                                   f"ENS identifies as DeFi: {ens_label}")
 
+        # ── Level 3: Volume probe ────────────────────────────────
         volume_halt = self._check_volume(addr)
         if volume_halt:
             return volume_halt
 
+        # ── Level 4: Contract vs wallet ──────────────────────────
         is_contract = self._is_contract(addr)
 
         if is_contract and not label:
@@ -166,12 +178,21 @@ class NodeClassifier:
 
     def _check_volume(self, addr: str) -> dict | None:
         try:
-            probe = self.etherscan.get_normal_transactions_probe(addr)
-
-            if len(probe) < 10_000:
-                return None
-
             is_contract = self._is_contract(addr)
+
+            # ── Probe all three transaction types ─────────────────
+            # A wallet can have low normal-tx count but massive internal
+            # or ERC-20 volume (e.g. contract-based phishing hubs,
+            # high-frequency DEX traders, token distribution contracts).
+            # We must probe all three to catch these cases.
+            normal_probe   = self.etherscan.get_normal_transactions_probe(addr)
+            internal_probe = self._probe_internal(addr)
+            erc20_probe    = self._probe_erc20(addr)
+
+            total_probe = len(normal_probe) + len(internal_probe) + len(erc20_probe)
+
+            if total_probe < 10_000:
+                return None
 
             if is_contract:
                 self.unknown_high_volume.append({
@@ -181,6 +202,9 @@ class NodeClassifier:
                     "chain":   self.etherscan.chain_name,
                 })
                 print(f"    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: {addr}")
+                print(f"         (normal={len(normal_probe):,}  "
+                      f"internal={len(internal_probe):,}  "
+                      f"erc20={len(erc20_probe):,})")
                 return self._halt(
                     addr,
                     "high_volume_infrastructure",
@@ -207,12 +231,51 @@ class NodeClassifier:
                     f"Nonce={nonce:,} exceeds threshold {self.HIGH_VOLUME_THRESHOLD:,}",
                 )
 
-            print(f"    [>>] Moderately active ({nonce:,} outgoing txs) — proceeding")
+            # Wallet has high combined tx volume but low nonce —
+            # likely a recipient-heavy wallet (airdrop target, victim,
+            # or ERC-20 heavy trader). Proceed but note the volume.
+            if total_probe >= 10_000:
+                print(f"    [>>] High combined volume ({total_probe:,} txs across all types) "
+                      f"but nonce={nonce:,} — proceeding with caution")
             return None
 
         except Exception as e:
             print(f"    [!!] Volume check failed for {addr[:12]}: {e} — proceeding")
             return None
+
+    def _probe_internal(self, addr: str) -> list:
+        """Single-page probe of internal transactions — volume check only."""
+        try:
+            data = self.etherscan._get({
+                "module":     "account",
+                "action":     "txlistinternal",
+                "address":    addr,
+                "startblock": 0,
+                "endblock":   99999999,
+                "sort":       "desc",
+                "offset":     10000,
+                "page":       1,
+            })
+            return data.get("result", []) or []
+        except Exception:
+            return []
+
+    def _probe_erc20(self, addr: str) -> list:
+        """Single-page probe of ERC-20 transfers — volume check only."""
+        try:
+            data = self.etherscan._get({
+                "module":     "account",
+                "action":     "tokentx",
+                "address":    addr,
+                "startblock": 0,
+                "endblock":   99999999,
+                "sort":       "desc",
+                "offset":     10000,
+                "page":       1,
+            })
+            return data.get("result", []) or []
+        except Exception:
+            return []
 
     def _halt(self, addr, classification, label, reason) -> dict:
         return {
@@ -243,6 +306,7 @@ def make_hop(
     address, depth, parent, classification, label,
     tx_count, eth_in, eth_out, first_seen, last_seen,
     expansion_halted=False, halt_reason=None,
+    spoof_tokens=None,
 ) -> dict:
     return {
         "address":          address,
@@ -258,6 +322,7 @@ def make_hop(
         "last_seen":        last_seen,
         "expansion_halted": expansion_halted,
         "halt_reason":      halt_reason,
+        "spoof_tokens":     spoof_tokens or [],
     }
 
 
@@ -269,11 +334,7 @@ class MultiHopTracer:
     """
     BFS-based multi-hop fund tracer with intelligent halt logic.
     Supports Ethereum and all Etherscan-compatible chains.
-
-    Examples:
-        tracer = MultiHopTracer()                  # Ethereum
-        tracer = MultiHopTracer(chain="bsc")       # BNB Smart Chain
-        tracer = MultiHopTracer(chain="polygon")   # Polygon
+    Stage 1 cross-chain bridge detection included.
     """
 
     def __init__(self, rpc_url: str = None, etherscan_key: str = None,
@@ -300,11 +361,18 @@ class MultiHopTracer:
         print(f"[+] MultiHopTracer connected to {self.chain_cfg['explorer_name']}. "
               f"Block: {self.w3.eth.block_number:,}")
 
-        self.etherscan  = VolumeAwareEtherscanClient(api_key=etherscan_key, chain=chain)
-        self.enricher   = LabelEnricher(w3=self.w3)
-        self.normalizer = DataNormalizer()
-        self.classifier = NodeClassifier(self.enricher, self.w3, self.etherscan)
-        self.grapher    = GraphBuilder()
+        self.etherscan       = VolumeAwareEtherscanClient(api_key=etherscan_key, chain=chain)
+        self.enricher        = LabelEnricher(w3=self.w3)
+        self.normalizer      = DataNormalizer()
+        self.classifier      = NodeClassifier(self.enricher, self.w3, self.etherscan)
+        self.grapher         = GraphBuilder()
+        self.bridge_detector = BridgeDetector(source_chain=chain)
+
+    # Maximum records fetched per transaction type per hop during BFS.
+    # The seed (depth=0) is always unlimited — it's your investigation target.
+    # All downstream hops are capped here. Raise this if you need deeper
+    # data on intermediate wallets, but expect longer run times.
+    MAX_BFS_RECORDS = 30_000
 
     # ── CORE TRACE ───────────────────────────────────────────────
 
@@ -316,22 +384,28 @@ class MultiHopTracer:
         max_nodes:     int   = 100,
         direction:     str   = "forward",
         sleep_between: float = 0.3,
+        trace_tokens:  bool  = True,
+        min_token_usd: float = 100.0,
     ) -> dict:
         print(f"\n{'='*60}")
         print(f"  MULTI-HOP TRACE")
-        print(f"  Seed       : {seed_address}")
-        print(f"  Chain      : {self.chain.upper()} ({self.chain_cfg['native_token']})")
-        print(f"  Direction  : {direction}")
-        print(f"  Max depth  : {max_depth}")
-        print(f"  Min value  : {min_eth} {self.chain_cfg['native_token']}")
-        print(f"  Vol. limit : nonce > {NodeClassifier.HIGH_VOLUME_THRESHOLD:,}")
+        print(f"  Seed         : {seed_address}")
+        print(f"  Chain        : {self.chain.upper()} ({self.chain_cfg['native_token']})")
+        print(f"  Direction    : {direction}")
+        print(f"  Max depth    : {max_depth}")
+        print(f"  Min ETH      : {min_eth} {self.chain_cfg['native_token']}")
+        print(f"  Token tracing: {'ON (min ${:.0f})'.format(min_token_usd) if trace_tokens else 'OFF'}")
+        print(f"  Vol. limit   : nonce > {NodeClassifier.HIGH_VOLUME_THRESHOLD:,}")
+        print(f"  BFS rec. cap : {self.MAX_BFS_RECORDS:,} per tx type per hop (seed unlimited)")
         print(f"{'='*60}\n")
 
-        seed    = seed_address.lower()
-        G       = nx.DiGraph()
-        hops    = {}
-        queue   = deque([(seed, 0, None)])
-        visited = set()
+        seed              = seed_address.lower()
+        G                 = nx.DiGraph()
+        hops              = {}
+        queue             = deque([(seed, 0, None)])
+        visited           = set()
+        all_bridge_events = []   # Stage 1: accumulate bridge events across all hops
+        token_flows       = []   # ERC-20 flows found across all hops
 
         while queue:
             current_addr, depth, parent = queue.popleft()
@@ -365,10 +439,24 @@ class MultiHopTracer:
             if depth > max_depth:
                 continue
 
-            time.sleep(sleep_between)
-            raw_txs = self.etherscan.get_normal_transactions(current_addr)
+            # ── Record limit for BFS hops ─────────────────────────
+            # The seed wallet (depth=0) is always fetched in full —
+            # it's your investigation target and you need complete data.
+            # All downstream hops are capped to prevent runaway fetches
+            # on high-volume wallets that slipped past the probe check.
+            # The probe fires BEFORE classification, so a wallet that
+            # returned <10k across all types in the probe but actually
+            # has more (e.g. new activity since probe) can still slip
+            # through. The cap is the last safety net.
+            bfs_max_records = 0 if depth == 0 else self.MAX_BFS_RECORDS
 
-            if not raw_txs:
+            time.sleep(sleep_between)
+            raw_txs      = self.etherscan.get_normal_transactions(
+                current_addr, max_records=bfs_max_records)
+            raw_internal = self.etherscan.get_internal_transactions(
+                current_addr, max_records=bfs_max_records)
+
+            if not raw_txs and not raw_internal:
                 hops[current_addr] = make_hop(
                     address=current_addr, depth=depth, parent=parent,
                     classification=cl["classification"], label=label,
@@ -377,96 +465,322 @@ class MultiHopTracer:
                 )
                 continue
 
-            df      = self.normalizer.normal_txs(raw_txs, current_addr)
-            eth_in  = df[df["direction"] == "in"]["value_eth"].sum()
-            eth_out = df[df["direction"] == "out"]["value_eth"].sum()
+            df          = self.normalizer.normal_txs(raw_txs, current_addr)   if raw_txs      else pd.DataFrame()
+            internal_df = self.normalizer.internal_txs(raw_internal, current_addr) if raw_internal else pd.DataFrame()
+
+            # ── Combined ETH volume (normal + internal) ───────────
+            # Internal txs represent ETH moved via contract calls —
+            # critical for DeFi exploits, Tornado Cash withdrawals,
+            # and any contract-routed payment.
+            eth_in  = df[df["direction"] == "in"]["value_eth"].sum()          if not df.empty          else 0.0
+            eth_out = df[df["direction"] == "out"]["value_eth"].sum()         if not df.empty          else 0.0
+            eth_in  += internal_df[internal_df["direction"] == "in"]["value_eth"].sum()  if not internal_df.empty else 0.0
+            eth_out += internal_df[internal_df["direction"] == "out"]["value_eth"].sum() if not internal_df.empty else 0.0
+
+            first_seen = None
+            last_seen  = None
+            if not df.empty:
+                first_seen = df["timeStamp"].min()
+                last_seen  = df["timeStamp"].max()
+            if not internal_df.empty:
+                first_seen = min(first_seen, internal_df["timeStamp"].min()) if first_seen else internal_df["timeStamp"].min()
+                last_seen  = max(last_seen,  internal_df["timeStamp"].max()) if last_seen  else internal_df["timeStamp"].max()
 
             hops[current_addr] = make_hop(
                 address=current_addr, depth=depth, parent=parent,
                 classification=cl["classification"], label=label,
-                tx_count=len(df), eth_in=eth_in, eth_out=eth_out,
-                first_seen=df["timeStamp"].min() if not df.empty else None,
-                last_seen=df["timeStamp"].max()  if not df.empty else None,
+                tx_count=len(df) + len(internal_df),
+                eth_in=eth_in, eth_out=eth_out,
+                first_seen=first_seen, last_seen=last_seen,
             )
 
-            sig = df[(df["value_eth"] >= min_eth) & (df["isError"] == 0)]
-            for _, tx in sig.iterrows():
-                if tx["from"] and tx["to"]:
-                    G.add_edge(
-                        tx["from"], tx["to"],
-                        weight=tx["value_eth"],
-                        tx_hash=tx["hash"],
-                        block=tx["blockNumber"],
-                    )
+            # ── Stage 1: detect bridge deposits at this hop ───────
+            # For non-seed hops, scope detection to activity that is
+            # causally related to funds received from the parent wallet.
+            # This prevents flagging unrelated historical bridge activity
+            # on high-volume wallets (e.g. zachxbt's 2024 bridge txs
+            # appearing when traced from a 2026 phishing hub).
+            if not df.empty:
+                received_after  = None
+                received_amount = None
 
+                if parent is not None:
+                    parent_inflows = df[
+                        (df["from"]      == parent.lower()) &
+                        (df["direction"] == "in")
+                    ].sort_values("timeStamp")
+
+                    if not parent_inflows.empty:
+                        received_after  = parent_inflows["timeStamp"].min()
+                        received_amount = parent_inflows["value_eth"].sum()
+
+                bridge_events = self.bridge_detector.detect(
+                    df, current_addr,
+                    received_after=received_after,
+                    received_amount=received_amount,
+                )
+                if not bridge_events.empty:
+                    all_bridge_events.append(bridge_events)
+                    for _, ev in bridge_events.iterrows():
+                        dest = ev["destination_chain"].upper() \
+                               if ev["destination_chain"] != "multi" else "MULTI-CHAIN"
+                        print(f"    [🌉] BRIDGE DETECTED: {ev['bridge_name']} → "
+                              f"{dest}  ({ev['amount_eth']:.5f} {self.chain_cfg['native_token']})")
+                        print(f"         Continue trace on {dest} for: {current_addr}")
+
+                # Add normal tx edges to graph
+                sig = df[(df["value_eth"] >= min_eth) & (df["isError"] == 0)]
+                for _, tx in sig.iterrows():
+                    if tx["from"] and tx["to"]:
+                        G.add_edge(
+                            tx["from"], tx["to"],
+                            weight=tx["value_eth"],
+                            tx_hash=tx["hash"],
+                            block=tx["blockNumber"],
+                        )
+
+            # ── Add internal tx edges to graph ────────────────────
+            # Internal txs carry ETH moved by contracts — DeFi payouts,
+            # Tornado Cash withdrawals, multi-sig relays, etc.
+            if not internal_df.empty:
+                int_sig = internal_df[internal_df["value_eth"] >= min_eth]
+                for _, tx in int_sig.iterrows():
+                    if tx["from"] and tx["to"]:
+                        G.add_edge(
+                            tx["from"], tx["to"],
+                            weight=tx["value_eth"],
+                            tx_hash=tx.get("hash", ""),
+                            block=0,
+                            internal=True,
+                        )
+
+            # ── Determine next addresses to queue ─────────────────
+            # Follow both normal and internal flows so contract-routed
+            # ETH (e.g. Tornado withdrawal → intermediate wallet) is traced.
             if direction == "forward":
-                flows = df[
-                    (df["direction"] == "out") &
-                    (df["value_eth"] >= min_eth) &
-                    (df["isError"] == 0)
-                ]
-                next_addresses = flows["to"].dropna().unique()
+                normal_next = (
+                    df[(df["direction"] == "out") &
+                       (df["value_eth"] >= min_eth) &
+                       (df["isError"]   == 0)]["to"].dropna()
+                    if not df.empty else pd.Series(dtype=str)
+                )
+                internal_next = (
+                    internal_df[(internal_df["direction"] == "out") &
+                                (internal_df["value_eth"] >= min_eth)]["to"].dropna()
+                    if not internal_df.empty else pd.Series(dtype=str)
+                )
             else:
-                flows = df[
-                    (df["direction"] == "in") &
-                    (df["value_eth"] >= min_eth) &
-                    (df["isError"] == 0)
-                ]
-                next_addresses = flows["from"].dropna().unique()
+                normal_next = (
+                    df[(df["direction"] == "in") &
+                       (df["value_eth"] >= min_eth) &
+                       (df["isError"]   == 0)]["from"].dropna()
+                    if not df.empty else pd.Series(dtype=str)
+                )
+                internal_next = (
+                    internal_df[(internal_df["direction"] == "in") &
+                                (internal_df["value_eth"] >= min_eth)]["from"].dropna()
+                    if not internal_df.empty else pd.Series(dtype=str)
+                )
 
-            for next_addr in next_addresses:
+            next_addresses = pd.concat([normal_next, internal_next]).unique()
+
+            # ── ERC-20 token follow-through ───────────────────────
+            # If trace_tokens=True, fetch ERC-20 transfers at this hop
+            # and follow significant token flows to the next wallet.
+            # This closes the most common trail-death scenario:
+            #   ETH in → Uniswap swap → USDC/USDT out → exchange deposit
+            # Without token tracing, the trail dies at the DEX call.
+            # With it, we follow the token recipient to the next hop.
+            #
+            # DEX contracts (Uniswap, 1inch, etc.) are in KNOWN_LABELS
+            # as "defi" and will be halted by NodeClassifier at the next
+            # depth — so we don't recurse into Uniswap's full history.
+            # We DO queue the wallet that RECEIVED the tokens from the DEX.
+            erc20_next    = pd.Series(dtype=str)
+            spoof_symbols = []   # homoglyph / fake tokens flagged at this hop
+            if trace_tokens:
+                raw_erc20 = self.etherscan.get_erc20_transfers(
+                    current_addr, max_records=bfs_max_records)
+                if raw_erc20:
+                    erc20_df = self.normalizer.erc20_transfers(raw_erc20, current_addr)
+
+                    if not erc20_df.empty:
+                        # ── Spoof token detection ─────────────────
+                        # Real token symbols contain only ASCII printable chars.
+                        # Homoglyph attacks use Unicode lookalikes (Lisu, Cyrillic,
+                        # etc.) to impersonate ETH, USDC, USDT etc.
+                        # Generic names like "ERC20" are also common scam contracts.
+                        GENERIC_SCAM_NAMES = {"erc20", "erc-20", "token", "coin",
+                                              "airdrop", "reward", "free"}
+                        def is_spoofed(sym: str) -> bool:
+                            if not isinstance(sym, str):
+                                return False
+                            # Non-ASCII character anywhere in the symbol
+                            if not sym.isascii():
+                                return True
+                            # Generic scam contract name
+                            if sym.lower() in GENERIC_SCAM_NAMES:
+                                return True
+                            return False
+
+                        erc20_df["is_spoof"] = erc20_df["tokenSymbol"].apply(is_spoofed)
+                        spoofed = erc20_df[erc20_df["is_spoof"]]
+                        legit   = erc20_df[~erc20_df["is_spoof"]]
+
+                        if not spoofed.empty:
+                            for sym in spoofed["tokenSymbol"].unique():
+                                sym_rows   = spoofed[spoofed["tokenSymbol"] == sym]
+                                sent_count = int((sym_rows["direction"] == "out").sum())
+                                recv_count = int((sym_rows["direction"] == "in").sum())
+                                sent_vol   = float(sym_rows[sym_rows["direction"] == "out"]["value_norm"].sum())
+                                recv_vol   = float(sym_rows[sym_rows["direction"] == "in"]["value_norm"].sum())
+
+                                # Direction determines the investigative interpretation:
+                                # OUT → wallet actively sent fake tokens to victims (phishing operator)
+                                # IN  → wallet received fake tokens from third parties (spam/dust noise)
+                                # BOTH → mixed — worth examining individually
+                                if sent_count > 0 and recv_count == 0:
+                                    role = "ACTIVE SENDER — wallet distributed fake tokens to victims"
+                                    icon = "🔴"
+                                elif sent_count == 0 and recv_count > 0:
+                                    role = "RECEIVER ONLY — likely dust/spam noise, not operator"
+                                    icon = "🟡"
+                                else:
+                                    role = "BOTH DIRECTIONS — examine individually"
+                                    icon = "🟠"
+
+                                spoof_symbols.append({
+                                    "symbol":     sym,
+                                    "sent_count": sent_count,
+                                    "recv_count": recv_count,
+                                    "sent_vol":   sent_vol,
+                                    "recv_vol":   recv_vol,
+                                    "role":       role,
+                                    "icon":       icon,
+                                })
+
+                                print(f"    [{icon} SPOOF] '{sym}'  "
+                                      f"sent={sent_count} ({sent_vol:,.2f})  "
+                                      f"recv={recv_count} ({recv_vol:,.2f})")
+                                print(f"           → {role}")
+
+                        # Only process legitimate tokens going forward
+                        erc20_df = legit
+
+                        # Record significant token flows for the summary report
+                        # "Significant" = value_norm above min_token_usd threshold.
+                        # We use a rough USD proxy: USDT/USDC value_norm ≈ USD,
+                        # other tokens recorded by volume only (no price oracle).
+                        stablecoins = {"usdt", "usdc", "dai", "busd", "tusd",
+                                       "usdd", "frax", "gusd", "usdp", "lusd"}
+                        sig_erc20 = erc20_df[
+                            erc20_df["tokenSymbol"].str.lower().isin(stablecoins) |
+                            (erc20_df["value_norm"] >= min_token_usd)
+                        ]
+
+                        if not sig_erc20.empty:
+                            sig_erc20 = sig_erc20.copy()
+                            sig_erc20["hop_address"] = current_addr
+                            sig_erc20["hop_depth"]   = depth
+                            token_flows.append(sig_erc20)
+
+                            # Print significant token flows
+                            for sym, grp in sig_erc20.groupby("tokenSymbol"):
+                                total_out = grp[grp["direction"] == "out"]["value_norm"].sum()
+                                total_in  = grp[grp["direction"] == "in"]["value_norm"].sum()
+                                if total_out > 0:
+                                    print(f"    [🪙] TOKEN: {sym}  out={total_out:,.2f}  in={total_in:,.2f}")
+
+                        # Queue wallets that received tokens OUT from this wallet
+                        # Skip DEX/bridge/CEX contracts — NodeClassifier halts them
+                        if direction == "forward":
+                            erc20_next = erc20_df[
+                                erc20_df["direction"] == "out"
+                            ]["to"].dropna()
+                        else:
+                            erc20_next = erc20_df[
+                                erc20_df["direction"] == "in"
+                            ]["from"].dropna()
+
+            all_next = pd.concat([
+                pd.Series(next_addresses, dtype=str),
+                erc20_next,
+            ]).unique()
+
+            # Back-patch spoof tokens into the hop record now that ERC-20 is processed
+            if spoof_symbols and current_addr in hops:
+                hops[current_addr]["spoof_tokens"] = spoof_symbols
+
+            for next_addr in all_next:
                 if next_addr and next_addr not in visited:
                     queue.append((next_addr, depth + 1, current_addr))
 
+        # ── Enrich graph nodes from cache only (no extra RPC) ─────
         for node in G.nodes():
             info = self.enricher._cache.get(node.lower())
             if info is None:
                 info = KNOWN_LABELS.get(node.lower())
                 if info:
-                    info = {"label": info["label"], "is_cex": info["category"] == "cex",
-                            "is_mixer": info["category"] == "mixer"}
+                    info = {
+                        "label":    info["label"],
+                        "is_cex":   info["category"] == "cex",
+                        "is_mixer": info["category"] == "mixer",
+                    }
                 else:
                     info = {}
             G.nodes[node]["label"]    = info.get("label") or info.get("ens") or ""
             G.nodes[node]["is_cex"]   = info.get("is_cex", False)
             G.nodes[node]["is_mixer"] = info.get("is_mixer", False)
 
-        hops_df = pd.DataFrame(list(hops.values()))
-        summary = self._build_summary(seed, hops_df, G)
+        hops_df            = pd.DataFrame(list(hops.values()))
+        combined_bridge_df = (
+            pd.concat(all_bridge_events, ignore_index=True)
+            if all_bridge_events else pd.DataFrame()
+        )
+        combined_token_df  = (
+            pd.concat(token_flows, ignore_index=True)
+            if token_flows else pd.DataFrame()
+        )
+        summary            = self._build_summary(seed, hops_df, G, combined_token_df)
 
-        # DEBUG
-        print(f"[DEBUG] unknown_high_volume list: {self.classifier.unknown_high_volume}")   
-
-        # ── Export unknown high-volume addresses for manual review ──
+        # ── Export unknown high-volume addresses ──────────────────
         unknown_hv = self.classifier.unknown_high_volume
         if unknown_hv:
-            hv_df = pd.DataFrame(unknown_hv).drop_duplicates(subset="address")
-
-            # Build wallet folder path — same convention as wallet_investigator.py
-            short    = f"{seed_address[:8]}...{seed_address[-4:]}"
-            hv_dir   = os.path.join(
-                os.path.dirname(os.path.abspath(__file__)),
-                short
-            )
+            hv_df  = pd.DataFrame(unknown_hv).drop_duplicates(subset="address")
+            short  = f"{seed_address[:8]}...{seed_address[-4:]}"
+            hv_dir = os.path.join(_SCRIPT_DIR, short)
             os.makedirs(hv_dir, exist_ok=True)
+            hv_path = os.path.join(hv_dir, f"unknown_high_volume_{self.chain}.csv")
 
-            hv_path  = os.path.join(hv_dir, f"unknown_high_volume_{self.chain}.csv")
+            # Add explorer URL column to CSV for easy lookup
+            explorer_base = {
+                "ethereum": "https://etherscan.io/address/",
+                "arbitrum": "https://arbiscan.io/address/",
+                "base":     "https://basescan.org/address/",
+                "optimism": "https://optimistic.etherscan.io/address/",
+                "polygon":  "https://polygonscan.com/address/",
+                "bsc":      "https://bscscan.com/address/",
+                "avalanche":"https://snowscan.xyz/address/",
+            }
+            base_url = explorer_base.get(self.chain, "https://etherscan.io/address/")
+            hv_df["explorer_url"] = hv_df["address"].apply(lambda a: f"{base_url}{a}")
 
-            # Append to existing file so it accumulates across runs
             if os.path.exists(hv_path):
                 existing = pd.read_csv(hv_path)
-                hv_df    = pd.concat([existing, hv_df]).drop_duplicates(subset="address")
+                hv_df    = (
+                    pd.concat([existing, hv_df], ignore_index=True)
+                    .drop_duplicates(subset="address")
+                )
 
             hv_df.to_csv(hv_path, index=False)
-
             print(f"\n[+] {len(unknown_hv)} unknown high-volume address(es) logged.")
             print(f"    Saved to : {hv_path}")
-            print(f"    Review each on Etherscan and add to KNOWN_LABELS if identified.")
+            print(f"    Review each — if identified, add to KNOWN_LABELS like:")
+            print(f"    \"0xADDRESS\": {{\"label\": \"Name\", \"category\": \"cex|defi|bridge|mixer\"}},")
             print()
             for entry in unknown_hv:
                 nonce_str = f"nonce={entry['nonce']:,}" if entry["nonce"] else "contract"
-                print(f"    https://etherscan.io/address/{entry['address']}  ({nonce_str})")
-
+                print(f"    {base_url}{entry['address']}  ({nonce_str})")
 
         return {
             "seed":                seed,
@@ -475,6 +789,8 @@ class MultiHopTracer:
             "hops":                hops_df,
             "graph":               G,
             "summary":             summary,
+            "bridge_events":       combined_bridge_df,
+            "token_flows":         combined_token_df,
             "unknown_high_volume": pd.DataFrame(unknown_hv).drop_duplicates(subset="address")
                                    if unknown_hv else pd.DataFrame(),
         }
@@ -487,7 +803,7 @@ class MultiHopTracer:
         visited_in_chain = set()
 
         for node in G.nodes():
-            hop = hops_df[hops_df["address"] == node]
+            hop      = hops_df[hops_df["address"] == node]
             if hop.empty:
                 continue
             tx_count = hop.iloc[0].get("tx_count", 999)
@@ -595,11 +911,97 @@ class MultiHopTracer:
             .reset_index(drop=True)
         )
 
+    # ── SIGNAL TOKEN FILTER ──────────────────────────────────────
+
+    # Minimum outbound volume to appear in the clean token summary.
+    # Tokens below this threshold are almost certainly spam airdrops.
+    TOKEN_MIN_OUT_VOLUME = 100.0
+
+    # Well-known legitimate token symbols — always included regardless
+    # of volume, so small but meaningful flows are never suppressed.
+    TOKEN_WHITELIST = {
+        "eth", "weth", "usdt", "usdc", "dai", "busd", "tusd", "fdusd",
+        "usdd", "frax", "gusd", "usdp", "lusd", "wbtc", "btc", "bnb",
+        "matic", "arb", "op", "avax", "ftm", "link", "uni", "aave",
+        "crv", "snx", "mkr", "comp", "bal", "1inch", "knc", "rndr",
+        "sand", "mana", "axs", "grt", "ldo", "rpl", "steth", "reth",
+        "cbeth", "nexo", "repv2", "pol",
+    }
+
+    # Maximum credible token volume. Transfers above this are uint256
+    # integer overflow artifacts from malicious contracts — not real value.
+    # 1 trillion (10^12) is a safe ceiling: even SHIB's total supply is
+    # ~589 trillion but individual wallet transfers this large are not
+    # investigatively meaningful. Adjust down to 10^9 for stricter filtering.
+    TOKEN_MAX_VOLUME = 1_000_000_000_000  # 10^12
+
+    @staticmethod
+    def _is_signal_token(sym: str, out_vol: float, in_vol: float) -> bool:
+        """
+        Return True if a token should appear in the clean summary.
+
+        Filters out:
+        - Non-ASCII symbols (homoglyph spoofs)
+        - URL-based token names (phishing airdrop lures)
+        - Tokens with zero outbound AND low inbound volume (pure spam)
+        - Memecoins / named tokens below the minimum volume threshold
+        - uint256 overflow artifacts (volumes above TOKEN_MAX_VOLUME)
+        """
+        if not isinstance(sym, str) or not sym:
+            return False
+
+        # Non-ASCII → homoglyph spoof
+        if not sym.isascii():
+            return False
+
+        sym_lower = sym.lower()
+
+        # URL in name → phishing lure
+        url_indicators = ("http", "www.", ".com", ".org", ".net",
+                          ".io", ".pro", ".site", ".tech", ".cash",
+                          "visit ", "claim ", "earn ", "reward")
+        if any(u in sym_lower for u in url_indicators):
+            return False
+
+        # uint256 overflow artifact — volume is mathematically impossible
+        # for any legitimate token transfer at this scale
+        if out_vol > MultiHopTracer.TOKEN_MAX_VOLUME or \
+           in_vol  > MultiHopTracer.TOKEN_MAX_VOLUME:
+            return False
+
+        # Whitelist — always show, even at low volume
+        if sym_lower in MultiHopTracer.TOKEN_WHITELIST:
+            return True
+
+        # For everything else: require meaningful outbound volume
+        # Inbound-only spam airdrops have out_vol == 0
+        return out_vol >= MultiHopTracer.TOKEN_MIN_OUT_VOLUME
+
     # ── SUMMARY BUILDER ──────────────────────────────────────────
 
-    def _build_summary(self, seed, hops_df, G) -> dict:
+    def _build_summary(self, seed, hops_df, G, token_df: pd.DataFrame = None) -> dict:
         if hops_df.empty:
             return {}
+
+        token_summary       = {}   # all tokens (raw, for data export)
+        token_summary_clean = {}   # signal tokens only (for printed report)
+
+        if token_df is not None and not token_df.empty:
+            for sym, grp in token_df.groupby("tokenSymbol"):
+                out_vol = float(grp[grp["direction"] == "out"]["value_norm"].sum())
+                in_vol  = float(grp[grp["direction"] == "in"]["value_norm"].sum())
+                entry   = {"volume_out": out_vol, "volume_in": in_vol,
+                           "tx_count": len(grp)}
+                token_summary[sym] = entry
+
+                if self._is_signal_token(sym, out_vol, in_vol):
+                    token_summary_clean[sym] = entry
+
+        spoof_addresses = (
+            hops_df[hops_df["spoof_tokens"].apply(lambda x: len(x) > 0)]["address"].tolist()
+            if "spoof_tokens" in hops_df.columns else []
+        )
+
         return {
             "total_addresses_traced": len(hops_df),
             "total_edges":            G.number_of_edges(),
@@ -612,16 +1014,22 @@ class MultiHopTracer:
                 (hops_df["classification"] == "high_volume_infrastructure").sum()
             ),
             "total_eth_traced":       G.size(weight="weight"),
+            "token_symbols_seen":     list(token_summary_clean.keys()),
+            "token_summary":          token_summary_clean,
+            "token_summary_all":      token_summary,
+            "spoof_token_addresses":  spoof_addresses,
         }
 
     # ── REPORT PRINTER ───────────────────────────────────────────
 
     def print_trace(self, result: dict):
-        seed    = result["seed"]
-        hops_df = result["hops"]
-        G       = result["graph"]
-        summary = result["summary"]
-        token   = self.chain_cfg["native_token"]
+        seed       = result["seed"]
+        hops_df    = result["hops"]
+        G          = result["graph"]
+        summary    = result["summary"]
+        token      = self.chain_cfg["native_token"]
+        bridge_df  = result.get("bridge_events", pd.DataFrame())
+        token_df   = result.get("token_flows",   pd.DataFrame())
 
         print(f"\n{'═'*60}")
         print(f"  TRACE REPORT")
@@ -637,7 +1045,23 @@ class MultiHopTracer:
         print(f"  Exchange endpoints  : {summary.get('exchange_endpoints', 0)}")
         print(f"  Mixer endpoints     : {summary.get('mixer_endpoints', 0)}")
         print(f"  High-volume halted  : {summary.get('high_volume_halted', 0)}")
-        print(f"  Total {token} traced    : {summary.get('total_eth_traced', 0.0):.4f}")
+        print(f"  Bridge events found : {len(bridge_df)}")
+        # Show top signal tokens by outbound volume instead of raw symbol list
+        token_summary_clean = summary.get("token_summary", {})
+        if token_summary_clean:
+            top_tokens = sorted(token_summary_clean.items(),
+                                key=lambda x: x[1]["volume_out"], reverse=True)[:6]
+            top_str    = ", ".join(sym for sym, _ in top_tokens)
+            total_clean = len(token_summary_clean)
+            total_all   = len(summary.get("token_summary_all", {}))
+            print(f"  Token types seen    : {total_clean} signal "
+                  f"({total_all - total_clean} suppressed) — top: {top_str}")
+        else:
+            print(f"  Token types seen    : none")
+        spoofs = summary.get("spoof_token_addresses", [])
+        if spoofs:
+            print(f"  ⚠️  Spoof tokens at  : {len(spoofs)} address(es)")
+        print(f"  Total {token} traced    : {summary.get('total_eth_traced', 0.0):.5f}")
 
         print(f"\n{'─'*60}")
         print(f"  HOP-BY-HOP BREAKDOWN")
@@ -653,12 +1077,62 @@ class MultiHopTracer:
                 print(f"\n    {status}  {hop['address']}{label}")
                 print(f"    Classification : {hop['classification']}")
                 print(f"    Transactions   : {int(hop['tx_count'])}")
-                print(f"    {token} In         : {hop['eth_in']:.4f}")
-                print(f"    {token} Out        : {hop['eth_out']:.4f}")
-                print(f"    Retained       : {hop['retention_eth']:.4f}")
+                print(f"    {token} In         : {hop['eth_in']:.5f}")
+                print(f"    {token} Out        : {hop['eth_out']:.5f}")
+                print(f"    Retained       : {hop['retention_eth']:.5f}")
                 if hop["expansion_halted"]:
                     print(f"    Halt reason    : {hop['halt_reason']}")
 
+                # Show spoof tokens detected at this hop
+                spoofs = hop.get("spoof_tokens", [])
+                if spoofs:
+                    print(f"    ⚠️  SPOOF TOKENS ({len(spoofs)}):")
+                    for s in spoofs:
+                        if isinstance(s, dict):
+                            print(f"       {s['icon']} '{s['symbol']}'  "
+                                  f"sent={s['sent_count']} ({s['sent_vol']:,.2f})  "
+                                  f"recv={s['recv_count']} ({s['recv_vol']:,.2f})")
+                            print(f"          → {s['role']}")
+                        else:
+                            print(f"       ⚠️  {s}")
+
+                # Show token flows at this hop — signal tokens only
+                if not token_df.empty and "hop_address" in token_df.columns:
+                    hop_tokens = token_df[token_df["hop_address"] == hop["address"]]
+                    if not hop_tokens.empty:
+                        for sym, grp in hop_tokens.groupby("tokenSymbol"):
+                            out_v = grp[grp["direction"] == "out"]["value_norm"].sum()
+                            in_v  = grp[grp["direction"] == "in"]["value_norm"].sum()
+                            if self._is_signal_token(sym, out_v, in_v):
+                                print(f"    🪙 {sym:<8}      in={in_v:>12,.2f}  out={out_v:>12,.2f}")
+
+        # ── Token flow summary — signal tokens only ───────────────
+        token_summary     = summary.get("token_summary", {})
+        token_summary_all = summary.get("token_summary_all", {})
+        suppressed        = len(token_summary_all) - len(token_summary)
+
+        if token_summary:
+            print(f"\n{'─'*60}")
+            print(f"  TOKEN FLOW SUMMARY  (signal tokens only)")
+            if suppressed > 0:
+                print(f"  {suppressed} spam/airdrop/URL tokens suppressed — "
+                      f"all tokens saved to token_flows CSV")
+            print(f"{'─'*60}")
+            print(f"  {'Symbol':<12} {'Vol Out':>15} {'Vol In':>15} {'Txs':>6}")
+            print(f"  {'──────':<12} {'───────':>15} {'──────':>15} {'───':>6}")
+            for sym, stats in sorted(token_summary.items(),
+                                     key=lambda x: x[1]["volume_out"], reverse=True):
+                print(f"  {sym:<12} {stats['volume_out']:>15,.2f} "
+                      f"{stats['volume_in']:>15,.2f} {stats['tx_count']:>6}")
+
+        # ── Cross-chain bridge section ────────────────────────────
+        if not bridge_df.empty:
+            print(f"\n{'─'*60}")
+            print(f"  CROSS-CHAIN BRIDGE ACTIVITY")
+            print(f"{'─'*60}")
+            self.bridge_detector.print_report(bridge_df, token=token)
+
+        # ── Paths to exchanges ────────────────────────────────────
         paths = self.find_paths_to_exchanges(G, seed)
         if paths:
             print(f"\n{'─'*60}")
@@ -666,15 +1140,171 @@ class MultiHopTracer:
             print(f"{'─'*60}")
             for p in paths[:5]:
                 print(f"\n  → {p['destination_label']}  "
-                      f"({p['hops']} hops, {p['total_eth']:.4f} {token})")
+                      f"({p['hops']} hops, {p['total_eth']:.5f} {token})")
                 print(f"    Path: {' → '.join([a[:10] for a in p['path']])}")
 
         print(f"\n{'═'*60}\n")
 
 
-# ─────────────────────────────────────────────────────────────────
-# ENTRY POINT
-# ─────────────────────────────────────────────────────────────────
+    # ── STAGE 2: SAME-ADDRESS BRIDGE HANDOFF ────────────────────
+
+    def chain_handoff(
+        self,
+        bridge_df:      pd.DataFrame,
+        max_depth:      int   = 2,
+        min_eth:        float = 0.001,
+        trace_tokens:   bool  = True,
+        min_token_usd:  float = 100.0,
+        sleep_between:  float = 0.3,
+    ) -> dict:
+        """
+        Stage 2 bridge continuation for same_address bridges.
+
+        For each bridge event in bridge_df where match_method == "same_address",
+        instantiate a new MultiHopTracer on the destination chain and continue
+        the BFS from the same wallet address.
+
+        Canonical bridges supported: Arbitrum, Optimism, Base, Polygon, zkSync.
+
+        Parameters
+        ----------
+        bridge_df      : output of BridgeDetector.detect() or trace() bridge_events
+        max_depth      : BFS depth on destination chain (default 2 — keep it tight)
+        min_eth        : minimum native token value to follow
+        trace_tokens   : whether to follow ERC-20 flows on destination chain
+        min_token_usd  : minimum token value to follow
+        sleep_between  : seconds between API calls
+
+        Returns
+        -------
+        dict keyed by "chain:address" → trace result dict from destination chain
+        """
+        if bridge_df.empty:
+            print("  [chain_handoff] No bridge events to process.")
+            return {}
+
+        same_addr_events = bridge_df[
+            bridge_df["match_method"] == "same_address"
+        ]
+
+        if same_addr_events.empty:
+            print("  [chain_handoff] No same_address bridge events found.")
+            print("  [chain_handoff] Third-party bridges (Stargate, LiFi, etc.) require")
+            print("                  Stage 3 amount+timing matching — not yet implemented.")
+            return {}
+
+        # ── Pre-flight: check which destination chains have RPC configured ──
+        # Do this before any API calls so the user knows upfront what will
+        # work and what needs .env setup, rather than failing mid-run.
+        dest_chains    = same_addr_events["destination_chain"].unique()
+        missing_config = []
+        for chain in dest_chains:
+            if chain == "zksync":
+                continue
+            if chain not in CHAIN_CONFIG:
+                continue
+            rpc_var = CHAIN_CONFIG[chain]["rpc_env_var"]
+            if not os.getenv(rpc_var):
+                missing_config.append((chain, rpc_var))
+
+        if missing_config:
+            print(f"\n  [chain_handoff] ⚠️  Missing .env configuration for destination chains:")
+            for chain, var in missing_config:
+                print(f"     {chain.upper():12s} → add {var} to your .env file")
+                explorer = CHAIN_CONFIG[chain]["explorer_name"]
+                print(f"                    Get RPC URL from Alchemy/Infura, "
+                      f"explorer: {explorer}")
+            print()
+            # Continue — chains with config will still run, missing ones skip gracefully
+
+        results = {}
+
+        for _, ev in same_addr_events.iterrows():
+            dest_chain  = ev["destination_chain"]
+            wallet_addr = ev["wallet"]
+            bridge_name = ev["bridge_name"]
+            amount      = ev["amount_eth"]
+
+            # zkSync uses a different API endpoint family — skip for now
+            if dest_chain == "zksync":
+                print(f"  [chain_handoff] zkSync not yet supported (requires zkSync Era API).")
+                print(f"                  Manually trace {wallet_addr} on zkSync Era explorer.")
+                continue
+
+            if dest_chain not in CHAIN_CONFIG:
+                print(f"  [chain_handoff] Unknown destination chain '{dest_chain}' — skipping.")
+                continue
+
+            # Skip chains with missing RPC config rather than crashing
+            rpc_var = CHAIN_CONFIG[dest_chain]["rpc_env_var"]
+            if not os.getenv(rpc_var):
+                print(f"  [chain_handoff] ⏭  Skipping {dest_chain.upper()} — "
+                      f"{rpc_var} not set in .env")
+                continue
+
+            key = f"{dest_chain}:{wallet_addr}"
+            if key in results:
+                continue  # already traced this address on this chain
+
+            print(f"\n{'─'*60}")
+            print(f"  [chain_handoff] {bridge_name}")
+            print(f"  Source chain  : {self.chain.upper()}")
+            print(f"  Dest chain    : {dest_chain.upper()}")
+            print(f"  Wallet        : {wallet_addr}")
+            print(f"  Amount        : {amount:.5f} {self.chain_cfg['native_token']}")
+            print(f"{'─'*60}")
+
+            try:
+                dest_tracer = MultiHopTracer(chain=dest_chain)
+                result      = dest_tracer.trace(
+                    seed_address  = wallet_addr,
+                    max_depth     = max_depth,
+                    min_eth       = min_eth,
+                    direction     = "forward",
+                    trace_tokens  = trace_tokens,
+                    min_token_usd = min_token_usd,
+                    sleep_between = sleep_between,
+                )
+                results[key] = result
+                print(f"  [chain_handoff] ✅ Trace complete on {dest_chain.upper()}: "
+                      f"{len(result['hops'])} hops found.")
+
+            except Exception as e:
+                print(f"  [chain_handoff] ⚠️  Failed on {dest_chain.upper()}: {e}")
+                results[key] = {"error": str(e), "chain": dest_chain, "wallet": wallet_addr}
+
+        return results
+
+    def print_handoff_results(self, handoff_results: dict):
+        """Print a summary of chain_handoff() results."""
+        if not handoff_results:
+            return
+        print(f"\n{'═'*60}")
+        print(f"  CROSS-CHAIN HANDOFF RESULTS")
+        print(f"{'═'*60}")
+        for key, result in handoff_results.items():
+            chain, addr = key.split(":", 1)
+            if "error" in result:
+                print(f"\n  ❌ {chain.upper()} / {addr[:16]}... — ERROR: {result['error']}")
+                continue
+            hops_df  = result.get("hops", pd.DataFrame())
+            summary  = result.get("summary", {})
+            print(f"\n  ✅ {chain.upper()} / {addr}")
+            print(f"     Hops traced  : {summary.get('total_addresses_traced', 0)}")
+            print(f"     ETH traced   : {summary.get('total_eth_traced', 0.0):.5f}")
+            print(f"     CEX endpoints: {summary.get('exchange_endpoints', 0)}")
+            print(f"     Mixer hits   : {summary.get('mixer_endpoints', 0)}")
+            tokens = summary.get("token_symbols_seen", [])
+            if tokens:
+                print(f"     Tokens seen  : {', '.join(tokens)}")
+            if not hops_df.empty:
+                halted = hops_df[hops_df["expansion_halted"] == True]
+                if not halted.empty:
+                    print(f"     Halted at    :")
+                    for _, h in halted.head(5).iterrows():
+                        lbl = h.get("label") or h["address"][:20]
+                        print(f"       → {lbl}  ({h['halt_reason']})")
+        print(f"\n{'═'*60}\n")
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
@@ -697,17 +1327,46 @@ if __name__ == "__main__":
     )
     tracer.print_trace(result)
 
+    # ── Save outputs ─────────────────────────────────────────────
+    short   = f"{target[:8]}...{target[-4:]}"
+    out_dir = os.path.join(_SCRIPT_DIR, short)
+    os.makedirs(out_dir, exist_ok=True)
+
     edges = [
         {"from": u, "to": v, "weight": d.get("weight", 0)}
         for u, v, d in result["graph"].edges(data=True)
     ]
-    short   = f"{target[:8]}...{target[-4:]}"
-    out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), short)
-    os.makedirs(out_dir, exist_ok=True)
-
     if edges:
         path = os.path.join(out_dir, f"trace_{short}_{direction}.csv")
         pd.DataFrame(edges).to_csv(path, index=False)
         print(f"[+] Edge list saved: {path}")
     else:
         print("[!!] No edges to save — graph was empty")
+
+    bridge_df = result.get("bridge_events", pd.DataFrame())
+    if not bridge_df.empty:
+        bridge_path = os.path.join(out_dir, f"bridge_events_{short}_{direction}.csv")
+        bridge_df.to_csv(bridge_path, index=False)
+        print(f"[+] Bridge events saved: {bridge_path}")
+
+    token_df = result.get("token_flows", pd.DataFrame())
+    if not token_df.empty:
+        # Full token flows (all tokens including spam) — for completeness
+        token_path = os.path.join(out_dir, f"token_flows_{short}_{direction}.csv")
+        token_df.to_csv(token_path, index=False)
+        print(f"[+] Token flows saved (all): {token_path}")
+
+        # Signal-only token flows — filtered, ready for report use
+        signal_df = token_df[
+            token_df.apply(
+                lambda r: MultiHopTracer._is_signal_token(
+                    r["tokenSymbol"],
+                    r["value_norm"] if r["direction"] == "out" else 0.0,
+                    r["value_norm"] if r["direction"] == "in"  else 0.0,
+                ), axis=1
+            )
+        ]
+        if not signal_df.empty:
+            signal_path = os.path.join(out_dir, f"token_flows_{short}_{direction}_signal.csv")
+            signal_df.to_csv(signal_path, index=False)
+            print(f"[+] Token flows saved (signal only): {signal_path}")

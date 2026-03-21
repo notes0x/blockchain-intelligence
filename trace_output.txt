@@ -1,0 +1,807 @@
+[+] MultiHopTracer connected to Etherscan. Block: 24,703,127
+
+============================================================
+  MULTI-HOP TRACE
+  Seed         : 0xd8bC7Ea538c2E9f178a18cc148892Ae914a55D08
+  Chain        : ETHEREUM (ETH)
+  Direction    : backward
+  Max depth    : 2
+  Min ETH      : 0.1 ETH
+  Token tracing: ON (min $100)
+  Vol. limit   : nonce > 50,000
+  BFS rec. cap : 30,000 per tx type per hop (seed unlimited)
+============================================================
+
+  [Depth 0] 0xd8bc7ea538...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 536 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_536.csv
+  Done. Total: 536 records.
+  [*] Fetching internal transactions...
+    Fetched 18 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_18.csv
+  Done. Total: 18 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 1,198 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1198.csv
+  Done. Total: 1,198 records.
+    [🟠 SPOOF] 'ꓴꓢꓓС'  sent=3 (2,230,505.86)  recv=1 (67.67)
+           → BOTH DIRECTIONS — examine individually
+    [🟠 SPOOF] 'EꓔH'  sent=82 (75,739.53)  recv=3 (0.01)
+           → BOTH DIRECTIONS — examine individually
+    [🪙] TOKEN: ETH  out=271,100.70  in=1,272.53
+    [🪙] TOKEN: USDC  out=5,799,463.30  in=1,370,246.13
+  [Depth 1] 0x613ca2f28a...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 16 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_16.csv
+  Done. Total: 16 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 9 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_9.csv
+  Done. Total: 9 records.
+    [🔴 SPOOF] 'EꓔH'  sent=3 (0.20)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: USDC  out=8,000.90  in=8,061.90
+  [Depth 1] 0x6345319c0e...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 56 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_56.csv
+  Done. Total: 56 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 506 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_506.csv
+  Done. Total: 506 records.
+    [🔴 SPOOF] 'W​⁣E‏⁣‏‍⁣T‍⁣H‏⁣‍​'  sent=2 (0.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ERC20'  sent=11 (0.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'W‌‏E⁣​‍‏Τ⁣​‎‍H'  sent=5 (0.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'W‏⁣‍​⁣E‌⁣T​⁣‍H⁣​​'  sent=4 (0.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'EꓔH'  sent=2 (2,545.05)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: ETH  out=2,545.05  in=0.00
+    [🪙] TOKEN: USDT  out=4,212,626.93  in=0.61
+    [🪙] TOKEN: WETH  out=600.00  in=1,933.52
+  [Depth 1] 0x8924b17fd7...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 19 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_19.csv
+  Done. Total: 19 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 38 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_38.csv
+  Done. Total: 38 records.
+    [🔴 SPOOF] 'EꓔH'  sent=2 (2,022.01)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ERC20'  sent=1 (328,471.76)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: BUSD  out=98,183.78  in=98,183.78
+    [🪙] TOKEN: FTM  out=3,351,341.97  in=3,351,341.97
+    [🪙] TOKEN: FTX Token  out=545,095.04  in=545,095.04
+    [🪙] TOKEN: KNC  out=744,212.84  in=744,212.84
+    [🪙] TOKEN: NEXO  out=328,471.76  in=328,471.76
+    [🪙] TOKEN: REPv2  out=8,686.22  in=8,686.22
+  [Depth 1] 0x8b82a3a11b...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 26 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_26.csv
+  Done. Total: 26 records.
+  [*] Fetching internal transactions...
+    Fetched 3 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_3.csv
+  Done. Total: 3 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 60 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_60.csv
+  Done. Total: 60 records.
+    [🟠 SPOOF] 'EꓔH'  sent=4 (929.67)  recv=1 (0.00)
+           → BOTH DIRECTIONS — examine individually
+    [🪙] TOKEN: ETH  out=3,426.69  in=0.00
+    [🪙] TOKEN: USDC  out=1,370,178.60  in=2,230,505.99
+    [🪙] TOKEN: USDT  out=19,816.97  in=19,816.97
+  [Depth 1] 0xbcf50943a8...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 4 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_4.csv
+  Done. Total: 4 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 6 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_6.csv
+  Done. Total: 6 records.
+    [🔴 SPOOF] 'EꓔH'  sent=1 (14.22)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+  [Depth 1] 0x9210318dae...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 482 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_482.csv
+  Done. Total: 482 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 174 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_174.csv
+  Done. Total: 174 records.
+    [🔴 SPOOF] 'EꓔH'  sent=9 (8.58)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: BUSD  out=13,583,617.59  in=13,583,617.59
+    [🪙] TOKEN: FDUSD  out=15,377,576.15  in=15,377,566.16
+    [🪙] TOKEN: USDT  out=39,633.95  in=19,816.97
+  [Depth 1] 0x2ab0e854aa...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 7 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_7.csv
+  Done. Total: 7 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 26 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_26.csv
+  Done. Total: 26 records.
+    [🔴 SPOOF] 'EꓔH'  sent=1 (40.18)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+  [Depth 1] 0xaed96fa233...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 16 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_16.csv
+  Done. Total: 16 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 46 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_46.csv
+  Done. Total: 46 records.
+    [🔴 SPOOF] 'EꓔH'  sent=1 (37.88)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+  [Depth 1] 0x68ba3eac55...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 240 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_240.csv
+  Done. Total: 240 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 102 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_102.csv
+  Done. Total: 102 records.
+    [🔴 SPOOF] 'EꓔH'  sent=5 (3,056.30)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: ETH  out=811.02  in=0.00
+  [Depth 1] 0xe0f7a45a49...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 90 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_90.csv
+  Done. Total: 90 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 131 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_131.csv
+  Done. Total: 131 records.
+    [🔴 SPOOF] 'EꓔH'  sent=9 (11,988.56)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: ETH  out=7,980.69  in=0.00
+  [Depth 1] 0xd98423b694...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 19 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_19.csv
+  Done. Total: 19 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 20 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_20.csv
+  Done. Total: 20 records.
+    [🔴 SPOOF] 'EꓔH'  sent=2 (160.85)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+  [Depth 1] 0x68a0b01ed6...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 20 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_20.csv
+  Done. Total: 20 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 15 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_15.csv
+  Done. Total: 15 records.
+    [🔴 SPOOF] 'EꓔH'  sent=4 (256.85)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+  [Depth 1] 0x6a94a46ab2...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 6 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_6.csv
+  Done. Total: 6 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 4 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_4.csv
+  Done. Total: 4 records.
+    [🟡 SPOOF] 'EꓔH'  sent=0 (0.00)  recv=1 (0.00)
+           → RECEIVER ONLY — likely dust/spam noise, not operator
+    [🪙] TOKEN: DAI  out=6,700.00  in=6,700.00
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x437f64649600e302f4335be1130f665394015437
+         (normal=161  internal=10,000  erc20=10,000)
+  [Depth 1] 0x437f646496...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xc38e4e6a15593f908255214653d3d947ca1c2338
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 1] 0xc38e4e6a15...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 1] 0xb308a27e39...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+    Fetched 34 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_34.csv
+  Done. Total: 34 records.
+  [*] Fetching internal transactions...
+    Fetched 416 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_416.csv
+  Done. Total: 416 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 427 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_427.csv
+  Done. Total: 427 records.
+    [🪙] TOKEN: BUSD  out=10,680,287.80  in=10,680,287.80
+    [🪙] TOKEN: FTM  out=3,351,341.97  in=3,351,341.97
+    [🪙] TOKEN: FTX Token  out=545,095.04  in=545,095.04
+    [🪙] TOKEN: KNC  out=744,212.84  in=744,212.84
+    [🪙] TOKEN: NEXO  out=328,471.76  in=328,471.76
+    [🪙] TOKEN: REPv2  out=8,686.22  in=8,686.22
+  [Depth 1] 0xa874001710...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+    Fetched 5 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_5.csv
+  Done. Total: 5 records.
+  [*] Fetching internal transactions...
+    Fetched 83 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_83.csv
+  Done. Total: 83 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 83 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_83.csv
+  Done. Total: 83 records.
+    [🪙] TOKEN: BUSD  out=2,000,000.00  in=2,000,000.00
+  [Depth 1] 0x364660848c...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+    Fetched 4 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_4.csv
+  Done. Total: 4 records.
+  [*] Fetching internal transactions...
+    Fetched 83 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_83.csv
+  Done. Total: 83 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 85 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_85.csv
+  Done. Total: 85 records.
+    [🪙] TOKEN: BUSD  out=2,000,000.00  in=2,000,000.00
+  [Depth 1] 0x5f5c5d5728...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+    Fetched 4 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_4.csv
+  Done. Total: 4 records.
+  [*] Fetching internal transactions...
+    Fetched 83 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_83.csv
+  Done. Total: 83 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 84 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_84.csv
+  Done. Total: 84 records.
+    [🟡 SPOOF] 'EꓔH'  sent=0 (0.00)  recv=1 (0.10)
+           → RECEIVER ONLY — likely dust/spam noise, not operator
+    [🪙] TOKEN: BUSD  out=2,000,000.00  in=2,000,000.00
+  [Depth 1] 0xcd3d811f69...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+    Fetched 5 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_5.csv
+  Done. Total: 5 records.
+  [*] Fetching internal transactions...
+    Fetched 83 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_83.csv
+  Done. Total: 83 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 84 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_84.csv
+  Done. Total: 84 records.
+    [🪙] TOKEN: BUSD  out=2,000,000.00  in=2,000,000.00
+  [Depth 1] 0x7d252aaa73...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+    Fetched 11 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_11.csv
+  Done. Total: 11 records.
+  [*] Fetching internal transactions...
+    Fetched 51 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_51.csv
+  Done. Total: 51 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 49 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_49.csv
+  Done. Total: 49 records.
+    [🪙] TOKEN: BUSD  out=1,029,172.51  in=1,014,586.26
+  [Depth 1] 0x47ce0c6ed5...  (mixer: Tornado Cash 10 ETH)
+  [Depth 1] 0x634534bf56...  (wallet)
+  [*] Fetching normal transactions from block 0...
+  Done. Total: 0 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xf621fb08bbe51af70e7e0f4ea63496894166ff7f
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 1] 0xf621fb08bb...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 1] 0x9218561fea...  (wallet)
+  [*] Fetching normal transactions from block 0...
+  Done. Total: 0 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x3ab281cfad326e4e93c16d99ea51cb9db27fb198
+         (normal=693  internal=0  erc20=10,000)
+  [Depth 1] 0x3ab281cfad...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x33f1f813b596299b458257018600d943c8aff474
+         (normal=1,618  internal=1  erc20=10,000)
+  [Depth 1] 0x33f1f813b5...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 1] 0xe4441988ca...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 950 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_950.csv
+  Done. Total: 950 records.
+  [*] Fetching internal transactions...
+    Fetched 4 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_4.csv
+  Done. Total: 4 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 3,151 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_3151.csv
+  Done. Total: 3,151 records.
+    [🔴 SPOOF] 'DAІ'  sent=2 (4,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'DАI'  sent=211 (6,302,910.92)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ЕТН...'  sent=320 (5,475.18)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ЕTH'  sent=453 (5,083.26)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'EТH'  sent=49 (187.14)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ЕТН'  sent=1 (0.04)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'USDТ'  sent=61 (327,075.22)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ꓰꓔꓧ'  sent=1 (20.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'USDС'  sent=39 (126,122.56)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁣U⁣⁣S⁣⁣DТ'  sent=1 (17,003.39)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ՍSDТ'  sent=14 (31,917.72)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ՍSDС'  sent=4 (19,518.53)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁢U⁢S⁤D⁤Т⁤'  sent=1 (17,003.39)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Ս‏SD⁣С'  sent=1 (117.32)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Ս⁣S⁣D‏С'  sent=2 (3,558.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'D‎А‏I'  sent=4 (90,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ՍSD‏С'  sent=5 (10,201.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁯⁡DA﻿I'  sent=3 (90,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'D‎АI'  sent=3 (60,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ЕTН'  sent=1 (0.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ՍSD⁤Т'  sent=1 (200.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Ս‏S‎DС'  sent=1 (1,500.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'DА‎I'  sent=1 (30,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Ս‏S⁣D⁣Т'  sent=1 (127.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Ս⁤SD⁣С'  sent=2 (75.04)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'DА⁤I'  sent=1 (30,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ЕT‏Н'  sent=1 (0.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Ս‎S⁣D⁣Т'  sent=4 (7,463.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁬‍DA⁤I⁤'  sent=1 (30,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Ս⁣SDТ'  sent=1 (6,780.63)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'DА⁣I'  sent=1 (10,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁫D⁬A⁡I﻿⁬'  sent=1 (43,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '‎D⁢Α‌І⁬‎'  sent=3 (3,555.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁫D⁯Α⁯І⁬⁫'  sent=1 (29,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Е᠎T᠎Н'  sent=5 (6.60)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ERC20'  sent=4 (32,465.80)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ՍS⁣DТ'  sent=1 (536.91)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁪D⁡Α⁯І⁫﻿'  sent=1 (26,965.71)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁠D⁣Α‎І‌⁣'  sent=3 (23,349.92)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁢U⁫S⁪D⁫Τ⁠‎'  sent=2 (5,440.24)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'U⁢S⁤D⁤Т⁤'  sent=14 (24,575.34)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'D⁣AI'  sent=2 (6,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ꓴꓢꓓꓔ'  sent=4 (2,307.82)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁯D⁫Α⁪І⁪⁪'  sent=1 (4,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'D‍⁣‎⁣A‏⁣‏Ι⁣‍'  sent=1 (1,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '‎D⁢Α⁣І⁬⁫'  sent=1 (1,283.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Ε‌⁣R‎C‍⁣⁣​‍2⁣‏​‍‌⁣⁣‍​0‎⁣‏‎‍​'  sent=1 (2,226.20)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'EꓔH'  sent=2 (0.05)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁪D⁬Α⁡І⁤⁪'  sent=3 (139,778.32)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'D‏⁣‌‎⁣A‌⁣‎‍⁣І​‏'  sent=1 (745.06)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'D⁣‎‍⁣Α‌⁣‏​⁣I‎⁣​‎'  sent=2 (2,240.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'D‎А⁣​I‏‌⁣‌‌‍​'  sent=3 (3,360.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'D​А⁣​‏‍I⁣‌‏‎​'  sent=1 (1,555.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ꓓꓮꓲ'  sent=7 (18,966.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'DАІ'  sent=1 (0.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'DА1'  sent=3 (47,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: DAI  out=4,093,402.68  in=2,671,358.40
+    [🪙] TOKEN: DAl  out=569,839.53  in=0.00
+    [🪙] TOKEN: Dai Stablecoin  out=15,999.71  in=0.00
+    [🪙] TOKEN: USDC  out=103,981.81  in=103,981.81
+    [🪙] TOKEN: USDT  out=1,019,815.83  in=391,871.49
+  [Depth 1] 0xf073d67090...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 107 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_107.csv
+  Done. Total: 107 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 152 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_152.csv
+  Done. Total: 152 records.
+    [🟡 SPOOF] '以太人生'  sent=0 (0.00)  recv=1 (5.00)
+           → RECEIVER ONLY — likely dust/spam noise, not operator
+    [🟡 SPOOF] '以太AI'  sent=0 (0.00)  recv=1 (5.00)
+           → RECEIVER ONLY — likely dust/spam noise, not operator
+    [🔴 SPOOF] 'EꓔH'  sent=17 (14.34)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🟠 SPOOF] 'ꓴꓢꓓС'  sent=4 (3,829.12)  recv=1 (299.70)
+           → BOTH DIRECTIONS — examine individually
+    [🪙] TOKEN: ARB  out=7,565.87  in=7,565.87
+    [🪙] TOKEN: USDC  out=34,644.55  in=20,761.10
+    [🪙] TOKEN: USDT  out=460.27  in=463.08
+  [Depth 1] 0x1d6cfe3f17...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 222 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_222.csv
+  Done. Total: 222 records.
+  [*] Fetching internal transactions...
+    Fetched 2 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_2.csv
+  Done. Total: 2 records.
+    [🌉] BRIDGE DETECTED: LiFi Diamond → MULTI-CHAIN  (0.03486 ETH)
+         Continue trace on MULTI-CHAIN for: 0x1d6cfe3f1713bb4669096b19e6528cc5d1edcbdd
+    [🌉] BRIDGE DETECTED: LiFi Diamond → MULTI-CHAIN  (0.03159 ETH)
+         Continue trace on MULTI-CHAIN for: 0x1d6cfe3f1713bb4669096b19e6528cc5d1edcbdd
+    [🌉] BRIDGE DETECTED: LiFi Diamond → MULTI-CHAIN  (0.05886 ETH)
+         Continue trace on MULTI-CHAIN for: 0x1d6cfe3f1713bb4669096b19e6528cc5d1edcbdd
+  [*] Fetching ERC-20 transfers...
+    Fetched 378 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_378.csv
+  Done. Total: 378 records.
+    [🔴 SPOOF] 'ꓴꓢꓓС'  sent=14 (4,564.51)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🟠 SPOOF] 'ꓴꓢꓓꓔ'  sent=2 (5.39)  recv=1 (5.00)
+           → BOTH DIRECTIONS — examine individually
+    [🔴 SPOOF] 'ꓰꓔΗ'  sent=1 (0.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🟡 SPOOF] 'ꓰТН'  sent=0 (0.00)  recv=1 (0.00)
+           → RECEIVER ONLY — likely dust/spam noise, not operator
+    [🪙] TOKEN: DAI  out=282.17  in=276.21
+    [🪙] TOKEN: Dai Stablecoin  out=235.96  in=0.00
+    [🪙] TOKEN: USDC  out=28,416.29  in=21,586.92
+    [🪙] TOKEN: USDT  out=1,606.50  in=1,544.25
+  [Depth 1] 0x1d6cfaf8e1...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 2 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_2.csv
+  Done. Total: 2 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 2 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_2.csv
+  Done. Total: 2 records.
+    [🪙] TOKEN: DAI  out=0.07  in=0.07
+  [Depth 1] 0x90f34f0a4a...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 18 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_18.csv
+  Done. Total: 18 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 38 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_38.csv
+  Done. Total: 38 records.
+    [🪙] TOKEN: DAI  out=769.00  in=519.00
+  [Depth 1] 0xe8b1984650...  (wallet: johnlick.eth)
+  [*] Fetching normal transactions from block 0...
+    Fetched 37 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_37.csv
+  Done. Total: 37 records.
+  [*] Fetching internal transactions...
+    Fetched 7 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_7.csv
+  Done. Total: 7 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 12 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_12.csv
+  Done. Total: 12 records.
+    [🪙] TOKEN: DAI  out=0.67  in=0.67
+    [🪙] TOKEN: USDT  out=0.74  in=0.10
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x1509b54dfe30dca512a981cac6d9181560919851
+         (normal=1,051  internal=0  erc20=10,000)
+  [Depth 1] 0x1509b54dfe...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x97c96bc076fa4a3e1f1411f496dbf2c5f7586870
+         (normal=97  internal=1  erc20=10,000)
+  [Depth 1] 0x97c96bc076...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x290b3b9f7661a6834135be44c3475aef987fa3b2
+         (normal=1,954  internal=1  erc20=10,000)
+  [Depth 1] 0x290b3b9f76...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0x5e2a799d10...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 6 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_6.csv
+  Done. Total: 6 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 3 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_3.csv
+  Done. Total: 3 records.
+    [🔴 SPOOF] 'EꓔH'  sent=1 (0.02)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+  [Depth 2] 0x9008d19f58...  (defi: CoW Protocol Settlement)
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x059b2051bc369a52dfa4bcbaa77388483279320c
+         (normal=1,321  internal=0  erc20=10,000)
+  [Depth 2] 0x059b2051bc...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0x0d2dd1ef9d...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 10 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_10.csv
+  Done. Total: 10 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 4 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_4.csv
+  Done. Total: 4 records.
+    [🪙] TOKEN: USDC  out=8,061.90  in=8,061.90
+  [Depth 2] 0xc02aaa39b2...  (defi: WETH)
+  [Depth 2] 0x9359ecf077...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 42 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_42.csv
+  Done. Total: 42 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 352 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_352.csv
+  Done. Total: 352 records.
+    [🟡 SPOOF] '₦ɆłⱤØ'  sent=0 (0.00)  recv=1 (29,205,618,203.52)
+           → RECEIVER ONLY — likely dust/spam noise, not operator
+    [🔴 SPOOF] 'W​‏⁣E‎‏⁣Τ‍​⁣‌‍H'  sent=1 (0.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ERC20'  sent=1 (0.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: KNC  out=744,212.84  in=744,204.84
+    [🪙] TOKEN: Reward Claim Position - https://BLEXfi.tech  out=1,360.00  in=0.00
+    [🪙] TOKEN: Rewards Token From https://axpool.site  out=267.00  in=0.00
+    [🪙] TOKEN: WETH  out=1,933.52  in=1,799.99
+  [Depth 2] 0xacff79656b...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 2 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_2.csv
+  Done. Total: 2 records.
+    [🪙] TOKEN: USDT  out=0.00  in=0.00
+  [Depth 2] 0xacf46cad46...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 3 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_3.csv
+  Done. Total: 3 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 2 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_2.csv
+  Done. Total: 2 records.
+    [🪙] TOKEN: USDT  out=0.00  in=0.00
+  [Depth 2] 0xacf0939916...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 2 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_2.csv
+  Done. Total: 2 records.
+    [🪙] TOKEN: USDT  out=0.00  in=0.00
+  [Depth 2] 0xacfbe26df0...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 2 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_2.csv
+  Done. Total: 2 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+Traceback (most recent call last):
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 787, in urlopen
+    response = self._make_request(
+               ^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 488, in _make_request
+    raise new_e
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 464, in _make_request
+    self._validate_conn(conn)
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 1093, in _validate_conn
+    conn.connect()
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/connection.py", line 796, in connect
+    sock_and_verified = _ssl_wrap_socket_and_match_hostname(
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/connection.py", line 975, in _ssl_wrap_socket_and_match_hostname
+    ssl_sock = ssl_wrap_socket(
+               ^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/util/ssl_.py", line 483, in ssl_wrap_socket
+    ssl_sock = _ssl_wrap_socket_impl(sock, context, tls_in_tls, server_hostname)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/util/ssl_.py", line 527, in _ssl_wrap_socket_impl
+    return ssl_context.wrap_socket(sock, server_hostname=server_hostname)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/ssl.py", line 455, in wrap_socket
+    return self.sslsocket_class._create(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/ssl.py", line 1042, in _create
+    self.do_handshake()
+  File "/usr/lib/python3.12/ssl.py", line 1320, in do_handshake
+    self._sslobj.do_handshake()
+ConnectionResetError: [Errno 104] Connection reset by peer
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/requests/adapters.py", line 644, in send
+    resp = conn.urlopen(
+           ^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 841, in urlopen
+    retries = retries.increment(
+              ^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/util/retry.py", line 474, in increment
+    raise reraise(type(error), error, _stacktrace)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/util/util.py", line 38, in reraise
+    raise value.with_traceback(tb)
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 787, in urlopen
+    response = self._make_request(
+               ^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 488, in _make_request
+    raise new_e
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 464, in _make_request
+    self._validate_conn(conn)
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 1093, in _validate_conn
+    conn.connect()
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/connection.py", line 796, in connect
+    sock_and_verified = _ssl_wrap_socket_and_match_hostname(
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/connection.py", line 975, in _ssl_wrap_socket_and_match_hostname
+    ssl_sock = ssl_wrap_socket(
+               ^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/util/ssl_.py", line 483, in ssl_wrap_socket
+    ssl_sock = _ssl_wrap_socket_impl(sock, context, tls_in_tls, server_hostname)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/urllib3/util/ssl_.py", line 527, in _ssl_wrap_socket_impl
+    return ssl_context.wrap_socket(sock, server_hostname=server_hostname)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/ssl.py", line 455, in wrap_socket
+    return self.sslsocket_class._create(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/ssl.py", line 1042, in _create
+    self.do_handshake()
+  File "/usr/lib/python3.12/ssl.py", line 1320, in do_handshake
+    self._sslobj.do_handshake()
+urllib3.exceptions.ProtocolError: ('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer'))
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/digitalhub/work/notebooks/py_analysis/wallet_investigator.py", line 555, in _get
+    resp = requests.get(self.BASE_URL, params=params, timeout=60)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/requests/api.py", line 73, in get
+    return request("get", url, params=params, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/requests/api.py", line 59, in request
+    return session.request(method=method, url=url, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/requests/sessions.py", line 589, in request
+    resp = self.send(prep, **send_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/requests/sessions.py", line 703, in send
+    r = adapter.send(request, **kwargs)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/venv/lib/python3.12/site-packages/requests/adapters.py", line 659, in send
+    raise ConnectionError(err, request=request)
+requests.exceptions.ConnectionError: ('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer'))
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/digitalhub/work/notebooks/py_analysis/multi_hop_tracer.py", line 1321, in <module>
+    result = tracer.trace(
+             ^^^^^^^^^^^^^
+  File "/home/digitalhub/work/notebooks/py_analysis/multi_hop_tracer.py", line 602, in trace
+    raw_erc20 = self.etherscan.get_erc20_transfers(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/notebooks/py_analysis/wallet_investigator.py", line 684, in get_erc20_transfers
+    return self._paginate(params, max_records=max_records)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/notebooks/py_analysis/wallet_investigator.py", line 620, in _paginate
+    data  = self._get(params)
+            ^^^^^^^^^^^^^^^^^
+  File "/home/digitalhub/work/notebooks/py_analysis/wallet_investigator.py", line 597, in _get
+    raise ConnectionError(f"Request failed: {e}")
+ConnectionError: Request failed: ('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer'))
