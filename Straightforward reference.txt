@@ -1,0 +1,107 @@
+Straightforward reference guide. Here's every command you'll use.
+
+---
+
+## `wallet_investigator.py`
+
+**Ethereum (default)**
+```bash
+python wallet_investigator.py 0xADDRESS
+```
+
+**Other chains**
+```bash
+python wallet_investigator.py 0xADDRESS arbitrum
+python wallet_investigator.py 0xADDRESS polygon
+python wallet_investigator.py 0xADDRESS base
+python wallet_investigator.py 0xADDRESS optimism
+python wallet_investigator.py 0xADDRESS bsc
+python wallet_investigator.py 0xADDRESS avalanche
+```
+
+---
+
+## `multi_hop_tracer.py`
+
+**Syntax:**
+```bash
+python multi_hop_tracer.py <address> <direction> <depth> <min_eth> <chain>
+```
+
+**Forward trace — follow where money went**
+```bash
+# Ethereum, depth 2, min 0.1 ETH
+python multi_hop_tracer.py 0xADDRESS forward 2 0.1
+
+# Ethereum, depth 3, min 1 ETH (for high-value cases)
+python multi_hop_tracer.py 0xADDRESS forward 3 1.0
+
+# Ethereum, depth 1, min 0.01 ETH (shallow, wide net)
+python multi_hop_tracer.py 0xADDRESS forward 1 0.01
+```
+
+**Backward trace — find where money came from**
+```bash
+# Ethereum, depth 2, min 0.1 ETH
+python multi_hop_tracer.py 0xADDRESS backward 2 0.1
+
+# Ethereum, depth 3, min 1 ETH
+python multi_hop_tracer.py 0xADDRESS backward 3 1.0
+```
+
+**Other chains**
+```bash
+python multi_hop_tracer.py 0xADDRESS forward 2 0.1 arbitrum
+python multi_hop_tracer.py 0xADDRESS forward 2 0.1 polygon
+python multi_hop_tracer.py 0xADDRESS forward 2 0.1 base
+python multi_hop_tracer.py 0xADDRESS forward 2 0.1 optimism
+python multi_hop_tracer.py 0xADDRESS forward 2 0.1 bsc
+python multi_hop_tracer.py 0xADDRESS forward 2 0.1 avalanche
+
+# Backward on other chains
+python multi_hop_tracer.py 0xADDRESS backward 2 0.1 arbitrum
+python multi_hop_tracer.py 0xADDRESS backward 2 0.1 polygon
+```
+
+---
+
+## Parameter guidance
+
+| Parameter | What it controls | Recommended values |
+|-----------|-----------------|-------------------|
+| `direction` | Forward = where did money go. Backward = where did it come from | Start with backward on unknown wallets |
+| `depth` | How many hops to follow | 2 for most investigations. 3 for deep traces. Never go above 3 without a high min_eth |
+| `min_eth` | Minimum ETH value to follow | 0.1 for general use. 1.0 for high-value cases. 0.01 only for small wallets |
+| `chain` | Which blockchain | Defaults to ethereum if omitted |
+
+---
+
+## Typical investigation workflow
+
+```bash
+# Step 1 — Profile the address
+python wallet_investigator.py 0xTARGET
+
+# Step 2 — Trace backward to find funding source
+python multi_hop_tracer.py 0xTARGET backward 2 0.1
+
+# Step 3 — Trace forward to find where funds went
+python multi_hop_tracer.py 0xTARGET forward 2 0.1
+
+# Step 4 — If bridge detected, continue on destination chain
+python wallet_investigator.py 0xTARGET arbitrum
+python multi_hop_tracer.py 0xTARGET forward 2 0.1 arbitrum
+
+# Step 5 — Profile any high-retention wallets found in the trace
+python wallet_investigator.py 0xHOPADDRESS
+```
+
+---
+
+## Things to remember
+
+- Always run `wallet_investigator.py` first on any address — it gives you the full picture before you commit to a trace
+- Increase `min_eth` before increasing `depth` — `depth=3 min_eth=0.01` will run for hours and produce noise
+- If a trace hits the 30,000 record cap on a hop, run `wallet_investigator.py` directly on that address for full data
+- Check the `unknown_high_volume_ethereum.csv` after every trace and add identified addresses to `KNOWN_LABELS`
+- BSC, Base, Optimism and Avalanche require a paid Etherscan plan to activate
