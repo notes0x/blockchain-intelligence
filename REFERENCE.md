@@ -1,4 +1,6 @@
-Straightforward reference guide. Here's every command you'll use.
+# Blockchain Intelligence Toolkit — Reference Guide
+
+A complete command reference for `wallet_investigator.py` and `multi_hop_tracer.py`.
 
 ---
 
@@ -23,7 +25,7 @@ python wallet_investigator.py 0xADDRESS avalanche
 
 ## `multi_hop_tracer.py`
 
-**Syntax:**
+**Syntax**
 ```bash
 python multi_hop_tracer.py <address> <direction> <depth> <min_eth> <chain>
 ```
@@ -65,7 +67,7 @@ python multi_hop_tracer.py 0xADDRESS backward 2 0.1 polygon
 
 ---
 
-## Parameter guidance
+## Parameter Guidance
 
 | Parameter | What it controls | Recommended values |
 |-----------|-----------------|-------------------|
@@ -76,7 +78,7 @@ python multi_hop_tracer.py 0xADDRESS backward 2 0.1 polygon
 
 ---
 
-## Typical investigation workflow
+## Typical Investigation Workflow
 
 ```bash
 # Step 1 — Profile the address
@@ -98,10 +100,48 @@ python wallet_investigator.py 0xHOPADDRESS
 
 ---
 
-## Things to remember
+## Things to Remember
 
 - Always run `wallet_investigator.py` first on any address — it gives you the full picture before you commit to a trace
 - Increase `min_eth` before increasing `depth` — `depth=3 min_eth=0.01` will run for hours and produce noise
 - If a trace hits the 30,000 record cap on a hop, run `wallet_investigator.py` directly on that address for full data
-- Check the `unknown_high_volume_ethereum.csv` after every trace and add identified addresses to `KNOWN_LABELS`
+- Check `unknown_high_volume_ethereum.csv` after every trace and add identified addresses to `KNOWN_LABELS`
 - BSC, Base, Optimism and Avalanche require a paid Etherscan plan to activate
+
+---
+
+## Output Files
+
+### `wallet_investigator.py`
+| File | Contents |
+|------|----------|
+| `output_..._normal.csv` | All normal transactions |
+| `output_..._internal.csv` | All internal transactions |
+| `output_..._erc20.csv` | All ERC-20 transfers |
+| `bridge_events_....csv` | Bridge deposits detected (if any) |
+
+### `multi_hop_tracer.py`
+| File | Contents |
+|------|----------|
+| `trace_..._forward.csv` | Graph edge list (from, to, weight) |
+| `bridge_events_..._forward.csv` | Bridge deposits across all hops |
+| `token_flows_..._forward.csv` | All token flows including spam |
+| `token_flows_..._forward_signal.csv` | Filtered signal tokens only |
+| `unknown_high_volume_ethereum.csv` | Addresses that hit the volume cap |
+
+> All files are saved to a subfolder named after the target address, located next to the scripts.
+> Re-running the same direction overwrites previous output files — rename or move them first if you need to preserve multiple runs.
+
+---
+
+## Supported Chains
+
+| Chain | Key | Native Token | Explorer | Notes |
+|-------|-----|-------------|----------|-------|
+| Ethereum | `ethereum` | ETH | Etherscan | Free tier |
+| Arbitrum | `arbitrum` | ETH | Arbiscan | Free tier |
+| Polygon | `polygon` | MATIC | Polygonscan | Free tier |
+| Base | `base` | ETH | Basescan | Paid plan required |
+| Optimism | `optimism` | ETH | Optimistic Etherscan | Paid plan required |
+| BNB Smart Chain | `bsc` | BNB | BscScan | Paid plan required |
+| Avalanche | `avalanche` | AVAX | Snowscan | Paid plan required |
