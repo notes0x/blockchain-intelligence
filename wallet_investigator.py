@@ -222,6 +222,14 @@ KNOWN_LABELS = {
     "0x12d66f87a04a9e220c9d1f4b94f4b05ff3ef51f0": {"label": "Tornado Cash 1 ETH",          "category": "mixer"},
     "0x47ce0c6ed5b0ce3d3a51fdb1c52dc66a7c3c2936": {"label": "Tornado Cash 10 ETH",         "category": "mixer"},
     "0x910cbd523d972eb0a6f4cae4618ad62622b39dbf": {"label": "Tornado Cash 100 ETH",        "category": "mixer"},
+
+    # ── John Daghita (Lick) Investigation ────────────────────────────
+    "0xc7a253fd3c61cf69d043e6184c107df4e29475b5": {"label": "USG Bitfinex Seizure Address",        "category": "high_risk"},
+    "0x8924b17fd7512953949de703a7c97484e66e0bec": {"label": "John Daghita Wallet 1",               "category": "high_risk"},
+    "0x8924c9f36cb96956649a947aa7ec5e036bd40bec": {"label": "John Daghita Wallet 2",               "category": "high_risk"},
+    "0xc9e6e51c7da9ff1198fdc5b3369efeda9b19c34c": {"label": "Layering Wallet — USG Feeder",        "category": "high_risk"},
+    "0xe0f7a45a491d53f9361d35b4ef9908986d3b37b7": {"label": "MEXC Feeder — Fake_Phishing1738314",  "category": "high_risk"},
+
 }
 
 KNOWN_SELECTORS = {
