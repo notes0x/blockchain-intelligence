@@ -1,0 +1,104 @@
+[+] MultiHopTracer connected to Etherscan. Block: 24,857,009
+
+============================================================
+  MULTI-HOP TRACE
+  Seed         : 0x25947e065fc59368cd949683295a472242e87687
+  Chain        : ETHEREUM (ETH)
+  Direction    : 3
+  Max depth    : 1
+  Min ETH      : 0.001 ETH
+  Token tracing: ON (min $100)
+  Vol. limit   : nonce > 50,000
+  BFS rec. cap : 30,000 per tx type per hop (seed unlimited)
+============================================================
+
+  [Depth 0] 0x25947e065f...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 183 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_183.csv
+  Done. Total: 183 records.
+  [*] Fetching internal transactions...
+    Fetched 176 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_176.csv
+  Done. Total: 176 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 130 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_130.csv
+  Done. Total: 130 records.
+    [🔴 SPOOF] 'ΕТℋ'  sent=1 (50.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ĖTḨ'  sent=50 (2,856.30)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'EꓔH'  sent=5 (285.63)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ERC20'  sent=10 (546.26)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ℰ⊤ℋ'  sent=2 (125.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xd37bbe5744d730a1d98d8dc97c42f0ca46ad7146
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 1] 0xd37bbe5744...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+
+[+] 1 unknown high-volume address(es) logged.
+    Saved to : /home/digitalhub/work/notebooks/py_analysis/0x25947e...7687/unknown_high_volume_ethereum.csv
+    Review each — if identified, add to KNOWN_LABELS like:
+    "0xADDRESS": {"label": "Name", "category": "cex|defi|bridge|mixer"},
+
+    https://etherscan.io/address/0xd37bbe5744d730a1d98d8dc97c42f0ca46ad7146  (contract)
+
+════════════════════════════════════════════════════════════
+  TRACE REPORT
+  Seed      : 0x25947e065fc59368cd949683295a472242e87687
+  Chain     : ETHEREUM (ETH)
+  Direction : 3
+  Generated : 2026-04-11 14:12 UTC
+════════════════════════════════════════════════════════════
+
+  Addresses traced    : 2
+  Graph edges         : 6
+  Max depth           : 1
+  Exchange endpoints  : 0
+  Mixer endpoints     : 0
+  High-volume halted  : 1
+  Bridge events found : 0
+  Token types seen    : none
+  ⚠️  Spoof tokens at  : 1 address(es)
+  Total ETH traced    : 417.31419
+
+────────────────────────────────────────────────────────────
+  HOP-BY-HOP BREAKDOWN
+────────────────────────────────────────────────────────────
+
+  ── Depth 0 (1 nodes) ──
+
+    🔵 TRACED  0x25947e065fc59368cd949683295a472242e87687
+    Classification : wallet
+    Transactions   : 359
+    ETH In         : 285.63189
+    ETH Out        : 285.63000
+    Retained       : 0.00189
+    ⚠️  SPOOF TOKENS (5):
+       🔴 'ΕТℋ'  sent=1 (50.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ĖTḨ'  sent=50 (2,856.30)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'EꓔH'  sent=5 (285.63)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ERC20'  sent=10 (546.26)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ℰ⊤ℋ'  sent=2 (125.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+
+  ── Depth 1 (1 nodes) ──
+
+    🔴 HALTED  0xd37bbe5744d730a1d98d8dc97c42f0ca46ad7146 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+════════════════════════════════════════════════════════════
+
+[+] Edge list saved: /home/digitalhub/work/notebooks/py_analysis/0x25947e...7687/trace_0x25947e...7687_3.csv

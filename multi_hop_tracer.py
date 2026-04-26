@@ -46,6 +46,8 @@ from wallet_investigator import (
     LabelEnricher,
     GraphBuilder,
     BridgeDetector,
+    ClusterAnalyzer,    # NEW: Feature4
+    SanctionsChecker,   # NEW: Feature2
     KNOWN_LABELS,
     BRIDGE_CONTRACTS,
     CHAIN_CONFIG,
@@ -307,6 +309,7 @@ def make_hop(
     tx_count, eth_in, eth_out, first_seen, last_seen,
     expansion_halted=False, halt_reason=None,
     spoof_tokens=None,
+    cluster_id=None, sanctioned_hit=False, sanctions_proximity=-1,  # NEW: Feature2 + Feature4
 ) -> dict:
     return {
         "address":          address,
@@ -323,6 +326,9 @@ def make_hop(
         "expansion_halted": expansion_halted,
         "halt_reason":      halt_reason,
         "spoof_tokens":     spoof_tokens or [],
+        "cluster_id":       cluster_id,                    # NEW: Feature4
+        "sanctioned_hit":   sanctioned_hit,                # NEW: Feature2
+        "sanctions_proximity": sanctions_proximity,        # NEW: Feature2
     }
 
 
@@ -367,6 +373,8 @@ class MultiHopTracer:
         self.classifier      = NodeClassifier(self.enricher, self.w3, self.etherscan)
         self.grapher         = GraphBuilder()
         self.bridge_detector = BridgeDetector(source_chain=chain)
+        self.cluster_analyzer = ClusterAnalyzer(self.enricher)  # NEW: Feature4
+        self.sanctions_checker = SanctionsChecker()             # NEW: Feature2
 
     # Maximum records fetched per transaction type per hop during BFS.
     # The seed (depth=0) is always unlimited — it's your investigation target.
@@ -406,6 +414,7 @@ class MultiHopTracer:
         visited           = set()
         all_bridge_events = []   # Stage 1: accumulate bridge events across all hops
         token_flows       = []   # ERC-20 flows found across all hops
+        all_internal_txs  = []   # NEW: Feature4 — collect internal txs for clustering
 
         while queue:
             current_addr, depth, parent = queue.popleft()
@@ -467,6 +476,10 @@ class MultiHopTracer:
 
             df          = self.normalizer.normal_txs(raw_txs, current_addr)   if raw_txs      else pd.DataFrame()
             internal_df = self.normalizer.internal_txs(raw_internal, current_addr) if raw_internal else pd.DataFrame()
+
+            # NEW: Feature4 — accumulate internal txs for clustering
+            if not internal_df.empty:
+                all_internal_txs.append(internal_df)
 
             # ── Combined ETH volume (normal + internal) ───────────
             # Internal txs represent ETH moved via contract calls —
@@ -741,6 +754,32 @@ class MultiHopTracer:
             pd.concat(token_flows, ignore_index=True)
             if token_flows else pd.DataFrame()
         )
+
+        # NEW: Feature4 + Feature2 — Enrich hops_df with clusters and sanctions
+        if not hops_df.empty:
+            # ── Clustering (Feature 4) ───────────────────────────
+            combined_internal_df = (
+                pd.concat(all_internal_txs, ignore_index=True)
+                if all_internal_txs else pd.DataFrame()
+            )
+            if not combined_internal_df.empty:
+                clusters = self.cluster_analyzer.build_clusters(combined_internal_df)
+                hops_df["cluster_id"] = hops_df["address"].apply(
+                    lambda a: clusters.get(a.lower(), None)
+                )
+                print(f"  [📊] Clustering: {len(clusters)} addresses in {len(set(clusters.values()))} clusters")
+            else:
+                hops_df["cluster_id"] = None
+
+            # ── Sanctions screening (Feature 2) ───────────────────
+            hops_df = self.sanctions_checker.check_df(hops_df, "address")
+            hops_df["sanctions_proximity"] = hops_df["address"].apply(
+                lambda a: self.sanctions_checker.degrees_from_sanctioned(G, a)
+            )
+            hits = hops_df["sanctioned_hit"].sum()
+            if hits > 0:
+                print(f"  [🚨] Sanctions screening: {int(hits)} direct hit(s) on OFAC SDN list")
+
         summary            = self._build_summary(seed, hops_df, G, combined_token_df)
 
         # ── Export unknown high-volume addresses ──────────────────
@@ -1045,6 +1084,15 @@ class MultiHopTracer:
         print(f"  Exchange endpoints  : {summary.get('exchange_endpoints', 0)}")
         print(f"  Mixer endpoints     : {summary.get('mixer_endpoints', 0)}")
         print(f"  High-volume halted  : {summary.get('high_volume_halted', 0)}")
+        # NEW: Feature4 + Feature2 — add clustering and sanctions summary
+        if not hops_df.empty:
+            clustered = hops_df["cluster_id"].notna().sum()
+            if clustered > 0:
+                num_clusters = int(hops_df[hops_df["cluster_id"].notna()]["cluster_id"].nunique())
+                print(f"  Clusters found      : {num_clusters} ({int(clustered)} addresses)")
+            sanctioned_hits = hops_df["sanctioned_hit"].sum()
+            if sanctioned_hits > 0:
+                print(f"  🚨 SANCTIONS HITS   : {int(sanctioned_hits)}")
         print(f"  Bridge events found : {len(bridge_df)}")
         # Show top signal tokens by outbound volume instead of raw symbol list
         token_summary_clean = summary.get("token_summary", {})
@@ -1082,6 +1130,21 @@ class MultiHopTracer:
                 print(f"    Retained       : {hop['retention_eth']:.5f}")
                 if hop["expansion_halted"]:
                     print(f"    Halt reason    : {hop['halt_reason']}")
+
+                # NEW: Feature4 — Show cluster membership if any
+                if pd.notna(hop.get("cluster_id")):
+                    print(f"    Cluster ID     : {int(hop['cluster_id'])}")
+
+                # NEW: Feature2 — Show sanctions screening results
+                if hop.get("sanctioned_hit", False):
+                    entity = hop.get("sanctioned_entity", "Unknown")
+                    print(f"    🚨 SANCTIONS HIT: {entity}")
+                elif pd.notna(hop.get("sanctions_proximity")) and hop["sanctions_proximity"] >= 0:
+                    proximity = int(hop["sanctions_proximity"])
+                    if proximity == 0:
+                        print(f"    ⚠️  Direct OFAC SDN match")
+                    else:
+                        print(f"    ⚠️  {proximity} hop(s) from sanctioned address")
 
                 # Show spoof tokens detected at this hop
                 spoofs = hop.get("spoof_tokens", [])
