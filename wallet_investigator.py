@@ -11,6 +11,37 @@ Usage:
     inv = WalletInvestigator(chain="polygon")           # Polygon
     report = inv.investigate("0xADDRESS")
 """
+# =============================================================================
+# CHANGE LOG
+# Feature 1  — Privacy protocol addresses (Railgun, Aztec Connect, Umbra,
+#               Privacy Pools) added to KNOWN_LABELS under category "mixer"
+# Feature 2  — SanctionsChecker class (OFAC SDN download, caching,
+#               is_sanctioned, check_df, degrees_from_sanctioned);
+#               SANCTIONS_HIT / SANCTIONS_PROXIMITY risk flags appended to
+#               get_risk_flags(); SANCTIONS SCREENING section appended to
+#               print_report()
+# Feature 3  — PriceOracle class (DefiLlama, _cache/prices.json);
+#               enrich_usd=False param on investigate(); USD display appended
+#               to VOLUME and BALANCE SHEET sections in print_report()
+# Feature 4  — ClusterAnalyzer class (common-input-ownership heuristic,
+#               nx.connected_components); defined here, integrated in
+#               multi_hop_tracer.py
+# Feature 5  — BridgeDetector.correlate_third_party() method for Stage 3
+#               amount+timing bridge correlation; ETHERSCAN_ALLOWED_CHAINS
+#               constant added near CHAIN_CONFIG
+# Feature 6  — GraphBuilder.export_graph() static method (GEXF + GraphML);
+#               graph_exports key added to investigate() return dict;
+#               export paths appended to print_report()
+# Feature 7  — ReportExporter class (reportlab PDF); export_pdf=False param
+#               on investigate(); pdf_report key added to return dict
+#               New dependency: pip install reportlab (already installed)
+# Feature 8  — MempoolWatcher class (WebSocket pending tx alerts, backoff
+#               reconnection); WalletInvestigator.get_watchlist() added
+#
+# NOT TOUCHED: DataNormalizer, EtherscanClient._paginate(),
+#              PatternDetector, KNOWN_SELECTORS, existing risk flag logic,
+#              existing print_report() sections (all new sections appended)
+# =============================================================================
 
 import os
 import sys
@@ -20,12 +51,28 @@ import requests
 import pandas as pd
 import numpy as np
 import networkx as nx
+from collections import deque  # NEW: Feature2 (SanctionsChecker.degrees_from_sanctioned)
 
 from datetime import datetime, timezone
 from dotenv import load_dotenv
 from web3 import Web3
 
 load_dotenv()
+
+# ── Optional dependency: reportlab (Feature 7 — PDF export) ──  # NEW: Feature7
+# pip install reportlab
+try:  # NEW: Feature7
+    from reportlab.lib.pagesizes import letter  # NEW: Feature7
+    from reportlab.platypus import (  # NEW: Feature7
+        SimpleDocTemplate, Paragraph, Table, TableStyle, Spacer, PageBreak  # NEW: Feature7
+    )  # NEW: Feature7
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle  # NEW: Feature7
+    from reportlab.lib import colors as rl_colors  # NEW: Feature7
+    from reportlab.lib.units import inch  # NEW: Feature7
+    from reportlab.graphics.shapes import Drawing, Rect, String  # NEW: Feature7
+    _REPORTLAB_AVAILABLE = True  # NEW: Feature7
+except ImportError:  # NEW: Feature7
+    _REPORTLAB_AVAILABLE = False  # NEW: Feature7
 
 # ─────────────────────────────────────────────────────────────────
 # SCRIPT DIRECTORY — all output paths resolve relative to this
@@ -83,6 +130,10 @@ CHAIN_CONFIG = {
 }
 
 ETHERSCAN_V2_URL = "https://api.etherscan.io/v2/api"
+
+# Chains available on the free Etherscan V2 plan.             # NEW: Feature5
+# Gate ALL new cross-chain API calls behind this allowlist.   # NEW: Feature5
+ETHERSCAN_ALLOWED_CHAINS = {"ethereum", "arbitrum", "polygon"}  # NEW: Feature5
 
 # ─────────────────────────────────────────────────────────────────
 # KNOWN LABELS DATABASE
@@ -222,6 +273,20 @@ KNOWN_LABELS = {
     "0x12d66f87a04a9e220c9d1f4b94f4b05ff3ef51f0": {"label": "Tornado Cash 1 ETH",          "category": "mixer"},
     "0x47ce0c6ed5b0ce3d3a51fdb1c52dc66a7c3c2936": {"label": "Tornado Cash 10 ETH",         "category": "mixer"},
     "0x910cbd523d972eb0a6f4cae4618ad62622b39dbf": {"label": "Tornado Cash 100 ETH",        "category": "mixer"},
+
+    # ── Railgun (ZK privacy protocol — Tornado Cash alternative) ─  # NEW: Feature1
+    "0xfa7093cdd9ee6932b4eb2c9e1cde7ce00b1fa4b9": {"label": "Railgun Smart Wallet",        "category": "mixer"},  # NEW: Feature1
+    "0x0355b7b8cb128fa5692729ab3aaa199c1753f726": {"label": "Railgun RelayAdapt",           "category": "mixer"},  # NEW: Feature1
+
+    # ── Aztec Connect (ZK rollup — deprecated 2024) ───────────────  # NEW: Feature1
+    "0xff1f2b4adb9df6fc8eafecdcbf96a2b351680455": {"label": "Aztec Connect RollupProcessor", "category": "mixer"},  # NEW: Feature1
+
+    # ── Umbra Protocol (stealth address payments) ─────────────────  # NEW: Feature1
+    "0xfb2dc580eed955b528407b4d36ffafe3da685401": {"label": "Umbra Stealth Payment",        "category": "mixer"},  # NEW: Feature1
+
+    # ── Privacy Pools (Vitalik-endorsed ZK privacy) ───────────────  # NEW: Feature1
+    "0x6818809eefce719e480a7526d76bd3e561526b46": {"label": "Privacy Pools Entrypoint",    "category": "mixer"},  # NEW: Feature1
+    "0xf241d57c6debae225c0f2e6ea1529373c9a9c9fb": {"label": "Privacy Pools ETH",           "category": "mixer"},  # NEW: Feature1
 
     # ── John Daghita (Lick) Investigation ────────────────────────────
     "0xc7a253fd3c61cf69d043e6184c107df4e29475b5": {"label": "USG Bitfinex Seizure Address",        "category": "high_risk"},
@@ -481,6 +546,96 @@ class BridgeDetector:
             .sort_values("timestamp")
             .reset_index(drop=True)
         )
+
+    def correlate_third_party(  # NEW: Feature5
+        self,  # NEW: Feature5
+        bridge_df: pd.DataFrame,  # NEW: Feature5
+        etherscan_clients: dict,  # NEW: Feature5  {chain_name: EtherscanClient}
+        time_window_hours: int = 4,  # NEW: Feature5
+        amount_tolerance: float = 0.15,  # NEW: Feature5
+    ) -> pd.DataFrame:  # NEW: Feature5
+        """Stage 3 bridge correlation: match amount_timing events to destination-chain inbound txs.  # NEW: Feature5
+
+        Adds columns: correlated (bool), dest_tx_hash, dest_timestamp,  # NEW: Feature5
+        dest_amount, dest_chain_confirmed.  Only queries chains in  # NEW: Feature5
+        ETHERSCAN_ALLOWED_CHAINS; sets dest_chain_confirmed='unsupported_on_free_plan'  # NEW: Feature5
+        for all others.  # NEW: Feature5
+        """  # NEW: Feature5
+        if bridge_df.empty:  # NEW: Feature5
+            return bridge_df  # NEW: Feature5
+
+        df = bridge_df.copy()  # NEW: Feature5
+        # Initialise new columns  # NEW: Feature5
+        df["correlated"]          = False  # NEW: Feature5
+        df["dest_tx_hash"]        = None  # NEW: Feature5
+        df["dest_timestamp"]      = None  # NEW: Feature5
+        df["dest_amount"]         = None  # NEW: Feature5
+        df["dest_chain_confirmed"] = None  # NEW: Feature5
+
+        at_mask = df["event_type"] == "amount_timing"  # NEW: Feature5
+        if not at_mask.any():  # NEW: Feature5
+            return df  # NEW: Feature5
+
+        for idx, row in df[at_mask].iterrows():  # NEW: Feature5
+            dest_chain = str(row.get("destination_chain", "")).lower()  # NEW: Feature5
+            wallet     = str(row.get("wallet", ""))  # NEW: Feature5
+            amount_eth = float(row.get("amount_eth", 0) or 0)  # NEW: Feature5
+            timestamp  = row.get("timestamp")  # NEW: Feature5
+
+            if dest_chain not in ETHERSCAN_ALLOWED_CHAINS:  # NEW: Feature5
+                df.at[idx, "dest_chain_confirmed"] = "unsupported_on_free_plan"  # NEW: Feature5
+                print(f"  [bridge-correlate] {dest_chain} not in allowed chains — skipping")  # NEW: Feature5
+                continue  # NEW: Feature5
+
+            client = etherscan_clients.get(dest_chain)  # NEW: Feature5
+            if client is None:  # NEW: Feature5
+                df.at[idx, "dest_chain_confirmed"] = "no_client_available"  # NEW: Feature5
+                continue  # NEW: Feature5
+
+            try:  # NEW: Feature5
+                ts = pd.Timestamp(timestamp) if not isinstance(timestamp, pd.Timestamp) else timestamp  # NEW: Feature5
+                start_ts = int((ts - pd.Timedelta(minutes=30)).timestamp())  # NEW: Feature5
+                end_ts   = int((ts + pd.Timedelta(hours=time_window_hours)).timestamp())  # NEW: Feature5
+
+                dest_txs = client.get_normal_transactions(wallet, start_block=0)  # NEW: Feature5
+                if dest_txs.empty:  # NEW: Feature5
+                    df.at[idx, "dest_chain_confirmed"] = "no_inbound_txs_found"  # NEW: Feature5
+                    continue  # NEW: Feature5
+
+                # Filter to inbound txs within the time window  # NEW: Feature5
+                inbound = dest_txs[  # NEW: Feature5
+                    (dest_txs["to"].str.lower() == wallet.lower()) &  # NEW: Feature5
+                    (dest_txs["timeStamp"].astype(int) >= start_ts) &  # NEW: Feature5
+                    (dest_txs["timeStamp"].astype(int) <= end_ts)  # NEW: Feature5
+                ].copy()  # NEW: Feature5
+
+                if inbound.empty:  # NEW: Feature5
+                    df.at[idx, "dest_chain_confirmed"] = "no_matching_inbound"  # NEW: Feature5
+                    continue  # NEW: Feature5
+
+                # Amount-match within tolerance  # NEW: Feature5
+                inbound["value_eth"] = inbound["value"].astype(float) / 1e18  # NEW: Feature5
+                if amount_eth > 0:  # NEW: Feature5
+                    inbound["_delta"] = (inbound["value_eth"] - amount_eth).abs() / amount_eth  # NEW: Feature5
+                    matched = inbound[inbound["_delta"] <= amount_tolerance]  # NEW: Feature5
+                else:  # NEW: Feature5
+                    matched = inbound  # NEW: Feature5
+
+                if not matched.empty:  # NEW: Feature5
+                    best = matched.sort_values("_delta").iloc[0] if "_delta" in matched.columns else matched.iloc[0]  # NEW: Feature5
+                    df.at[idx, "correlated"]          = True  # NEW: Feature5
+                    df.at[idx, "dest_tx_hash"]        = best.get("hash", "")  # NEW: Feature5
+                    df.at[idx, "dest_timestamp"]      = pd.to_datetime(int(best["timeStamp"]), unit="s", utc=True)  # NEW: Feature5
+                    df.at[idx, "dest_amount"]         = best.get("value_eth", best.get("value_eth", None))  # NEW: Feature5
+                    df.at[idx, "dest_chain_confirmed"] = dest_chain  # NEW: Feature5
+                else:  # NEW: Feature5
+                    df.at[idx, "dest_chain_confirmed"] = "amount_mismatch"  # NEW: Feature5
+
+            except Exception as e:  # NEW: Feature5
+                print(f"  [bridge-correlate] Error querying {dest_chain}: {e}")  # NEW: Feature5
+                df.at[idx, "dest_chain_confirmed"] = f"error: {e}"  # NEW: Feature5
+
+        return df  # NEW: Feature5
 
     def print_report(self, bridge_df: pd.DataFrame, token: str = "ETH"):
         """Print a formatted bridge detection report."""
@@ -1050,6 +1205,864 @@ class GraphBuilder:
             ascending=False
         )
 
+    @staticmethod  # NEW: Feature6
+    def export_graph(  # NEW: Feature6
+        G: nx.DiGraph,  # NEW: Feature6
+        output_dir: str,  # NEW: Feature6
+        filename_stem: str,  # NEW: Feature6
+        formats: list = None,  # NEW: Feature6  default: ["gexf", "graphml"]
+        hops_df: "pd.DataFrame" = None,  # NEW: Feature6  merges eth_in/out/classification
+    ) -> list:  # NEW: Feature6  returns list of written file paths
+        """  # NEW: Feature6
+        Export a NetworkX DiGraph to GEXF and/or GraphML with full node  # NEW: Feature6
+        attribution for Gephi, Maltego, or i2 Analyst's Notebook.  # NEW: Feature6
+        """  # NEW: Feature6
+        if formats is None:  # NEW: Feature6
+            formats = ["gexf", "graphml"]  # NEW: Feature6
+
+        if G.number_of_nodes() == 0:  # NEW: Feature6
+            return []  # NEW: Feature6
+
+        try:  # NEW: Feature6
+            os.makedirs(output_dir, exist_ok=True)  # NEW: Feature6
+
+            # Embed hop-level attributes onto graph nodes if hops_df provided  # NEW: Feature6
+            if hops_df is not None and not hops_df.empty:  # NEW: Feature6
+                hop_map = hops_df.set_index("address").to_dict(orient="index")  # NEW: Feature6
+                for node in G.nodes():  # NEW: Feature6
+                    hop = hop_map.get(node.lower(), {})  # NEW: Feature6
+                    G.nodes[node]["eth_in"]         = float(hop.get("eth_in", 0.0))  # NEW: Feature6
+                    G.nodes[node]["eth_out"]        = float(hop.get("eth_out", 0.0))  # NEW: Feature6
+                    G.nodes[node]["classification"] = str(hop.get("classification", ""))  # NEW: Feature6
+                    G.nodes[node]["cluster_id"]     = int(hop.get("cluster_id", -1))  # NEW: Feature6
+
+            # Ensure all nodes have base attributes (defaults for missing fields)  # NEW: Feature6
+            for node in G.nodes():  # NEW: Feature6
+                nd = G.nodes[node]  # NEW: Feature6
+                nd.setdefault("label",          "")  # NEW: Feature6
+                nd.setdefault("classification", "")  # NEW: Feature6
+                nd.setdefault("eth_in",         0.0)  # NEW: Feature6
+                nd.setdefault("eth_out",        0.0)  # NEW: Feature6
+                nd.setdefault("is_cex",         False)  # NEW: Feature6
+                nd.setdefault("is_mixer",       False)  # NEW: Feature6
+                nd.setdefault("is_sanctioned",  False)  # NEW: Feature6
+                nd.setdefault("cluster_id",     -1)  # NEW: Feature6
+
+            written = []  # NEW: Feature6
+            for fmt in formats:  # NEW: Feature6
+                path = os.path.join(output_dir, f"{filename_stem}.{fmt}")  # NEW: Feature6
+                if fmt == "gexf":  # NEW: Feature6
+                    nx.write_gexf(G, path)  # NEW: Feature6
+                elif fmt == "graphml":  # NEW: Feature6
+                    nx.write_graphml(G, path)  # NEW: Feature6
+                else:  # NEW: Feature6
+                    print(f"  [!!] Unknown graph format '{fmt}' — skipping")  # NEW: Feature6
+                    continue  # NEW: Feature6
+                written.append(path)  # NEW: Feature6
+                print(f"  [+] Graph exported ({fmt.upper()}): {path}")  # NEW: Feature6
+
+            return written  # NEW: Feature6
+
+        except Exception as e:  # NEW: Feature6
+            print(f"  [!!] Graph export failed: {e} — skipping")  # NEW: Feature6
+            return []  # NEW: Feature6
+
+
+# ─────────────────────────────────────────────────────────────────
+# SANCTIONS CHECKER — Feature 2                                   # NEW: Feature2
+# Downloads the OFAC SDN list, extracts Ethereum addresses,       # NEW: Feature2
+# caches locally, and cross-references investigation targets.     # NEW: Feature2
+# ─────────────────────────────────────────────────────────────────
+
+class SanctionsChecker:  # NEW: Feature2
+    """  # NEW: Feature2
+    OFAC SDN screening for Ethereum addresses.  # NEW: Feature2
+    Downloads the public SDN CSV, extracts eth: entries,  # NEW: Feature2
+    caches to _cache/sanctions_eth.json with configurable TTL.  # NEW: Feature2
+    """  # NEW: Feature2
+
+    SDN_URL    = "https://www.treasury.gov/ofac/downloads/sdn.csv"  # NEW: Feature2
+    CACHE_FILE = "sanctions_eth.json"  # NEW: Feature2
+
+    def __init__(self, cache_dir: str = None, ttl_hours: int = 6):  # NEW: Feature2
+        self._cache_dir  = cache_dir or os.path.join(_SCRIPT_DIR, "_cache")  # NEW: Feature2
+        self._ttl        = ttl_hours * 3600  # NEW: Feature2
+        self._cache_path = os.path.join(self._cache_dir, self.CACHE_FILE)  # NEW: Feature2
+        self._data: dict = {}   # {address_lower: {entity, program}}  # NEW: Feature2
+        os.makedirs(self._cache_dir, exist_ok=True)  # NEW: Feature2
+        self._refresh_if_stale()  # NEW: Feature2
+
+    def _refresh_if_stale(self):  # NEW: Feature2
+        """Download and cache the SDN list if missing or older than TTL."""  # NEW: Feature2
+        try:  # NEW: Feature2
+            if os.path.exists(self._cache_path):  # NEW: Feature2
+                cached = json.loads(open(self._cache_path).read())  # NEW: Feature2
+                age    = time.time() - cached.get("fetched_at", 0)  # NEW: Feature2
+                if age < self._ttl:  # NEW: Feature2
+                    self._data = cached.get("addresses", {})  # NEW: Feature2
+                    print(f"  [SanctionsChecker] Cache fresh ({int(age/3600)}h old, "  # NEW: Feature2
+                          f"{len(self._data):,} ETH addresses).")  # NEW: Feature2
+                    return  # NEW: Feature2
+
+            print("  [SanctionsChecker] Downloading OFAC SDN list...")  # NEW: Feature2
+            r = requests.get(self.SDN_URL, timeout=30)  # NEW: Feature2
+            r.raise_for_status()  # NEW: Feature2
+
+            addrs: dict = {}  # NEW: Feature2
+            entity_name = ""  # NEW: Feature2
+            program     = ""  # NEW: Feature2
+
+            # SDN CSV format: each row is one record field; entity name is in col 1.  # NEW: Feature2
+            # Ethereum addresses appear as "ETH 0x..." in the "Additional Sanctions Info"  # NEW: Feature2
+            # or "ID" fields. We parse all lines for "ETH 0x" tokens.  # NEW: Feature2
+            import csv, io  # NEW: Feature2
+            reader = csv.reader(io.StringIO(r.text))  # NEW: Feature2
+            for row in reader:  # NEW: Feature2
+                if not row:  # NEW: Feature2
+                    continue  # NEW: Feature2
+                row_text = " ".join(str(c) for c in row)  # NEW: Feature2
+                # Update entity name from first meaningful name field  # NEW: Feature2
+                if len(row) > 1 and row[1].strip() and not row[1].strip().startswith("-"):  # NEW: Feature2
+                    entity_name = row[1].strip()  # NEW: Feature2
+                if len(row) > 2 and row[2].strip():  # NEW: Feature2
+                    program = row[2].strip()  # NEW: Feature2
+                # Find all 0x addresses in the row  # NEW: Feature2
+                import re  # NEW: Feature2
+                for match in re.finditer(r"(?i)(ETH\s+)?(0x[0-9a-fA-F]{40})", row_text):  # NEW: Feature2
+                    addr = match.group(2).lower()  # NEW: Feature2
+                    addrs[addr] = {"entity": entity_name, "program": program}  # NEW: Feature2
+
+            self._data = addrs  # NEW: Feature2
+            cache_obj  = {"addresses": addrs, "fetched_at": time.time()}  # NEW: Feature2
+            with open(self._cache_path, "w") as f:  # NEW: Feature2
+                json.dump(cache_obj, f)  # NEW: Feature2
+            print(f"  [SanctionsChecker] Downloaded {len(addrs):,} ETH addresses. "  # NEW: Feature2
+                  f"Cached → {self._cache_path}")  # NEW: Feature2
+
+        except Exception as e:  # NEW: Feature2
+            print(f"  [!!] SanctionsChecker: SDN download failed — {e}")  # NEW: Feature2
+            print(f"       Continuing without sanctions screening.")  # NEW: Feature2
+            # Try loading stale cache as fallback  # NEW: Feature2
+            try:  # NEW: Feature2
+                if os.path.exists(self._cache_path):  # NEW: Feature2
+                    cached     = json.loads(open(self._cache_path).read())  # NEW: Feature2
+                    self._data = cached.get("addresses", {})  # NEW: Feature2
+                    print(f"  [SanctionsChecker] Using stale cache "  # NEW: Feature2
+                          f"({len(self._data):,} addresses).")  # NEW: Feature2
+            except Exception:  # NEW: Feature2
+                self._data = {}  # NEW: Feature2
+
+    def is_sanctioned(self, address: str) -> dict:  # NEW: Feature2
+        """Check if a single address is on the OFAC SDN list."""  # NEW: Feature2
+        entry = self._data.get(address.lower())  # NEW: Feature2
+        if entry:  # NEW: Feature2
+            return {"hit": True, "entity": entry["entity"], "program": entry["program"]}  # NEW: Feature2
+        return {"hit": False, "entity": None, "program": None}  # NEW: Feature2
+
+    def check_df(self, df: pd.DataFrame, address_col: str) -> pd.DataFrame:  # NEW: Feature2
+        """Add sanctioned_hit (bool) and sanctioned_entity (str) columns to df."""  # NEW: Feature2
+        df = df.copy()  # NEW: Feature2
+        results = df[address_col].apply(  # NEW: Feature2
+            lambda a: self.is_sanctioned(a) if isinstance(a, str) else {"hit": False, "entity": None, "program": None}  # NEW: Feature2
+        )  # NEW: Feature2
+        df["sanctioned_hit"]    = results.apply(lambda r: r["hit"])  # NEW: Feature2
+        df["sanctioned_entity"] = results.apply(lambda r: r["entity"])  # NEW: Feature2
+        return df  # NEW: Feature2
+
+    def degrees_from_sanctioned(self, G: nx.DiGraph, address: str) -> int:  # NEW: Feature2
+        """BFS distance from address to nearest sanctioned node in G. -1 if none reachable."""  # NEW: Feature2
+        addr = address.lower()  # NEW: Feature2
+        if addr not in G:  # NEW: Feature2
+            return -1  # NEW: Feature2
+        visited = {addr}  # NEW: Feature2
+        queue   = deque([(addr, 0)])  # NEW: Feature2
+        while queue:  # NEW: Feature2
+            node, dist = queue.popleft()  # NEW: Feature2
+            if self.is_sanctioned(node)["hit"]:  # NEW: Feature2
+                return dist  # NEW: Feature2
+            for nbr in list(G.successors(node)) + list(G.predecessors(node)):  # NEW: Feature2
+                if nbr not in visited:  # NEW: Feature2
+                    visited.add(nbr)  # NEW: Feature2
+                    queue.append((nbr, dist + 1))  # NEW: Feature2
+        return -1  # NEW: Feature2
+
+
+# ─────────────────────────────────────────────────────────────────
+# PRICE ORACLE — Feature 3                                        # NEW: Feature3
+# Fetches historical token prices from DefiLlama (free, keyless). # NEW: Feature3
+# Caches to _cache/prices.json at daily granularity.             # NEW: Feature3
+# ─────────────────────────────────────────────────────────────────
+
+class PriceOracle:  # NEW: Feature3
+    """  # NEW: Feature3
+    DefiLlama historical price oracle. Adds usd_value column to  # NEW: Feature3
+    normal and ERC-20 tx DataFrames.  # NEW: Feature3
+    """  # NEW: Feature3
+
+    LLAMA_URL  = "https://coins.llama.fi/prices/historical/{ts}/{coin_id}"  # NEW: Feature3
+    CACHE_FILE = "prices.json"  # NEW: Feature3
+
+    def __init__(self, cache_dir: str = None, ttl_hours: int = 24):  # NEW: Feature3
+        self._cache_dir  = cache_dir or os.path.join(_SCRIPT_DIR, "_cache")  # NEW: Feature3
+        self._ttl        = ttl_hours * 3600  # NEW: Feature3
+        self._cache_path = os.path.join(self._cache_dir, self.CACHE_FILE)  # NEW: Feature3
+        self._cache: dict = {}  # {"{coin_id}:{date}": price_float}  # NEW: Feature3
+        os.makedirs(self._cache_dir, exist_ok=True)  # NEW: Feature3
+        self._load_cache()  # NEW: Feature3
+
+    def _load_cache(self):  # NEW: Feature3
+        try:  # NEW: Feature3
+            if os.path.exists(self._cache_path):  # NEW: Feature3
+                with open(self._cache_path) as f:  # NEW: Feature3
+                    self._cache = json.load(f)  # NEW: Feature3
+        except Exception:  # NEW: Feature3
+            self._cache = {}  # NEW: Feature3
+
+    def _save_cache(self):  # NEW: Feature3
+        try:  # NEW: Feature3
+            with open(self._cache_path, "w") as f:  # NEW: Feature3
+                json.dump(self._cache, f)  # NEW: Feature3
+        except Exception:  # NEW: Feature3
+            pass  # NEW: Feature3
+
+    def _fetch_price(self, coin_id: str, timestamp: "pd.Timestamp") -> "float | None":  # NEW: Feature3
+        date    = str(timestamp.date())  # NEW: Feature3
+        key     = f"{coin_id}:{date}"  # NEW: Feature3
+        if key in self._cache:  # NEW: Feature3
+            return self._cache[key]  # NEW: Feature3
+
+        try:  # NEW: Feature3
+            ts  = int(timestamp.timestamp())  # NEW: Feature3
+            url = self.LLAMA_URL.format(ts=ts, coin_id=coin_id)  # NEW: Feature3
+            r   = requests.get(url, timeout=10)  # NEW: Feature3
+            r.raise_for_status()  # NEW: Feature3
+            d   = r.json()  # NEW: Feature3
+            price = d.get("coins", {}).get(coin_id, {}).get("price")  # NEW: Feature3
+            if price is not None:  # NEW: Feature3
+                self._cache[key] = float(price)  # NEW: Feature3
+                self._save_cache()  # NEW: Feature3
+            return float(price) if price is not None else None  # NEW: Feature3
+        except Exception:  # NEW: Feature3
+            return None  # NEW: Feature3
+
+    def get_eth_price(self, timestamp: "pd.Timestamp") -> "float | None":  # NEW: Feature3
+        return self._fetch_price("coingecko:ethereum", timestamp)  # NEW: Feature3
+
+    def get_token_price(self, contract_address: str,  # NEW: Feature3
+                        timestamp: "pd.Timestamp") -> "float | None":  # NEW: Feature3
+        coin_id = f"ethereum:{contract_address.lower()}"  # NEW: Feature3
+        return self._fetch_price(coin_id, timestamp)  # NEW: Feature3
+
+    def enrich_normal_txs(self, df: pd.DataFrame) -> pd.DataFrame:  # NEW: Feature3
+        """Add usd_value column to a normalised normal_txs DataFrame."""  # NEW: Feature3
+        if df.empty:  # NEW: Feature3
+            return df  # NEW: Feature3
+        df = df.copy()  # NEW: Feature3
+        # Sample up to 5 distinct dates to avoid excessive API calls  # NEW: Feature3
+        df["usd_value"] = None  # NEW: Feature3
+        for idx, row in df.iterrows():  # NEW: Feature3
+            try:  # NEW: Feature3
+                price = self.get_eth_price(row["timeStamp"])  # NEW: Feature3
+                df.at[idx, "usd_value"] = (row["value_eth"] * price) if price else None  # NEW: Feature3
+            except Exception:  # NEW: Feature3
+                pass  # NEW: Feature3
+        return df  # NEW: Feature3
+
+    def enrich_erc20_txs(self, df: pd.DataFrame) -> pd.DataFrame:  # NEW: Feature3
+        """Add usd_value column to a normalised erc20_transfers DataFrame."""  # NEW: Feature3
+        if df.empty:  # NEW: Feature3
+            return df  # NEW: Feature3
+        df = df.copy()  # NEW: Feature3
+        df["usd_value"] = None  # NEW: Feature3
+        for idx, row in df.iterrows():  # NEW: Feature3
+            try:  # NEW: Feature3
+                price = self.get_token_price(row.get("contractAddress", ""), row["timeStamp"])  # NEW: Feature3
+                df.at[idx, "usd_value"] = (row["value_norm"] * price) if price else None  # NEW: Feature3
+            except Exception:  # NEW: Feature3
+                pass  # NEW: Feature3
+        return df  # NEW: Feature3
+
+
+# ─────────────────────────────────────────────────────────────────
+# CLUSTER ANALYZER — Feature 4                                    # NEW: Feature4
+# Common-input-ownership heuristic using internal tx co-spending  # NEW: Feature4
+# to group wallets likely controlled by the same entity.         # NEW: Feature4
+# ─────────────────────────────────────────────────────────────────
+
+class ClusterAnalyzer:  # NEW: Feature4
+    """  # NEW: Feature4
+    Groups BFS-discovered wallets by common-input-ownership  # NEW: Feature4
+    heuristic: two wallets appearing as `from` in internal txs  # NEW: Feature4
+    sharing the same parent tx hash are likely co-controlled.  # NEW: Feature4
+    Uses nx.connected_components() for cluster assignment.  # NEW: Feature4
+    """  # NEW: Feature4
+
+    def __init__(self, enricher: LabelEnricher):  # NEW: Feature4
+        self.enricher = enricher  # NEW: Feature4
+
+    def build_clusters(self, internal_df: pd.DataFrame) -> dict:  # NEW: Feature4
+        """  # NEW: Feature4
+        Returns {address_lower: cluster_id (int)}.  # NEW: Feature4
+        cluster_id == -1 means singleton / unclustered.  # NEW: Feature4
+        """  # NEW: Feature4
+        if internal_df.empty or "hash" not in internal_df.columns:  # NEW: Feature4
+            return {}  # NEW: Feature4
+
+        UG = nx.Graph()  # undirected for connected components  # NEW: Feature4
+
+        # Group by tx hash; co-senders in the same tx are linked  # NEW: Feature4
+        for tx_hash, grp in internal_df.groupby("hash"):  # NEW: Feature4
+            senders = grp["from"].str.lower().unique().tolist()  # NEW: Feature4
+            for i in range(len(senders)):  # NEW: Feature4
+                UG.add_node(senders[i])  # NEW: Feature4
+                for j in range(i + 1, len(senders)):  # NEW: Feature4
+                    UG.add_edge(senders[i], senders[j])  # NEW: Feature4
+
+        clusters: dict = {}  # NEW: Feature4
+        for cluster_id, component in enumerate(nx.connected_components(UG)):  # NEW: Feature4
+            if len(component) < 2:  # NEW: Feature4
+                continue  # skip singletons  # NEW: Feature4
+            for addr in component:  # NEW: Feature4
+                clusters[addr] = cluster_id  # NEW: Feature4
+
+        return clusters  # NEW: Feature4
+
+    def taint_clusters(self, clusters: dict, known_bad: set) -> set:  # NEW: Feature4
+        """Return cluster IDs that contain at least one known bad address."""  # NEW: Feature4
+        tainted = set()  # NEW: Feature4
+        bad_lower = {a.lower() for a in known_bad}  # NEW: Feature4
+        for addr, cid in clusters.items():  # NEW: Feature4
+            if addr.lower() in bad_lower:  # NEW: Feature4
+                tainted.add(cid)  # NEW: Feature4
+        return tainted  # NEW: Feature4
+
+    def cluster_report(self, clusters: dict,  # NEW: Feature4
+                       hops_df: pd.DataFrame) -> pd.DataFrame:  # NEW: Feature4
+        """DataFrame: cluster_id, addresses, contains_known_bad, size."""  # NEW: Feature4
+        if not clusters:  # NEW: Feature4
+            return pd.DataFrame()  # NEW: Feature4
+
+        # Build known-bad set from KNOWN_LABELS high-risk / mixer entries  # NEW: Feature4
+        known_bad = {  # NEW: Feature4
+            a.lower() for a, info in KNOWN_LABELS.items()  # NEW: Feature4
+            if info.get("category") in ("mixer", "high_risk")  # NEW: Feature4
+        }  # NEW: Feature4
+
+        from collections import defaultdict  # NEW: Feature4
+        cluster_map: dict = defaultdict(list)  # NEW: Feature4
+        for addr, cid in clusters.items():  # NEW: Feature4
+            cluster_map[cid].append(addr)  # NEW: Feature4
+
+        rows = []  # NEW: Feature4
+        for cid, addrs in cluster_map.items():  # NEW: Feature4
+            rows.append({  # NEW: Feature4
+                "cluster_id":        cid,  # NEW: Feature4
+                "addresses":         addrs,  # NEW: Feature4
+                "size":              len(addrs),  # NEW: Feature4
+                "contains_known_bad": any(a in known_bad for a in addrs),  # NEW: Feature4
+            })  # NEW: Feature4
+
+        return pd.DataFrame(rows).sort_values("size", ascending=False).reset_index(drop=True)  # NEW: Feature4
+
+
+# ─────────────────────────────────────────────────────────────────
+# REPORT EXPORTER — Feature 7                                     # NEW: Feature7
+# Generates a formatted PDF intelligence report using reportlab.  # NEW: Feature7
+# Gracefully degrades if reportlab is not installed.             # NEW: Feature7
+# ─────────────────────────────────────────────────────────────────
+
+class ReportExporter:  # NEW: Feature7
+    """  # NEW: Feature7
+    PDF report generator for investigation and trace results.  # NEW: Feature7
+    Requires reportlab (pip install reportlab).  # NEW: Feature7
+    """  # NEW: Feature7
+
+    def __init__(self, output_dir: str):  # NEW: Feature7
+        self._dir = output_dir  # NEW: Feature7
+        os.makedirs(output_dir, exist_ok=True)  # NEW: Feature7
+
+    # ── Internal helpers ─────────────────────────────────────────
+
+    @staticmethod  # NEW: Feature7
+    def _styles():  # NEW: Feature7
+        styles = getSampleStyleSheet()  # NEW: Feature7
+        styles.add(ParagraphStyle(name="SmallCode",  # NEW: Feature7
+                                  parent=styles["Code"], fontSize=7, leading=9))  # NEW: Feature7
+        styles.add(ParagraphStyle(name="TinyNormal",  # NEW: Feature7
+                                  parent=styles["Normal"], fontSize=8, leading=10))  # NEW: Feature7
+        return styles  # NEW: Feature7
+
+    @staticmethod  # NEW: Feature7
+    def _severity_color(severity: str):  # NEW: Feature7
+        return {  # NEW: Feature7
+            "critical": rl_colors.HexColor("#8B0000"),  # NEW: Feature7
+            "high":     rl_colors.HexColor("#CC0000"),  # NEW: Feature7
+            "medium":   rl_colors.HexColor("#E87722"),  # NEW: Feature7
+            "low":      rl_colors.HexColor("#228B22"),  # NEW: Feature7
+        }.get(severity, rl_colors.black)  # NEW: Feature7
+
+    @staticmethod  # NEW: Feature7
+    def _tbl_style(header_bg=None):  # NEW: Feature7
+        bg = header_bg or rl_colors.HexColor("#2C3E50")  # NEW: Feature7
+        return TableStyle([  # NEW: Feature7
+            ("BACKGROUND",  (0, 0), (-1, 0),  bg),  # NEW: Feature7
+            ("TEXTCOLOR",   (0, 0), (-1, 0),  rl_colors.white),  # NEW: Feature7
+            ("FONTSIZE",    (0, 0), (-1, -1), 8),  # NEW: Feature7
+            ("FONTNAME",    (0, 0), (-1, 0),  "Helvetica-Bold"),  # NEW: Feature7
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1),  # NEW: Feature7
+             [rl_colors.white, rl_colors.HexColor("#F5F5F5")]),  # NEW: Feature7
+            ("GRID",        (0, 0), (-1, -1), 0.25, rl_colors.grey),  # NEW: Feature7
+            ("VALIGN",      (0, 0), (-1, -1), "MIDDLE"),  # NEW: Feature7
+            ("LEFTPADDING", (0, 0), (-1, -1), 4),  # NEW: Feature7
+            ("RIGHTPADDING",(0, 0), (-1, -1), 4),  # NEW: Feature7
+        ])  # NEW: Feature7
+
+    def _timeline_drawing(self, ts: "pd.DataFrame",  # NEW: Feature7
+                          width: float = 450, height: float = 80) -> Drawing:  # NEW: Feature7
+        """Simple bar chart of monthly tx counts using reportlab shapes."""  # NEW: Feature7
+        d   = Drawing(width, height)  # NEW: Feature7
+        if ts.empty:  # NEW: Feature7
+            return d  # NEW: Feature7
+        counts    = ts["tx_count"].tolist()  # NEW: Feature7
+        max_count = max(counts) or 1  # NEW: Feature7
+        n         = len(counts)  # NEW: Feature7
+        bar_w     = max(2, (width - 20) / max(n, 1))  # NEW: Feature7
+        for i, cnt in enumerate(counts):  # NEW: Feature7
+            bar_h = (cnt / max_count) * (height - 10)  # NEW: Feature7
+            x     = 10 + i * bar_w  # NEW: Feature7
+            y     = 0  # NEW: Feature7
+            rect  = Rect(x, y, bar_w - 1, bar_h,  # NEW: Feature7
+                         fillColor=rl_colors.HexColor("#2980B9"),  # NEW: Feature7
+                         strokeColor=None)  # NEW: Feature7
+            d.add(rect)  # NEW: Feature7
+        return d  # NEW: Feature7
+
+    # ── Investigation report ─────────────────────────────────────
+
+    def export_investigation(self, report: dict, chain_cfg: dict) -> str:  # NEW: Feature7
+        """Generate PDF for a WalletInvestigator.investigate() result."""  # NEW: Feature7
+        addr   = report.get("address", "unknown")  # NEW: Feature7
+        short  = f"{addr[:8]}...{addr[-4:]}"  # NEW: Feature7
+        fname  = f"investigation_{short}.pdf"  # NEW: Feature7
+        path   = os.path.join(self._dir, fname)  # NEW: Feature7
+        token  = chain_cfg.get("native_token", "ETH")  # NEW: Feature7
+        styles = self._styles()  # NEW: Feature7
+
+        try:  # NEW: Feature7
+            doc    = SimpleDocTemplate(path, pagesize=letter,  # NEW: Feature7
+                                       leftMargin=0.6*inch, rightMargin=0.6*inch,  # NEW: Feature7
+                                       topMargin=0.7*inch, bottomMargin=0.7*inch)  # NEW: Feature7
+            story  = []  # NEW: Feature7
+            normal = styles["Normal"]  # NEW: Feature7
+            h1     = styles["Heading1"]  # NEW: Feature7
+            h2     = styles["Heading2"]  # NEW: Feature7
+            small  = styles["TinyNormal"]  # NEW: Feature7
+
+            # ── 1. Cover page ─────────────────────────────────────
+            story.append(Paragraph("INTELLIGENCE REPORT", h1))  # NEW: Feature7
+            story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
+            ident = report.get("identity", {})  # NEW: Feature7
+            cover_data = [  # NEW: Feature7
+                ["Target Address", addr],  # NEW: Feature7
+                ["Chain", f"{report.get('chain','').upper()} ({chain_cfg.get('explorer_name','')})"],  # NEW: Feature7
+                ["Generated", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")],  # NEW: Feature7
+                ["Known Label", ident.get("label") or "Unknown"],  # NEW: Feature7
+                ["Category", ident.get("category") or "Unknown"],  # NEW: Feature7
+                ["Is Contract", str(ident.get("is_contract", False))],  # NEW: Feature7
+                ["Balance", f"{ident.get('balance_eth', 0.0):.8f} {token}"],  # NEW: Feature7
+            ]  # NEW: Feature7
+            t = Table(cover_data, colWidths=[1.8*inch, 5*inch])  # NEW: Feature7
+            t.setStyle(self._tbl_style())  # NEW: Feature7
+            story.append(t)  # NEW: Feature7
+            story.append(Spacer(1, 0.2*inch))  # NEW: Feature7
+
+            # ── 2. Executive summary ──────────────────────────────
+            story.append(Paragraph("Executive Summary", h2))  # NEW: Feature7
+            flags = report.get("risk_flags", [])  # NEW: Feature7
+            bs    = report.get("balance_sheet", {})  # NEW: Feature7
+            high_flags = [f for f in flags if f["severity"] in ("critical", "high")]  # NEW: Feature7
+            if high_flags:  # NEW: Feature7
+                summary_txt = (  # NEW: Feature7
+                    f"This wallet triggered {len(flags)} risk flag(s), "  # NEW: Feature7
+                    f"including {len(high_flags)} high/critical severity finding(s): "  # NEW: Feature7
+                    + "; ".join(f['rule'] for f in high_flags[:3])  # NEW: Feature7
+                    + (". Further manual review is recommended." if len(high_flags) > 3 else ".")  # NEW: Feature7
+                )  # NEW: Feature7
+            else:  # NEW: Feature7
+                summary_txt = (  # NEW: Feature7
+                    f"No high-severity risk flags were triggered. "  # NEW: Feature7
+                    f"The wallet received {bs.get('total_received', 0.0):.4f} {token} "  # NEW: Feature7
+                    f"and {bs.get('accounted_pct', 0.0):.1f}% of inflows were traced to labelled addresses."  # NEW: Feature7
+                )  # NEW: Feature7
+            story.append(Paragraph(summary_txt, normal))  # NEW: Feature7
+            story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
+
+            # ── 3. Balance sheet table ────────────────────────────
+            story.append(Paragraph("Balance Sheet", h2))  # NEW: Feature7
+            if bs:  # NEW: Feature7
+                MIXER_COLOR  = rl_colors.HexColor("#FFCCCC")  # NEW: Feature7
+                UNKN_COLOR   = rl_colors.HexColor("#FFF3CD")  # NEW: Feature7
+                KNOWN_COLOR  = rl_colors.HexColor("#D4EDDA")  # NEW: Feature7
+                bs_data = [["Category", f"Amount ({token})", "Notes"]]  # NEW: Feature7
+                bs_rows = [  # NEW: Feature7
+                    ("Total Received",    bs.get("total_received", 0.0),   "", None),  # NEW: Feature7
+                    ("→ To CEX",          bs.get("to_known_cex", 0.0),     "", KNOWN_COLOR),  # NEW: Feature7
+                    ("→ To DeFi",         bs.get("to_known_defi", 0.0),    "", KNOWN_COLOR),  # NEW: Feature7
+                    ("→ To Bridge",       bs.get("to_known_bridge", 0.0),  "", KNOWN_COLOR),  # NEW: Feature7
+                    ("→ To Mixer",        bs.get("to_known_mixer", 0.0),   "⚠️" if bs.get("to_known_mixer", 0) > 0 else "", MIXER_COLOR if bs.get("to_known_mixer", 0) > 0 else None),  # NEW: Feature7
+                    ("→ To Unknown",      bs.get("to_unknown", 0.0),       "", UNKN_COLOR),  # NEW: Feature7
+                    ("Fees Paid",         bs.get("fees_paid", 0.0),        "", None),  # NEW: Feature7
+                    ("Current Balance",   bs.get("current_balance", 0.0),  "", None),  # NEW: Feature7
+                    ("Unaccounted",       bs.get("unaccounted", 0.0),      "← data gap" if abs(bs.get("unaccounted", 0)) > 0.01 else "", None),  # NEW: Feature7
+                ]  # NEW: Feature7
+                row_colors = []  # NEW: Feature7
+                for label, val, note, color in bs_rows:  # NEW: Feature7
+                    bs_data.append([label, f"{val:.5f}", note])  # NEW: Feature7
+                    row_colors.append(color)  # NEW: Feature7
+                t2 = Table(bs_data, colWidths=[2*inch, 2*inch, 2.5*inch])  # NEW: Feature7
+                t2.setStyle(self._tbl_style())  # NEW: Feature7
+                for i, color in enumerate(row_colors, start=1):  # NEW: Feature7
+                    if color:  # NEW: Feature7
+                        t2.setStyle(TableStyle([("BACKGROUND", (0, i), (-1, i), color)]))  # NEW: Feature7
+                story.append(t2)  # NEW: Feature7
+                story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
+
+            # ── 4. Risk flags table ───────────────────────────────
+            story.append(Paragraph("Risk Flags", h2))  # NEW: Feature7
+            if flags:  # NEW: Feature7
+                rf_data = [["Severity", "Rule", "Evidence"]]  # NEW: Feature7
+                sev_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}  # NEW: Feature7
+                for f in sorted(flags, key=lambda x: sev_order.get(x["severity"], 4)):  # NEW: Feature7
+                    rf_data.append([f["severity"].upper(), f["rule"],  # NEW: Feature7
+                                    Paragraph(f["evidence"][:200], styles["TinyNormal"])])  # NEW: Feature7
+                t3 = Table(rf_data, colWidths=[0.8*inch, 2*inch, 3.6*inch])  # NEW: Feature7
+                t3_style = self._tbl_style()  # NEW: Feature7
+                for i, f in enumerate(sorted(flags, key=lambda x: sev_order.get(x["severity"], 4)), start=1):  # NEW: Feature7
+                    t3_style.add("TEXTCOLOR", (0, i), (0, i), self._severity_color(f["severity"]))  # NEW: Feature7
+                    t3_style.add("FONTNAME",  (0, i), (0, i), "Helvetica-Bold")  # NEW: Feature7
+                t3.setStyle(t3_style)  # NEW: Feature7
+                story.append(t3)  # NEW: Feature7
+            else:  # NEW: Feature7
+                story.append(Paragraph("No risk flags triggered.", normal))  # NEW: Feature7
+            story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
+
+            # ── 5. Top counterparties ─────────────────────────────
+            story.append(Paragraph("Top Counterparties", h2))  # NEW: Feature7
+            cps = report.get("counterparties", pd.DataFrame())  # NEW: Feature7
+            if not cps.empty:  # NEW: Feature7
+                for title, col, count_col in [  # NEW: Feature7
+                    ("Top 10 Funders",    "eth_received", "recv_count"),  # NEW: Feature7
+                    ("Top 10 Recipients", "eth_sent",     "sent_count"),  # NEW: Feature7
+                ]:  # NEW: Feature7
+                    story.append(Paragraph(title, styles["Heading3"]))  # NEW: Feature7
+                    subset = cps[cps[col] > 0].head(10)  # NEW: Feature7
+                    if not subset.empty:  # NEW: Feature7
+                        cp_data = [["Address / Label", f"{token}", "Txs"]]  # NEW: Feature7
+                        for _, r in subset.iterrows():  # NEW: Feature7
+                            lbl = (r.get("address_label") or r["address"])[:40]  # NEW: Feature7
+                            cp_data.append([lbl, f"{r[col]:.5f}", str(int(r[count_col]))])  # NEW: Feature7
+                        t4 = Table(cp_data, colWidths=[4*inch, 1.5*inch, 0.7*inch])  # NEW: Feature7
+                        t4.setStyle(self._tbl_style())  # NEW: Feature7
+                        story.append(t4)  # NEW: Feature7
+                        story.append(Spacer(1, 0.1*inch))  # NEW: Feature7
+
+            # ── 6. Activity timeline ──────────────────────────────
+            story.append(Paragraph("Activity Timeline", h2))  # NEW: Feature7
+            ts = report.get("time_series", pd.DataFrame())  # NEW: Feature7
+            if not ts.empty:  # NEW: Feature7
+                drawing = self._timeline_drawing(ts)  # NEW: Feature7
+                story.append(drawing)  # NEW: Feature7
+                story.append(Spacer(1, 0.1*inch))  # NEW: Feature7
+
+            # ── 7. Bridge events ──────────────────────────────────
+            bridge_df = report.get("bridge_events", pd.DataFrame())  # NEW: Feature7
+            if not bridge_df.empty:  # NEW: Feature7
+                story.append(Paragraph("Cross-Chain Bridge Events", h2))  # NEW: Feature7
+                br_data = [["Timestamp", "Bridge", f"Amount ({token})", "Destination", "Method"]]  # NEW: Feature7
+                for _, row in bridge_df.iterrows():  # NEW: Feature7
+                    br_data.append([  # NEW: Feature7
+                        str(row.get("timestamp", ""))[:16],  # NEW: Feature7
+                        row.get("bridge_name", ""),  # NEW: Feature7
+                        f"{row.get('amount_eth', 0.0):.5f}",  # NEW: Feature7
+                        row.get("destination_chain", "").upper(),  # NEW: Feature7
+                        row.get("match_method", ""),  # NEW: Feature7
+                    ])  # NEW: Feature7
+                t5 = Table(br_data, colWidths=[1.5*inch, 2*inch, 1.2*inch, 1*inch, 1*inch])  # NEW: Feature7
+                t5.setStyle(self._tbl_style())  # NEW: Feature7
+                story.append(t5)  # NEW: Feature7
+                story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
+
+            # ── 8. Raw tx appendix ────────────────────────────────
+            story.append(PageBreak())  # NEW: Feature7
+            story.append(Paragraph("Transaction Appendix (first 200 rows)", h2))  # NEW: Feature7
+            raw_normal = report.get("raw_data", {}).get("normal", pd.DataFrame())  # NEW: Feature7
+            if not raw_normal.empty:  # NEW: Feature7
+                cols    = ["hash", "timeStamp", "from", "to", "value_eth", "direction"]  # NEW: Feature7
+                display = raw_normal[[c for c in cols if c in raw_normal.columns]].head(200)  # NEW: Feature7
+                tx_data = [display.columns.tolist()]  # NEW: Feature7
+                for _, row in display.iterrows():  # NEW: Feature7
+                    tx_data.append([  # NEW: Feature7
+                        Paragraph(str(v)[:20], styles["SmallCode"]) for v in row  # NEW: Feature7
+                    ])  # NEW: Feature7
+                col_w = [6.4 * inch / len(display.columns)] * len(display.columns)  # NEW: Feature7
+                t6 = Table(tx_data, colWidths=col_w, repeatRows=1)  # NEW: Feature7
+                t6.setStyle(self._tbl_style())  # NEW: Feature7
+                story.append(t6)  # NEW: Feature7
+
+            doc.build(story)  # NEW: Feature7
+            print(f"  [+] PDF report exported: {path}")  # NEW: Feature7
+            return path  # NEW: Feature7
+
+        except Exception as e:  # NEW: Feature7
+            print(f"  [!!] PDF export (investigation) failed: {e}")  # NEW: Feature7
+            return ""  # NEW: Feature7
+
+    # ── Trace report ─────────────────────────────────────────────
+
+    def export_trace(self, result: dict, chain_cfg: dict) -> str:  # NEW: Feature7
+        """Generate PDF for a MultiHopTracer.trace() result."""  # NEW: Feature7
+        seed   = result.get("seed", "unknown")  # NEW: Feature7
+        short  = f"{seed[:8]}...{seed[-4:]}"  # NEW: Feature7
+        fname  = f"trace_{short}_{result.get('direction','')}.pdf"  # NEW: Feature7
+        path   = os.path.join(self._dir, fname)  # NEW: Feature7
+        token  = chain_cfg.get("native_token", "ETH")  # NEW: Feature7
+        styles = self._styles()  # NEW: Feature7
+
+        try:  # NEW: Feature7
+            doc    = SimpleDocTemplate(path, pagesize=letter,  # NEW: Feature7
+                                       leftMargin=0.6*inch, rightMargin=0.6*inch,  # NEW: Feature7
+                                       topMargin=0.7*inch, bottomMargin=0.7*inch)  # NEW: Feature7
+            story  = []  # NEW: Feature7
+            normal = styles["Normal"]  # NEW: Feature7
+            h1     = styles["Heading1"]  # NEW: Feature7
+            h2     = styles["Heading2"]  # NEW: Feature7
+
+            # ── 1. Cover page ─────────────────────────────────────
+            story.append(Paragraph("MULTI-HOP TRACE REPORT", h1))  # NEW: Feature7
+            summary = result.get("summary", {})  # NEW: Feature7
+            cover_data = [  # NEW: Feature7
+                ["Seed Address", seed],  # NEW: Feature7
+                ["Chain", f"{result.get('chain','').upper()} ({chain_cfg.get('explorer_name','')})"],  # NEW: Feature7
+                ["Direction", result.get("direction", "")],  # NEW: Feature7
+                ["Generated", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")],  # NEW: Feature7
+            ]  # NEW: Feature7
+            t = Table(cover_data, colWidths=[1.8*inch, 5*inch])  # NEW: Feature7
+            t.setStyle(self._tbl_style())  # NEW: Feature7
+            story.append(t)  # NEW: Feature7
+            story.append(Spacer(1, 0.2*inch))  # NEW: Feature7
+
+            # ── 2. Summary stats ──────────────────────────────────
+            story.append(Paragraph("Summary Statistics", h2))  # NEW: Feature7
+            stat_data = [  # NEW: Feature7
+                ["Addresses traced",    summary.get("total_addresses_traced", 0)],  # NEW: Feature7
+                ["Graph edges",         summary.get("total_edges", 0)],  # NEW: Feature7
+                ["Max depth",           summary.get("max_depth_reached", 0)],  # NEW: Feature7
+                [f"Total {token} traced", f"{summary.get('total_eth_traced', 0.0):.5f}"],  # NEW: Feature7
+                ["Exchange endpoints",  summary.get("exchange_endpoints", 0)],  # NEW: Feature7
+                ["Mixer endpoints",     summary.get("mixer_endpoints", 0)],  # NEW: Feature7
+                ["High-volume halted",  summary.get("high_volume_halted", 0)],  # NEW: Feature7
+            ]  # NEW: Feature7
+            t2 = Table(stat_data, colWidths=[2.5*inch, 4*inch])  # NEW: Feature7
+            t2.setStyle(self._tbl_style())  # NEW: Feature7
+            story.append(t2)  # NEW: Feature7
+            story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
+
+            # ── 3. Hop-by-hop table ───────────────────────────────
+            story.append(Paragraph("Hop-by-Hop Breakdown", h2))  # NEW: Feature7
+            hops_df = result.get("hops", pd.DataFrame())  # NEW: Feature7
+            if not hops_df.empty:  # NEW: Feature7
+                hop_data = [["Address", "Depth", "Classification",  # NEW: Feature7
+                              f"{token} In", f"{token} Out", "Halt Reason"]]  # NEW: Feature7
+                for _, hop in hops_df.iterrows():  # NEW: Feature7
+                    hop_data.append([  # NEW: Feature7
+                        Paragraph((hop.get("label") or hop["address"])[:30],  # NEW: Feature7
+                                  styles["SmallCode"]),  # NEW: Feature7
+                        str(int(hop["depth"])),  # NEW: Feature7
+                        hop.get("classification", ""),  # NEW: Feature7
+                        f"{hop.get('eth_in', 0.0):.4f}",  # NEW: Feature7
+                        f"{hop.get('eth_out', 0.0):.4f}",  # NEW: Feature7
+                        Paragraph((hop.get("halt_reason") or "")[:60],  # NEW: Feature7
+                                  styles["TinyNormal"]),  # NEW: Feature7
+                    ])  # NEW: Feature7
+                t3 = Table(hop_data,  # NEW: Feature7
+                           colWidths=[2*inch, 0.5*inch, 1.2*inch, 0.8*inch, 0.8*inch, 1.5*inch])  # NEW: Feature7
+                t3.setStyle(self._tbl_style())  # NEW: Feature7
+                story.append(t3)  # NEW: Feature7
+                story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
+
+            # ── 4. Token flow summary ─────────────────────────────
+            token_summary = summary.get("token_summary", {})  # NEW: Feature7
+            if token_summary:  # NEW: Feature7
+                story.append(Paragraph("Token Flow Summary (signal tokens)", h2))  # NEW: Feature7
+                tk_data = [["Symbol", "Vol Out", "Vol In", "Txs"]]  # NEW: Feature7
+                for sym, stats in sorted(token_summary.items(),  # NEW: Feature7
+                                         key=lambda x: x[1]["volume_out"], reverse=True):  # NEW: Feature7
+                    tk_data.append([sym,  # NEW: Feature7
+                                    f"{stats['volume_out']:,.2f}",  # NEW: Feature7
+                                    f"{stats['volume_in']:,.2f}",  # NEW: Feature7
+                                    str(stats["tx_count"])])  # NEW: Feature7
+                t4 = Table(tk_data, colWidths=[1.5*inch, 2*inch, 2*inch, 1*inch])  # NEW: Feature7
+                t4.setStyle(self._tbl_style())  # NEW: Feature7
+                story.append(t4)  # NEW: Feature7
+                story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
+
+            # ── 5. Bridge events ──────────────────────────────────
+            bridge_df = result.get("bridge_events", pd.DataFrame())  # NEW: Feature7
+            if not bridge_df.empty:  # NEW: Feature7
+                story.append(Paragraph("Cross-Chain Bridge Events", h2))  # NEW: Feature7
+                br_data = [["Wallet", "Bridge", f"Amount ({token})", "Destination"]]  # NEW: Feature7
+                for _, row in bridge_df.iterrows():  # NEW: Feature7
+                    br_data.append([  # NEW: Feature7
+                        row.get("wallet", "")[:20],  # NEW: Feature7
+                        row.get("bridge_name", ""),  # NEW: Feature7
+                        f"{row.get('amount_eth', 0.0):.5f}",  # NEW: Feature7
+                        row.get("destination_chain", "").upper(),  # NEW: Feature7
+                    ])  # NEW: Feature7
+                t5 = Table(br_data, colWidths=[2*inch, 2.5*inch, 1.2*inch, 1*inch])  # NEW: Feature7
+                t5.setStyle(self._tbl_style())  # NEW: Feature7
+                story.append(t5)  # NEW: Feature7
+                story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
+
+            # ── 6. Graph export notice ────────────────────────────
+            graph_exports = result.get("graph_exports", [])  # NEW: Feature7
+            if graph_exports:  # NEW: Feature7
+                story.append(Paragraph("Graph Exports", h2))  # NEW: Feature7
+                for p in graph_exports:  # NEW: Feature7
+                    story.append(Paragraph(f"• {p}", normal))  # NEW: Feature7
+
+            doc.build(story)  # NEW: Feature7
+            print(f"  [+] PDF report exported: {path}")  # NEW: Feature7
+            return path  # NEW: Feature7
+
+        except Exception as e:  # NEW: Feature7
+            print(f"  [!!] PDF export (trace) failed: {e}")  # NEW: Feature7
+            return ""  # NEW: Feature7
+
+
+# ─────────────────────────────────────────────────────────────────
+# MEMPOOL WATCHER — Feature 8                                     # NEW: Feature8
+# Subscribes to pending transactions via WebSocket and fires      # NEW: Feature8
+# alerts when a watched address appears as from/to.              # NEW: Feature8
+# ─────────────────────────────────────────────────────────────────
+
+class MempoolWatcher:  # NEW: Feature8
+    """  # NEW: Feature8
+    Monitors the Ethereum mempool via WebSocket for watched addresses.  # NEW: Feature8
+    Blocking — run in a daemon thread for concurrent use.  # NEW: Feature8
+    """  # NEW: Feature8
+
+    BACKOFF_SEQUENCE = [5, 10, 20, 40, 60]   # seconds  # NEW: Feature8
+
+    def __init__(self, wss_url: str, watchlist: list):  # NEW: Feature8
+        self._wss_url  = wss_url  # NEW: Feature8
+        self._watchset = {a.lower() for a in watchlist}  # O(1) lookup  # NEW: Feature8
+        self._running  = False  # NEW: Feature8
+        self._enricher = LabelEnricher()  # NEW: Feature8
+
+    def add_to_watchlist(self, address: str):  # NEW: Feature8
+        self._watchset.add(address.lower())  # NEW: Feature8
+
+    def remove_from_watchlist(self, address: str):  # NEW: Feature8
+        self._watchset.discard(address.lower())  # NEW: Feature8
+
+    def stop(self):  # NEW: Feature8
+        self._running = False  # NEW: Feature8
+
+    def _format_alert(self, tx: dict, matched_address: str, direction: str) -> str:  # NEW: Feature8
+        label_info = self.enricher.lookup(tx.get("to", "") or "")  # type: ignore  # NEW: Feature8
+        to_label   = label_info.get("label") or tx.get("to", "")  # NEW: Feature8
+        gas_gwei   = int(tx.get("gasPrice", 0) or 0) / 1e9  # NEW: Feature8
+        value_eth  = int(tx.get("value", 0) or 0) / 1e18  # NEW: Feature8
+        return (  # NEW: Feature8
+            f"\n[MEMPOOL ALERT] {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n"  # NEW: Feature8
+            f"  Address  : {matched_address}  (direction: {direction.upper()})\n"  # NEW: Feature8
+            f"  To       : {tx.get('to', '')}  ({to_label})\n"  # NEW: Feature8
+            f"  Value    : {value_eth:.5f} ETH\n"  # NEW: Feature8
+            f"  Gas Price: {gas_gwei:.1f} gwei\n"  # NEW: Feature8
+            f"  Tx Hash  : {tx.get('hash', '')}\n"  # NEW: Feature8
+            f"  Status   : PENDING"  # NEW: Feature8
+        )  # NEW: Feature8
+
+    @property  # NEW: Feature8
+    def enricher(self) -> LabelEnricher:  # NEW: Feature8
+        return self._enricher  # NEW: Feature8
+
+    def _handle_tx(self, w3: Web3, tx_hash: str,  # NEW: Feature8
+                   on_alert, log_file: "str | None"):  # NEW: Feature8
+        try:  # NEW: Feature8
+            tx = w3.eth.get_transaction(tx_hash)  # NEW: Feature8
+            if not tx:  # NEW: Feature8
+                return  # NEW: Feature8
+            from_addr = (tx.get("from") or "").lower()  # NEW: Feature8
+            to_addr   = (tx.get("to")   or "").lower()  # NEW: Feature8
+            matched   = None  # NEW: Feature8
+            direction = None  # NEW: Feature8
+            if from_addr in self._watchset:  # NEW: Feature8
+                matched, direction = from_addr, "from"  # NEW: Feature8
+            elif to_addr in self._watchset:  # NEW: Feature8
+                matched, direction = to_addr, "to"  # NEW: Feature8
+            if not matched:  # NEW: Feature8
+                return  # NEW: Feature8
+            alert = self._format_alert(dict(tx), matched, direction)  # NEW: Feature8
+            if on_alert:  # NEW: Feature8
+                on_alert(dict(tx), matched, direction)  # NEW: Feature8
+            else:  # NEW: Feature8
+                print(alert)  # NEW: Feature8
+            if log_file:  # NEW: Feature8
+                try:  # NEW: Feature8
+                    with open(log_file, "a") as f:  # NEW: Feature8
+                        import json as _json  # NEW: Feature8
+                        f.write(_json.dumps({  # NEW: Feature8
+                            "ts": datetime.now(timezone.utc).isoformat(),  # NEW: Feature8
+                            "matched": matched, "direction": direction,  # NEW: Feature8
+                            "tx_hash": tx_hash,  # NEW: Feature8
+                        }) + "\n")  # NEW: Feature8
+                except Exception:  # NEW: Feature8
+                    pass  # NEW: Feature8
+        except Exception:  # NEW: Feature8
+            pass  # NEW: Feature8
+
+    def start(self, on_alert=None, log_file: str = None):  # NEW: Feature8
+        """  # NEW: Feature8
+        Blocking subscription loop. Reconnects with exponential backoff.  # NEW: Feature8
+        Run in a daemon thread: threading.Thread(target=watcher.start, daemon=True).start()  # NEW: Feature8
+        """  # NEW: Feature8
+        self._running  = True  # NEW: Feature8
+        attempt        = 0  # NEW: Feature8
+        print(f"[MempoolWatcher] Starting on {self._wss_url[:40]}... "  # NEW: Feature8
+              f"({len(self._watchset)} addresses)")  # NEW: Feature8
+
+        while self._running:  # NEW: Feature8
+            try:  # NEW: Feature8
+                w3 = Web3(Web3.WebsocketProvider(  # NEW: Feature8
+                    self._wss_url, websocket_timeout=60  # NEW: Feature8
+                ))  # NEW: Feature8
+                if not w3.is_connected():  # NEW: Feature8
+                    raise ConnectionError("WebSocket did not connect")  # NEW: Feature8
+
+                print("[MempoolWatcher] Connected. Subscribing to pending txs...")  # NEW: Feature8
+                attempt = 0  # reset on successful connect  # NEW: Feature8
+
+                sub = w3.eth.filter("pending")  # NEW: Feature8
+                while self._running:  # NEW: Feature8
+                    for tx_hash in sub.get_new_entries():  # NEW: Feature8
+                        if not self._running:  # NEW: Feature8
+                            break  # NEW: Feature8
+                        self._handle_tx(w3, tx_hash.hex() if hasattr(tx_hash, "hex") else tx_hash,  # NEW: Feature8
+                                        on_alert, log_file)  # NEW: Feature8
+                    time.sleep(0.1)  # NEW: Feature8
+
+            except Exception as e:  # NEW: Feature8
+                if not self._running:  # NEW: Feature8
+                    break  # NEW: Feature8
+                wait = self.BACKOFF_SEQUENCE[min(attempt, len(self.BACKOFF_SEQUENCE) - 1)]  # NEW: Feature8
+                print(f"[MempoolWatcher] Connection error (attempt {attempt + 1}): {e}")  # NEW: Feature8
+                print(f"[MempoolWatcher] Reconnecting in {wait}s...")  # NEW: Feature8
+                time.sleep(wait)  # NEW: Feature8
+                attempt += 1  # NEW: Feature8
+
+        print("[MempoolWatcher] Stopped.")  # NEW: Feature8
+
 
 # ─────────────────────────────────────────────────────────────────
 # WALLET INVESTIGATOR — MAIN CLASS
@@ -1136,7 +2149,8 @@ class WalletInvestigator:
 
     # ── VOLUME LAYER ─────────────────────────────────────────────
 
-    def get_volume(self, address: str, data: dict) -> dict:
+    def get_volume(self, address: str, data: dict,  # NEW: Feature3
+                   oracle: "PriceOracle | None" = None) -> dict:  # NEW: Feature3
         addr     = address.lower()
         normal   = data["normal"]
         internal = data["internal"]
@@ -1171,13 +2185,24 @@ class WalletInvestigator:
         if not erc20.empty:
             result["unique_tokens"] = erc20["tokenSymbol"].nunique()
 
+        # NEW: Feature3 — USD enrichment if oracle provided and usd_value col present
+        if oracle is not None and not normal.empty and "usd_value" in normal.columns:  # NEW: Feature3
+            try:  # NEW: Feature3
+                in_usd  = normal[normal["direction"] == "in"]["usd_value"].sum(skipna=True)  # NEW: Feature3
+                out_usd = normal[normal["direction"] == "out"]["usd_value"].sum(skipna=True)  # NEW: Feature3
+                result["eth_in_usd"]  = float(in_usd)   if not pd.isna(in_usd)  else None  # NEW: Feature3
+                result["eth_out_usd"] = float(out_usd)  if not pd.isna(out_usd) else None  # NEW: Feature3
+            except Exception:  # NEW: Feature3
+                pass  # NEW: Feature3
+
         return result
 
     # ── BALANCE SHEET ────────────────────────────────────────────
 
-    def get_balance_sheet(self, address: str, data: dict,
+    def get_balance_sheet(self, address: str, data: dict,  # NEW: Feature3
                           counterparties: pd.DataFrame,
-                          identity: dict) -> dict:
+                          identity: dict,
+                          oracle: "PriceOracle | None" = None) -> dict:  # NEW: Feature3
         """
         ETH reconciliation balance sheet.
 
@@ -1252,7 +2277,7 @@ class WalletInvestigator:
             if total_received > 0 else 0.0
         )
 
-        return {
+        result = {
             "total_received":  total_received,
             "to_known_cex":    to_cex,
             "to_known_defi":   to_defi,
@@ -1264,6 +2289,21 @@ class WalletInvestigator:
             "unaccounted":     unaccounted,
             "accounted_pct":   accounted_pct,
         }
+
+        # NEW: Feature3 — compute USD equivalents using spot price at last tx
+        if oracle is not None and not data["normal"].empty:  # NEW: Feature3
+            try:  # NEW: Feature3
+                last_ts  = data["normal"]["timeStamp"].max()  # NEW: Feature3
+                eth_price = oracle.get_eth_price(last_ts)  # NEW: Feature3
+                if eth_price:  # NEW: Feature3
+                    for key in ("total_received", "to_known_cex", "to_known_defi",  # NEW: Feature3
+                                "to_known_bridge", "to_known_mixer", "to_unknown",  # NEW: Feature3
+                                "fees_paid", "current_balance", "unaccounted"):  # NEW: Feature3
+                        result[f"{key}_usd"] = result[key] * eth_price  # NEW: Feature3
+            except Exception:  # NEW: Feature3
+                pass  # NEW: Feature3
+
+        return result
 
     # ── COUNTERPARTY LAYER ───────────────────────────────────────
 
@@ -1412,25 +2452,59 @@ class WalletInvestigator:
                  f"Concentration={tod['concentration']:.2f} — {tod.get('active_hours',[])} active UTC hours. "
                  f"Peak at {peak:02d}:00 UTC (likely tz ~UTC{'+' if tod.get('likely_tz_offset',0)>=0 else ''}{tod.get('likely_tz_offset',0)})")
 
+        # NEW: Feature2 — OFAC SDN sanctions screening
+        try:  # NEW: Feature2
+            sc      = SanctionsChecker()  # NEW: Feature2
+            hit     = sc.is_sanctioned(addr)  # NEW: Feature2
+            if hit["hit"]:  # NEW: Feature2
+                flag("SANCTIONS_HIT", "critical",  # NEW: Feature2
+                     f"Address is directly on OFAC SDN list: "  # NEW: Feature2
+                     f"{hit['entity']} (program: {hit['program']})")  # NEW: Feature2
+            if not counterparties.empty:  # NEW: Feature2
+                for _, cp in counterparties.iterrows():  # NEW: Feature2
+                    cp_hit = sc.is_sanctioned(cp["address"])  # NEW: Feature2
+                    if cp_hit["hit"]:  # NEW: Feature2
+                        flag("SANCTIONS_PROXIMITY", "high",  # NEW: Feature2
+                             f"Counterparty {cp['address']} is on OFAC SDN: "  # NEW: Feature2
+                             f"{cp_hit['entity']} (program: {cp_hit['program']})")  # NEW: Feature2
+        except Exception as e:  # NEW: Feature2
+            print(f"  [!!] Sanctions check failed: {e} — skipping")  # NEW: Feature2
+
         return flags
 
     # ── MAIN INVESTIGATE METHOD ──────────────────────────────────
 
-    def investigate(self, address: str, start_block: int = 0) -> dict:
+    def investigate(self, address: str, start_block: int = 0,  # NEW: Feature3 Feature7
+                    enrich_usd: bool = False,  # NEW: Feature3
+                    export_pdf: bool = False) -> dict:  # NEW: Feature7
         print(f"\n{'='*60}")
         print(f"  INVESTIGATING: {address}")
         print(f"  Chain: {self.chain.upper()} ({self.chain_cfg['native_token']})")
         print(f"{'='*60}")
 
         data           = self.collect(address, start_block)
+
+        # NEW: Feature3 — optional USD enrichment via DefiLlama
+        oracle = None  # NEW: Feature3
+        if enrich_usd:  # NEW: Feature3
+            try:  # NEW: Feature3
+                print("[+] Enriching transactions with USD prices (DefiLlama)...")  # NEW: Feature3
+                oracle           = PriceOracle()  # NEW: Feature3
+                data["normal"]   = oracle.enrich_normal_txs(data["normal"])  # NEW: Feature3
+                data["erc20"]    = oracle.enrich_erc20_txs(data["erc20"])  # NEW: Feature3
+            except Exception as e:  # NEW: Feature3
+                print(f"  [!!] USD enrichment failed: {e} — continuing without USD data")  # NEW: Feature3
+                oracle = None  # NEW: Feature3
+
         print("\n[+] Building identity profile...")
         identity       = self.get_identity(address)
         print("[+] Computing volume metrics...")
-        volume         = self.get_volume(address, data)
+        volume         = self.get_volume(address, data, oracle=oracle)  # NEW: Feature3
         print("[+] Extracting counterparties...")
         counterparties = self.get_counterparties(address, data)
         print("[+] Building balance sheet...")
-        balance_sheet  = self.get_balance_sheet(address, data, counterparties, identity)
+        balance_sheet  = self.get_balance_sheet(address, data, counterparties,  # NEW: Feature3
+                                                identity, oracle=oracle)  # NEW: Feature3
         print("[+] Evaluating risk heuristics...")
         flags          = self.get_risk_flags(address, data, identity, counterparties)
         print("[+] Building transaction graph...")
@@ -1450,7 +2524,14 @@ class WalletInvestigator:
                 "volume_eth_out": df_ts[df_ts["direction"] == "out"].resample("ME")["value_eth"].sum(),
             }).fillna(0)
 
-        return {
+        # NEW: Feature6 — export graph to GEXF + GraphML
+        short         = f"{address[:8]}...{address[-4:]}"  # NEW: Feature6
+        out_dir       = os.path.join(_SCRIPT_DIR, short)  # NEW: Feature6
+        graph_exports = self.grapher.export_graph(  # NEW: Feature6
+            G, out_dir, f"graph_{short}", formats=["gexf", "graphml"]  # NEW: Feature6
+        )  # NEW: Feature6
+
+        report = {
             "address":        address.lower(),
             "chain":          self.chain,
             "identity":       identity,
@@ -1464,7 +2545,37 @@ class WalletInvestigator:
             "time_of_day":    time_of_day,
             "bridge_events":  bridge_events,
             "raw_data":       data,
+            "graph_exports":  graph_exports,  # NEW: Feature6
         }
+
+        # NEW: Feature7 — optional PDF export
+        if export_pdf:  # NEW: Feature7
+            if _REPORTLAB_AVAILABLE:  # NEW: Feature7
+                try:  # NEW: Feature7
+                    pdf_path          = ReportExporter(out_dir).export_investigation(report, self.chain_cfg)  # NEW: Feature7
+                    report["pdf_report"] = pdf_path  # NEW: Feature7
+                except Exception as e:  # NEW: Feature7
+                    print(f"  [!!] PDF export failed: {e}")  # NEW: Feature7
+                    report["pdf_report"] = None  # NEW: Feature7
+            else:  # NEW: Feature7
+                print("  [!!] PDF export skipped — reportlab not installed. "  # NEW: Feature7
+                      "Run: pip install reportlab")  # NEW: Feature7
+                report["pdf_report"] = None  # NEW: Feature7
+
+        return report
+
+    # ── WATCHLIST HELPER — Feature 8 ────────────────────────────  # NEW: Feature8
+
+    def get_watchlist(self, report: dict) -> list:  # NEW: Feature8
+        """  # NEW: Feature8
+        Extract all unique addresses from an investigate() report  # NEW: Feature8
+        as a watchlist for MempoolWatcher.  # NEW: Feature8
+        """  # NEW: Feature8
+        addrs = {report["address"].lower()}  # NEW: Feature8
+        cps   = report.get("counterparties", pd.DataFrame())  # NEW: Feature8
+        if not cps.empty and "address" in cps.columns:  # NEW: Feature8
+            addrs.update(cps["address"].str.lower().tolist())  # NEW: Feature8
+        return list(addrs)  # NEW: Feature8
 
     # ── REPORT PRINTER ───────────────────────────────────────────
 
@@ -1504,8 +2615,11 @@ class WalletInvestigator:
         print(f"  Active days  : {vol['active_days']:,}")
 
         sep("VOLUME")
-        print(f"  {token} In           : {vol['eth_in']:.5f}")
-        print(f"  {token} Out          : {vol['eth_out']:.5f}")
+        # NEW: Feature3 — display USD in parentheses if available
+        _usd_in  = f"  (~${vol['eth_in_usd']:,.0f} USD)"  if vol.get("eth_in_usd")  is not None else ""  # NEW: Feature3
+        _usd_out = f"  (~${vol['eth_out_usd']:,.0f} USD)" if vol.get("eth_out_usd") is not None else ""  # NEW: Feature3
+        print(f"  {token} In           : {vol['eth_in']:.5f}{_usd_in}")
+        print(f"  {token} Out          : {vol['eth_out']:.5f}{_usd_out}")
         print(f"  Internal {token} In  : {vol['internal_eth_in']:.5f}")
         print(f"  Internal {token} Out : {vol['internal_eth_out']:.5f}")
         print(f"  Total Fees Paid  : {vol['total_tx_fees_eth']:.6f} {token}")
@@ -1515,16 +2629,19 @@ class WalletInvestigator:
         bs = report.get("balance_sheet", {})
         if bs:
             token_str = token
-            print(f"  Total Received       : {bs['total_received']:.5f} {token_str}")
-            print(f"  ── To Known CEX      : {bs['to_known_cex']:.5f} {token_str}")
-            print(f"  ── To Known DeFi     : {bs['to_known_defi']:.5f} {token_str}")
-            print(f"  ── To Known Bridge   : {bs['to_known_bridge']:.5f} {token_str}")
-            print(f"  ── To Known Mixer    : {bs['to_known_mixer']:.5f} {token_str}",
+            def _usd(key):  # NEW: Feature3
+                v = bs.get(f"{key}_usd")  # NEW: Feature3
+                return f"  (~${v:,.0f} USD)" if v is not None else ""  # NEW: Feature3
+            print(f"  Total Received       : {bs['total_received']:.5f} {token_str}{_usd('total_received')}")
+            print(f"  ── To Known CEX      : {bs['to_known_cex']:.5f} {token_str}{_usd('to_known_cex')}")
+            print(f"  ── To Known DeFi     : {bs['to_known_defi']:.5f} {token_str}{_usd('to_known_defi')}")
+            print(f"  ── To Known Bridge   : {bs['to_known_bridge']:.5f} {token_str}{_usd('to_known_bridge')}")
+            print(f"  ── To Known Mixer    : {bs['to_known_mixer']:.5f} {token_str}{_usd('to_known_mixer')}",
                   "  ⚠️" if bs['to_known_mixer'] > 0 else "")
-            print(f"  ── To Unknown Addrs  : {bs['to_unknown']:.5f} {token_str}")
-            print(f"  ── Fees Paid         : {bs['fees_paid']:.6f} {token_str}")
-            print(f"  ── Current Balance   : {bs['current_balance']:.5f} {token_str}")
-            print(f"  Unaccounted          : {bs['unaccounted']:.5f} {token_str}",
+            print(f"  ── To Unknown Addrs  : {bs['to_unknown']:.5f} {token_str}{_usd('to_unknown')}")
+            print(f"  ── Fees Paid         : {bs['fees_paid']:.6f} {token_str}{_usd('fees_paid')}")
+            print(f"  ── Current Balance   : {bs['current_balance']:.5f} {token_str}{_usd('current_balance')}")
+            print(f"  Unaccounted          : {bs['unaccounted']:.5f} {token_str}{_usd('unaccounted')}",
                   "  ← data gap" if abs(bs['unaccounted']) > 0.01 else "")
             print(f"  Accounted For        : {bs['accounted_pct']:.1f}%")
 
@@ -1552,14 +2669,41 @@ class WalletInvestigator:
 
         sep("RISK FLAGS")
         if flags:
-            severity_order = {"high": 0, "medium": 1, "low": 2}
-            flags_sorted   = sorted(flags, key=lambda x: severity_order.get(x["severity"], 3))
+            severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}  # NEW: Feature2
+            flags_sorted   = sorted(flags, key=lambda x: severity_order.get(x["severity"], 4))
             for f in flags_sorted:
-                icon = "🔴" if f["severity"] == "high" else "🟡"
-                print(f"  {icon} [{f['severity'].upper():6s}] {f['rule']}")
+                icon = "🚨" if f["severity"] == "critical" else ("🔴" if f["severity"] == "high" else "🟡")  # NEW: Feature2
+                print(f"  {icon} [{f['severity'].upper():8s}] {f['rule']}")
                 print(f"         {f['evidence']}")
         else:
             print("  ✅ No risk flags triggered.")
+
+        # ── SANCTIONS SCREENING ──────────────────────────────────────  # NEW: Feature2
+        sep("SANCTIONS SCREENING")  # NEW: Feature2
+        try:  # NEW: Feature2
+            sc = SanctionsChecker()  # NEW: Feature2
+            addr      = report.get("address", "")  # NEW: Feature2
+            sc_result = sc.is_sanctioned(addr)  # NEW: Feature2
+            hits = []  # NEW: Feature2
+            if sc_result.get("hit"):  # NEW: Feature2
+                hits.append({"address": addr, "entity": sc_result["entity"], "program": sc_result["program"]})  # NEW: Feature2
+            cps = report.get("counterparties", pd.DataFrame())  # NEW: Feature2
+            if isinstance(cps, pd.DataFrame) and not cps.empty and "address" in cps.columns:  # NEW: Feature2
+                for cp_addr in cps["address"].dropna().unique():  # NEW: Feature2
+                    r = sc.is_sanctioned(str(cp_addr))  # NEW: Feature2
+                    if r.get("hit"):  # NEW: Feature2
+                        hits.append({"address": cp_addr, "entity": r["entity"], "program": r["program"]})  # NEW: Feature2
+            if hits:  # NEW: Feature2
+                print(f"  ⛔ {len(hits)} OFAC SDN match(es) found:")  # NEW: Feature2
+                for h in hits:  # NEW: Feature2
+                    print(f"    Address : {h['address']}")  # NEW: Feature2
+                    print(f"    Entity  : {h['entity']}")  # NEW: Feature2
+                    print(f"    Program : {h['program']}")  # NEW: Feature2
+                    print()  # NEW: Feature2
+            else:  # NEW: Feature2
+                print("  ✅ No OFAC SDN hits detected.")  # NEW: Feature2
+        except Exception as e:  # NEW: Feature2
+            print(f"  [!!] Sanctions screening unavailable: {e}")  # NEW: Feature2
 
         sep("ACTIVITY TIMELINE")
         if not ts.empty:
@@ -1610,6 +2754,19 @@ class WalletInvestigator:
                 lbl = row.get("label") or node
                 print(f"    {str(lbl)[:42]:42s}  betweenness={row['betweenness']:.4f}")
 
+        # ── GRAPH EXPORTS ────────────────────────────────────────────  # NEW: Feature6
+        graph_exports = report.get("graph_exports", [])  # NEW: Feature6
+        if graph_exports:  # NEW: Feature6
+            sep("GRAPH EXPORTS")  # NEW: Feature6
+            for p in graph_exports:  # NEW: Feature6
+                print(f"  {p}")  # NEW: Feature6
+
+        # ── PDF REPORT ───────────────────────────────────────────────  # NEW: Feature7
+        pdf_report = report.get("pdf_report")  # NEW: Feature7
+        if pdf_report:  # NEW: Feature7
+            sep("PDF REPORT")  # NEW: Feature7
+            print(f"  {pdf_report}")  # NEW: Feature7
+
         print(f"\n{'═'*60}\n")
 
 
@@ -1622,7 +2779,7 @@ if __name__ == "__main__":
     CHAIN  = sys.argv[2] if len(sys.argv) > 2 else "ethereum"
 
     inv    = WalletInvestigator(chain=CHAIN)
-    report = inv.investigate(TARGET)
+    report = inv.investigate(TARGET, export_pdf=True)  # NEW: Feature7
     inv.print_report(report)
 
     short   = f"{TARGET[:8]}...{TARGET[-4:]}"
