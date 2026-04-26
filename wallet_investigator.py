@@ -531,6 +531,7 @@ class BridgeDetector:
                 "bridge_name":       bridge_info["name"],
                 "destination_chain": destination,
                 "match_method":      bridge_info["match_method"],
+                "event_type":        bridge_info["match_method"],  # NEW: Feature5 — alias for correlate_third_party()
                 "amount_eth":        tx["value_eth"],
                 "source_chain":      self.source_chain,
                 "received_after":    str(received_after)   if received_after   is not None else "N/A",
@@ -597,10 +598,14 @@ class BridgeDetector:
                 start_ts = int((ts - pd.Timedelta(minutes=30)).timestamp())  # NEW: Feature5
                 end_ts   = int((ts + pd.Timedelta(hours=time_window_hours)).timestamp())  # NEW: Feature5
 
-                dest_txs = client.get_normal_transactions(wallet, start_block=0)  # NEW: Feature5
-                if dest_txs.empty:  # NEW: Feature5
-                    df.at[idx, "dest_chain_confirmed"] = "no_inbound_txs_found"  # NEW: Feature5
-                    continue  # NEW: Feature5
+                raw_dest = client.get_normal_transactions(wallet, start_block=0)  # BUG FIX: Feature5 — returns list[dict]
+                if not raw_dest:  # BUG FIX: Feature5
+                    df.at[idx, "dest_chain_confirmed"] = "no_inbound_txs_found"  # BUG FIX: Feature5
+                    continue  # BUG FIX: Feature5
+                dest_txs = pd.DataFrame(raw_dest)  # BUG FIX: Feature5 — convert list to DataFrame
+                if dest_txs.empty:  # BUG FIX: Feature5
+                    df.at[idx, "dest_chain_confirmed"] = "no_inbound_txs_found"  # BUG FIX: Feature5
+                    continue  # BUG FIX: Feature5
 
                 # Filter to inbound txs within the time window  # NEW: Feature5
                 inbound = dest_txs[  # NEW: Feature5

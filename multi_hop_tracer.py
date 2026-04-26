@@ -51,6 +51,7 @@ from wallet_investigator import (
     KNOWN_LABELS,
     BRIDGE_CONTRACTS,
     CHAIN_CONFIG,
+    ETHERSCAN_ALLOWED_CHAINS,  # NEW: Feature5
 )
 
 load_dotenv()
@@ -1251,10 +1252,7 @@ class MultiHopTracer:
         ]
 
         if same_addr_events.empty:
-            print("  [chain_handoff] No same_address bridge events found.")
-            print("  [chain_handoff] Third-party bridges (Stargate, LiFi, etc.) require")
-            print("                  Stage 3 amount+timing matching — not yet implemented.")
-            return {}
+            print("  [chain_handoff] No same_address bridge events — Stage 3 will handle amount_timing events.")  # NEW: Feature5
 
         # ── Pre-flight: check which destination chains have RPC configured ──
         # Do this before any API calls so the user knows upfront what will
@@ -1336,6 +1334,32 @@ class MultiHopTracer:
                 print(f"  [chain_handoff] ⚠️  Failed on {dest_chain.upper()}: {e}")
                 results[key] = {"error": str(e), "chain": dest_chain, "wallet": wallet_addr}
 
+        # ── Stage 3: amount+timing bridge correlation ────────────────  # NEW: Feature5
+        # For third-party bridges (Stargate, LiFi, Hop, Across, etc.)   # NEW: Feature5
+        # the wallet address differs on the destination chain so same-   # NEW: Feature5
+        # address tracing doesn't work.  We match by amount ± 15% and   # NEW: Feature5
+        # a ±4h timestamp window on the destination chain's inbound txs. # NEW: Feature5
+        at_events = bridge_df[bridge_df["match_method"] == "amount_timing"]  # NEW: Feature5
+        if not at_events.empty:  # NEW: Feature5
+            print(f"\n  [chain_handoff] Stage 3: correlating {len(at_events)} "  # NEW: Feature5
+                  f"amount_timing event(s) on destination chains...")  # NEW: Feature5
+            try:  # NEW: Feature5
+                etherscan_clients = {  # NEW: Feature5
+                    c: EtherscanClient(chain=c)  # NEW: Feature5
+                    for c in ETHERSCAN_ALLOWED_CHAINS  # NEW: Feature5
+                    if c in CHAIN_CONFIG  # NEW: Feature5
+                }  # NEW: Feature5
+                correlated_df = self.bridge_detector.correlate_third_party(  # NEW: Feature5
+                    at_events, etherscan_clients  # NEW: Feature5
+                )  # NEW: Feature5
+                results["_correlations"] = correlated_df  # NEW: Feature5
+                n_matched = int(correlated_df["correlated"].sum())  # NEW: Feature5
+                print(f"  [chain_handoff] Stage 3 complete: "  # NEW: Feature5
+                      f"{n_matched}/{len(at_events)} event(s) correlated.")  # NEW: Feature5
+            except Exception as e:  # NEW: Feature5
+                print(f"  [chain_handoff] Stage 3 failed: {e}")  # NEW: Feature5
+                results["_correlations"] = pd.DataFrame()  # NEW: Feature5
+
         return results
 
     def print_handoff_results(self, handoff_results: dict):
@@ -1346,6 +1370,8 @@ class MultiHopTracer:
         print(f"  CROSS-CHAIN HANDOFF RESULTS")
         print(f"{'═'*60}")
         for key, result in handoff_results.items():
+            if key.startswith("_"):  # NEW: Feature5 — skip metadata keys (_correlations)
+                continue
             chain, addr = key.split(":", 1)
             if "error" in result:
                 print(f"\n  ❌ {chain.upper()} / {addr[:16]}... — ERROR: {result['error']}")
@@ -1367,6 +1393,25 @@ class MultiHopTracer:
                     for _, h in halted.head(5).iterrows():
                         lbl = h.get("label") or h["address"][:20]
                         print(f"       → {lbl}  ({h['halt_reason']})")
+
+        # NEW: Feature5 — Stage 3 correlation results
+        corr_df = handoff_results.get("_correlations")
+        if corr_df is not None and not corr_df.empty:
+            print(f"\n{'─'*60}")
+            print(f"  STAGE 3: AMOUNT+TIMING CORRELATIONS ({len(corr_df)} event(s))")
+            print(f"{'─'*60}")
+            for _, row in corr_df.iterrows():
+                icon   = "✅" if row.get("correlated") else "❌"
+                status = row.get("dest_chain_confirmed") or "unknown"
+                print(f"\n  {icon}  {row['bridge_name']:30s}  →  {str(row['destination_chain']).upper()}")
+                print(f"     Wallet   : {row['wallet']}")
+                print(f"     Amount   : {float(row.get('amount_eth') or 0):.5f}")
+                if row.get("correlated"):
+                    print(f"     Dest tx  : {row.get('dest_tx_hash', 'N/A')}")
+                    print(f"     Dest amt : {float(row.get('dest_amount') or 0):.5f}")
+                    print(f"     Dest time: {row.get('dest_timestamp', 'N/A')}")
+                else:
+                    print(f"     Status   : {status}")
         print(f"\n{'═'*60}\n")
 
 if __name__ == "__main__":
