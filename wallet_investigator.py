@@ -1598,6 +1598,13 @@ class ReportExporter:  # NEW: Feature7
         return styles  # NEW: Feature7
 
     @staticmethod  # NEW: Feature7
+    def _abbreviate_address(addr: str, head: int = 6, tail: int = 4) -> str:  # NEW: Feature7 — FIX2
+        """Abbreviate long addresses/hashes to 0xabcdef...wxyz format."""  # NEW: Feature7 — FIX2
+        if not isinstance(addr, str) or len(addr) <= head + tail + 3:  # NEW: Feature7 — FIX2
+            return addr  # NEW: Feature7 — FIX2
+        return f"{addr[:head]}...{addr[-tail:]}"  # NEW: Feature7 — FIX2
+
+    @staticmethod  # NEW: Feature7
     def _severity_color(severity: str):  # NEW: Feature7
         return {  # NEW: Feature7
             "critical": rl_colors.HexColor("#8B0000"),  # NEW: Feature7
@@ -1696,7 +1703,7 @@ class ReportExporter:  # NEW: Feature7
             else:  # NEW: Feature7
                 summary_txt = (  # NEW: Feature7
                     f"No high-severity risk flags were triggered. "  # NEW: Feature7
-                    f"The wallet received {bs.get('total_received', 0.0):.4f} {token} "  # NEW: Feature7
+                    f"The wallet received {bs.get('total_received', 0.0):.8f} {token} "  # NEW: Feature7 — FIX1
                     f"and {bs.get('accounted_pct', 0.0):.1f}% of inflows were traced to labelled addresses."  # NEW: Feature7
                 )  # NEW: Feature7
             story.append(Paragraph(summary_txt, normal))  # NEW: Feature7
@@ -1722,9 +1729,9 @@ class ReportExporter:  # NEW: Feature7
                 ]  # NEW: Feature7
                 row_colors = []  # NEW: Feature7
                 for label, val, note, color in bs_rows:  # NEW: Feature7
-                    bs_data.append([label, f"{val:.5f}", note])  # NEW: Feature7
+                    bs_data.append([label, f"{val:.8f}", note])  # NEW: Feature7 — FIX1
                     row_colors.append(color)  # NEW: Feature7
-                t2 = Table(bs_data, colWidths=[2*inch, 2*inch, 2.5*inch])  # NEW: Feature7
+                t2 = Table(bs_data, colWidths=[2.2*inch, 2.5*inch, 2.3*inch])  # NEW: Feature7 — FIX3
                 t2.setStyle(self._tbl_style())  # NEW: Feature7
                 for i, color in enumerate(row_colors, start=1):  # NEW: Feature7
                     if color:  # NEW: Feature7
@@ -1764,9 +1771,9 @@ class ReportExporter:  # NEW: Feature7
                     if not subset.empty:  # NEW: Feature7
                         cp_data = [["Address / Label", f"{token}", "Txs"]]  # NEW: Feature7
                         for _, r in subset.iterrows():  # NEW: Feature7
-                            lbl = (r.get("address_label") or r["address"])[:40]  # NEW: Feature7
-                            cp_data.append([lbl, f"{r[col]:.5f}", str(int(r[count_col]))])  # NEW: Feature7
-                        t4 = Table(cp_data, colWidths=[4*inch, 1.5*inch, 0.7*inch])  # NEW: Feature7
+                            lbl = self._abbreviate_address(r.get("address_label") or r["address"], 10, 6)  # NEW: Feature7 — FIX2
+                            cp_data.append([lbl, f"{r[col]:.8f}", str(int(r[count_col]))])  # NEW: Feature7 — FIX1
+                        t4 = Table(cp_data, colWidths=[3.8*inch, 1.7*inch, 0.8*inch])  # NEW: Feature7 — FIX3
                         t4.setStyle(self._tbl_style())  # NEW: Feature7
                         story.append(t4)  # NEW: Feature7
                         story.append(Spacer(1, 0.1*inch))  # NEW: Feature7
@@ -1788,11 +1795,11 @@ class ReportExporter:  # NEW: Feature7
                     br_data.append([  # NEW: Feature7
                         str(row.get("timestamp", ""))[:16],  # NEW: Feature7
                         row.get("bridge_name", ""),  # NEW: Feature7
-                        f"{row.get('amount_eth', 0.0):.5f}",  # NEW: Feature7
+                        f"{row.get('amount_eth', 0.0):.8f}",  # NEW: Feature7 — FIX1
                         row.get("destination_chain", "").upper(),  # NEW: Feature7
                         row.get("match_method", ""),  # NEW: Feature7
                     ])  # NEW: Feature7
-                t5 = Table(br_data, colWidths=[1.5*inch, 2*inch, 1.2*inch, 1*inch, 1*inch])  # NEW: Feature7
+                t5 = Table(br_data, colWidths=[1.4*inch, 2*inch, 1.4*inch, 1*inch, 1*inch])  # NEW: Feature7 — FIX3
                 t5.setStyle(self._tbl_style())  # NEW: Feature7
                 story.append(t5)  # NEW: Feature7
                 story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
@@ -1804,14 +1811,25 @@ class ReportExporter:  # NEW: Feature7
             if not raw_normal.empty:  # NEW: Feature7
                 cols    = ["hash", "timeStamp", "from", "to", "value_eth", "direction"]  # NEW: Feature7
                 display = raw_normal[[c for c in cols if c in raw_normal.columns]].head(200)  # NEW: Feature7
-                tx_data = [display.columns.tolist()]  # NEW: Feature7
+                # Customize headers with better formatting
+                headers = ["Tx Hash", "Timestamp", "From", "To", "Value (ETH)", "Direction"]  # NEW: Feature7 — FIX2
+                tx_data = [headers]  # NEW: Feature7 — FIX2
                 for _, row in display.iterrows():  # NEW: Feature7
-                    tx_data.append([  # NEW: Feature7
-                        Paragraph(str(v)[:20], styles["SmallCode"]) for v in row  # NEW: Feature7
-                    ])  # NEW: Feature7
-                col_w = [6.4 * inch / len(display.columns)] * len(display.columns)  # NEW: Feature7
+                    row_vals = []  # NEW: Feature7 — FIX2
+                    for i, v in enumerate(row):  # NEW: Feature7 — FIX2
+                        col_name = cols[i]  # NEW: Feature7 — FIX2
+                        if col_name in ("hash", "from", "to"):  # NEW: Feature7 — FIX2
+                            v = self._abbreviate_address(str(v), 6, 4)  # NEW: Feature7 — FIX2
+                        elif col_name == "value_eth":  # NEW: Feature7 — FIX2
+                            v = f"{float(v):.8f}"  # NEW: Feature7 — FIX1 + FIX2
+                        row_vals.append(Paragraph(str(v), styles["SmallCode"]))  # NEW: Feature7 — FIX2
+                    tx_data.append(row_vals)  # NEW: Feature7 — FIX2
+                # Better column widths for abbreviated addresses  # NEW: Feature7 — FIX3
+                col_w = [1.0*inch, 1.1*inch, 1.1*inch, 1.1*inch, 1.0*inch, 0.7*inch]  # NEW: Feature7 — FIX3
                 t6 = Table(tx_data, colWidths=col_w, repeatRows=1)  # NEW: Feature7
-                t6.setStyle(self._tbl_style())  # NEW: Feature7
+                t6_style = self._tbl_style()  # NEW: Feature7 — FIX3
+                t6_style.add("ROWPADDING", (0, 0), (-1, -1), 3)  # NEW: Feature7 — FIX3
+                t6.setStyle(t6_style)  # NEW: Feature7 — FIX3
                 story.append(t6)  # NEW: Feature7
 
             doc.build(story)  # NEW: Feature7
@@ -1862,7 +1880,7 @@ class ReportExporter:  # NEW: Feature7
                 ["Addresses traced",    summary.get("total_addresses_traced", 0)],  # NEW: Feature7
                 ["Graph edges",         summary.get("total_edges", 0)],  # NEW: Feature7
                 ["Max depth",           summary.get("max_depth_reached", 0)],  # NEW: Feature7
-                [f"Total {token} traced", f"{summary.get('total_eth_traced', 0.0):.5f}"],  # NEW: Feature7
+                [f"Total {token} traced", f"{summary.get('total_eth_traced', 0.0):.8f}"],  # NEW: Feature7 — FIX1
                 ["Exchange endpoints",  summary.get("exchange_endpoints", 0)],  # NEW: Feature7
                 ["Mixer endpoints",     summary.get("mixer_endpoints", 0)],  # NEW: Feature7
                 ["High-volume halted",  summary.get("high_volume_halted", 0)],  # NEW: Feature7
@@ -1879,19 +1897,22 @@ class ReportExporter:  # NEW: Feature7
                 hop_data = [["Address", "Depth", "Classification",  # NEW: Feature7
                               f"{token} In", f"{token} Out", "Halt Reason"]]  # NEW: Feature7
                 for _, hop in hops_df.iterrows():  # NEW: Feature7
+                    addr_display = self._abbreviate_address(hop.get("label") or hop["address"], 10, 4)  # NEW: Feature7 — FIX2
                     hop_data.append([  # NEW: Feature7
-                        Paragraph((hop.get("label") or hop["address"])[:30],  # NEW: Feature7
+                        Paragraph(addr_display,  # NEW: Feature7 — FIX2
                                   styles["SmallCode"]),  # NEW: Feature7
                         str(int(hop["depth"])),  # NEW: Feature7
                         hop.get("classification", ""),  # NEW: Feature7
-                        f"{hop.get('eth_in', 0.0):.4f}",  # NEW: Feature7
-                        f"{hop.get('eth_out', 0.0):.4f}",  # NEW: Feature7
+                        f"{hop.get('eth_in', 0.0):.8f}",  # NEW: Feature7 — FIX1
+                        f"{hop.get('eth_out', 0.0):.8f}",  # NEW: Feature7 — FIX1
                         Paragraph((hop.get("halt_reason") or "")[:60],  # NEW: Feature7
                                   styles["TinyNormal"]),  # NEW: Feature7
                     ])  # NEW: Feature7
                 t3 = Table(hop_data,  # NEW: Feature7
-                           colWidths=[2*inch, 0.5*inch, 1.2*inch, 0.8*inch, 0.8*inch, 1.5*inch])  # NEW: Feature7
-                t3.setStyle(self._tbl_style())  # NEW: Feature7
+                           colWidths=[1.9*inch, 0.5*inch, 1.2*inch, 1.0*inch, 1.0*inch, 1.3*inch])  # NEW: Feature7 — FIX3
+                t3_style = self._tbl_style()  # NEW: Feature7 — FIX3
+                t3_style.add("ROWPADDING", (0, 0), (-1, -1), 3)  # NEW: Feature7 — FIX3
+                t3.setStyle(t3_style)  # NEW: Feature7 — FIX3
                 story.append(t3)  # NEW: Feature7
                 story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
 
@@ -1917,13 +1938,14 @@ class ReportExporter:  # NEW: Feature7
                 story.append(Paragraph("Cross-Chain Bridge Events", h2))  # NEW: Feature7
                 br_data = [["Wallet", "Bridge", f"Amount ({token})", "Destination"]]  # NEW: Feature7
                 for _, row in bridge_df.iterrows():  # NEW: Feature7
+                    wallet_display = self._abbreviate_address(row.get("wallet", ""), 6, 4)  # NEW: Feature7 — FIX2
                     br_data.append([  # NEW: Feature7
-                        row.get("wallet", "")[:20],  # NEW: Feature7
+                        wallet_display,  # NEW: Feature7 — FIX2
                         row.get("bridge_name", ""),  # NEW: Feature7
-                        f"{row.get('amount_eth', 0.0):.5f}",  # NEW: Feature7
+                        f"{row.get('amount_eth', 0.0):.8f}",  # NEW: Feature7 — FIX1
                         row.get("destination_chain", "").upper(),  # NEW: Feature7
                     ])  # NEW: Feature7
-                t5 = Table(br_data, colWidths=[2*inch, 2.5*inch, 1.2*inch, 1*inch])  # NEW: Feature7
+                t5 = Table(br_data, colWidths=[1.8*inch, 2.5*inch, 1.4*inch, 1*inch])  # NEW: Feature7 — FIX3
                 t5.setStyle(self._tbl_style())  # NEW: Feature7
                 story.append(t5)  # NEW: Feature7
                 story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
