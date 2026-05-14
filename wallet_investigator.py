@@ -2252,12 +2252,15 @@ class WalletInvestigator:
         addr   = address.lower()
         normal = data["normal"]
 
-        total_received = (
+        normal_in = (
             normal[normal["direction"] == "in"]["value_eth"].sum()
-            + data["internal"][data["internal"]["direction"] == "in"]["value_eth"].sum()
-            if not data["internal"].empty else
-            normal[normal["direction"] == "in"]["value_eth"].sum()
+            if not normal.empty else 0.0
         )
+        internal_in = (
+            data["internal"][data["internal"]["direction"] == "in"]["value_eth"].sum()
+            if not data["internal"].empty else 0.0
+        )
+        total_received = normal_in + internal_in
 
         fees_paid       = normal[normal["from"] == addr]["txFee_eth"].sum() \
                           if not normal.empty else 0.0
