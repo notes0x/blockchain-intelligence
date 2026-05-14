@@ -294,6 +294,13 @@ KNOWN_LABELS = {
     "0x8924c9f36cb96956649a947aa7ec5e036bd40bec": {"label": "John Daghita Wallet 2",               "category": "high_risk"},
     "0xc9e6e51c7da9ff1198fdc5b3369efeda9b19c34c": {"label": "Layering Wallet — USG Feeder",        "category": "high_risk"},
     "0xe0f7a45a491d53f9361d35b4ef9908986d3b37b7": {"label": "MEXC Feeder — Fake_Phishing1738314",  "category": "high_risk"},
+    
+    # ── Sigma investigation ────────────────────────────
+    "0xf7cffc27732a5c9c4e2d592f3e33435f8ddb019a": {"label": "Sigma Drain Wallet — 0xUnihax0r", "category": "high_risk"},
+    "0x62ace10c7f2aa0e9b5a8e09cbf5d18d0f8a1ee8a": {"label": "Sigma Operator Hub", "category": "high_risk"},
+    "0x8f10b468b06c6fd214b65f87778827f7d113f996": {"label": "Sigma Drainer Contract", "category": "high_risk"},
+    "0xb25750fa55b302c9a3997f64d24c0b14afdd3165": {"label": "Sigma.win Fee Collector", "category": "high_risk"},
+    "0x9baf69e38c079a911d9d6d606213247ab34e92ae": {"label": "Known Phishing Cluster", "category": "high_risk"},
 
 }
 
