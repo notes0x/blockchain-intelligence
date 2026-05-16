@@ -152,6 +152,12 @@ KNOWN_LABELS = {
     "0xf89d7b9c864f589bbf53a82105107622b35eaa40": {"label": "Bybit Hot Wallet",              "category": "cex"},
     "0x56eddb7aa87536c09ccc2793473599fd21a8b17f": {"label": "Binance Hot Wallet 17",         "category": "cex"},
     "0x9696f59e4d72e237be84ffd425dcad154bf96976": {"label": "Binance Hot Wallet 18",         "category": "cex"},
+    "0xa9ac43f5b5e38155a288d1a01d2cbc4478e14573": {"label": "OKX Hot Wallet 3",              "category": "cex"},
+    "0xa9ac43f5b5e38155a288d1a01d2cbc4478e14573": {"label": "OKX Hot Wallet 3",              "category": "cex"},
+    "0x6cc5f688a315f3dc28a7781717a9a798a59fda7b": {"label": "OKX Hot Wallet 1",              "category": "cex"},
+    "0x98ec059dc3adfbdd63429454aeb0c990fba4a128": {"label": "OKX Hot Wallet 2",              "category": "cex"},
+    "0xf3b0073e3a7f747c7a38b36b805247b222c302a4": {"label": "OKX Hot Wallet 4",              "category": "cex"},
+    "0x3b9089e1ef73af65c9af13b7f6cf9fcb9f421e25": {"label": "OKX Hot Wallet 5",              "category": "cex"},
 
     # ── Uniswap ───────────────────────────────────────────────────
     "0x7a250d5630b4cf539739df2c5dacb4c659f2488d": {"label": "Uniswap V2 Router",             "category": "defi"},
