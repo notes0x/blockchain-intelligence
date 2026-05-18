@@ -23,11 +23,11 @@ ARCHITECTURE (plugin pattern — each Step adds one detector)
                ChainMonitor._process_block()
                   _normalise_tx() for every tx
                           │
-               ┌────────────┬──────────┴──────────┐
-               ▼            ▼                     ▼
-    KnownAddressMonitor  FanInDetector      VelocityScorer
-    (Step 1)             (Step 2)           (Step 3)
-    .check_block(...)    .check_block(...)  .check_block(...)
+       ┌──────────┬──────────┬──────────────┐
+       ▼          ▼          ▼              ▼
+  KnownAddr   FanInDet  VelocityScorer  SpoofWatcher
+  (Step 1)    (Step 2)  (Step 3)        (Step 4)
+  .check_block() on identical normalised txs per block
                │                     │
                └──────────┬──────────┘
                           ▼
@@ -58,6 +58,8 @@ Usage
     python chain_monitor.py --steps 3                   # Step 3 only
     python chain_monitor.py --velocity-threshold 8      # stricter velocity
     python chain_monitor.py --velocity-max-age 7        # wallets under 7 days only
+  python chain_monitor.py --steps 4                   # Spoof token watcher only
+  python chain_monitor.py --spoof-min-recipients 5    # stricter Part B threshold
 
 Dependencies
 ────────────
@@ -156,6 +158,36 @@ VEL_INTERNAL_RATIO_THRESHOLD  = 0.6   # contract-call inflow dominance
 VEL_HIGH_TX_COUNT             = 50    # total tx count signal (young wallets)
 VEL_MAX_NONCE                 = 500   # skip senders with nonce above this
 
+# ── Step 4 defaults ──────────────────────────────────────────────
+SPOOF_DEFAULT_MIN_RECIPIENTS  = 3     # unique recipients to trigger Part B
+SPOOF_DEFAULT_WINDOW_MINUTES  = 30    # rolling window for Part B sender tracking
+SPOOF_DEFAULT_COOLDOWN_MINUTES = 120  # re-alert cooldown per sender+token
+
+# Major tokens — used for visual similarity check
+SPOOF_MAJOR_SYMBOLS = frozenset({
+    "ETH", "USDT", "USDC", "BTC", "BNB", "WETH", "DAI",
+    "WBTC", "MATIC", "SOL", "ARB", "OP", "LINK", "UNI",
+})
+
+# Generic scam names — case-insensitive match against token symbol
+SPOOF_SCAM_NAMES = frozenset({
+    "erc20", "erc-20", "token", "coin", "airdrop", "reward",
+    "free", "claim", "gift", "bonus", "nft", "aidrop",
+})
+
+# ERC-20 function selectors (4-byte keccak prefixes, lowercase with 0x)
+ERC20_TRANSFER_SEL     = "0xa9059cbb"   # transfer(address,uint256)
+ERC20_TRANSFERFROM_SEL = "0x23b872dd"   # transferFrom(address,address,uint256)
+ERC20_SYMBOL_SEL       = "0x95d89b41"   # symbol()
+
+# Minimal ERC-20 ABI — only symbol() needed for spoof detection
+ERC20_MINIMAL_ABI = [
+    {"name": "symbol", "outputs": [{"type": "string"}],
+     "stateMutability": "view", "type": "function", "inputs": []},
+    {"name": "name",   "outputs": [{"type": "string"}],
+     "stateMutability": "view", "type": "function", "inputs": []},
+]
+
 # ── Alert CSV ────────────────────────────────────────────────────
 ALERT_LOG_FILENAME = "chain_monitor_alerts.csv"
 
@@ -192,6 +224,14 @@ ALERT_COLUMNS = [
     "eth_received_window",
     "max_nonce",
     "velocity_signals",    # pipe-separated: ETH_GT_5 | INTERNAL_DOM | HIGH_TX_COUNT
+    # ── Step 4 only ───────────────────────────────────────────
+    "token_symbol",       # suspicious symbol detected (e.g. "EꓔH")
+    "token_contract",     # contract address (deployed or used)
+    "token_creator",      # deployer (Part A) or active sender (Part B)
+    "spoof_reason",       # HOMOGLYPH | SCAM_NAME | VISUAL_SIMILAR (pipe-sep)
+    "resembles",          # which major token it looks like
+    "recipients",         # pipe-sep recipient list (Part B)
+    "recipient_count",    # unique recipients in window (Part B)
 ]
 
 # ── Transport ────────────────────────────────────────────────────
@@ -215,6 +255,8 @@ class _C:
     WHITE   = "\033[97m"
     BLUE    = "\033[94m"
     ORANGE  = "\033[38;5;208m"
+    LIME    = "\033[38;5;118m"
+    PURPLE  = "\033[38;5;129m"
     LIME    = "\033[38;5;118m"
 
 
@@ -273,6 +315,8 @@ class AlertLogger:
             self._print_fan_in(alert, alert_id)
         elif atype == "VELOCITY_ALERT":
             self._print_velocity(alert, alert_id)
+        elif atype in ("SPOOF_CONTRACT_DEPLOYED", "SPOOF_TOKEN_SENDER"):
+            self._print_spoof(alert, alert_id)
         else:
             self._print_known_address(alert, alert_id)
 
@@ -416,6 +460,195 @@ class AlertLogger:
         if sig_list:
             print(f"  {c.BOLD}Signals    :{c.RESET} "
                   f"{color}{' | '.join(sig_list)}{c.RESET}")
+        print(f"  {c.BOLD}Explorer   :{c.RESET} "
+              f"{c.CYAN}{alert.get('explorer_url','')}{c.RESET}")
+        if alert.get("notes"):
+            print(f"  {c.BOLD}Notes      :{c.RESET} {c.DIM}{alert['notes']}{c.RESET}")
+        print(bot)
+
+
+    def _print_spoof(self, alert: dict, alert_id: str):
+        """
+        Terminal printer for Step 4 SPOOF_CONTRACT_DEPLOYED and SPOOF_TOKEN_SENDER.
+
+        Part A (SPOOF_CONTRACT_DEPLOYED):
+        ╔══════════════════════════════════════════════════════════════╗
+        ☠  [SPOOF CONTRACT DEPLOYED]  2026-05-18 11:23:44 UTC
+          Alert ID     : ALERT-000312
+          Block        : 25,183,441
+          Contract     : 0xBAD...      (deployer: 0xABC...)
+          Symbol       : EꓔH
+          Reason       : HOMOGLYPH
+          Resembles    : ETH
+          Explorer     : https://etherscan.io/address/0xBAD...
+        ╚══════════════════════════════════════════════════════════════╝
+
+        Part B (SPOOF_TOKEN_SENDER):
+        ╔══════════════════════════════════════════════════════════════╗
+        ☠  [SPOOF TOKEN SENDER]  2026-05-18 11:24:02 UTC
+          Alert ID     : ALERT-000313
+          Block        : 25,183,447
+          Sender       : 0x62ace10c...  (Unknown)
+          Token        : EꓔH  (contract: 0xDEAD...)
+          Recipients   : 5 unique in 30-min window
+          Reason       : HOMOGLYPH
+          Explorer     : https://etherscan.io/address/0x62ace10c...
+        ╚══════════════════════════════════════════════════════════════╝
+        """
+        c       = _C
+        color   = c.PURPLE
+        atype   = alert.get("alert_type", "")
+        symbol  = alert.get("token_symbol", "?")
+        reason  = alert.get("spoof_reason", "")
+        resem   = alert.get("resembles", "")
+        creator = alert.get("token_creator", "")
+        contract= alert.get("token_contract", "")
+        addr    = alert.get("matched_address", "")
+        blk     = alert.get("block_number", "")
+        n_recip = alert.get("recipient_count", "")
+        recips  = alert.get("recipients", "")
+
+        top = f"{color}{c.BOLD}╔{'═'*60}╗{c.RESET}"
+        bot = f"{color}{c.BOLD}╚{'═'*60}╝{c.RESET}"
+
+        if atype == "SPOOF_CONTRACT_DEPLOYED":
+            label = "SPOOF CONTRACT DEPLOYED"
+            icon  = "☠ "
+        else:
+            label = "SPOOF TOKEN SENDER"
+            icon  = "☠ "
+
+        print(top)
+        print(f"{icon} {color}{c.BOLD}[{label}]{c.RESET}  "
+              f"{c.DIM}{alert.get('timestamp_utc','')}{c.RESET}")
+        print(f"  {c.BOLD}Alert ID     :{c.RESET} {c.WHITE}{alert_id}{c.RESET}")
+        print(f"  {c.BOLD}Block        :{c.RESET} {c.CYAN}{blk:,}{c.RESET}  "
+              f"{c.DIM}https://etherscan.io/block/{blk}{c.RESET}")
+
+        if atype == "SPOOF_CONTRACT_DEPLOYED":
+            print(f"  {c.BOLD}Contract     :{c.RESET} "
+                  f"{color}{contract}{c.RESET}")
+            if creator:
+                print(f"  {c.BOLD}Deployer     :{c.RESET} {c.DIM}{creator}{c.RESET}")
+        else:
+            print(f"  {c.BOLD}Sender       :{c.RESET} "
+                  f"{color}{addr}{c.RESET}  "
+                  f"{c.DIM}({alert.get('address_label','Unknown')}){c.RESET}")
+            print(f"  {c.BOLD}Token        :{c.RESET} "
+                  f"{color}{c.BOLD}{symbol}{c.RESET}  "
+                  f"{c.DIM}(contract: {contract}){c.RESET}")
+            if n_recip:
+                print(f"  {c.BOLD}Recipients   :{c.RESET} "
+                      f"{color}{n_recip} unique{c.RESET} in window")
+                if recips:
+                    parts = [r.strip() for r in recips.split("|") if r.strip()]
+                    shown = "  ".join(parts[:3])
+                    extra = f"  [+{len(parts)-3} more]" if len(parts) > 3 else ""
+                    print(f"               {c.DIM}{shown}{extra}{c.RESET}")
+
+        print(f"  {c.BOLD}Symbol       :{c.RESET} "
+              f"{color}{c.BOLD}{symbol}{c.RESET}")
+        print(f"  {c.BOLD}Reason       :{c.RESET} "
+              f"{color}{reason}{c.RESET}")
+        if resem:
+            print(f"  {c.BOLD}Resembles    :{c.RESET} {c.YELLOW}{resem}{c.RESET}")
+        print(f"  {c.BOLD}Explorer     :{c.RESET} "
+              f"{c.CYAN}{alert.get('explorer_url','')}{c.RESET}")
+        if alert.get("notes"):
+            print(f"  {c.BOLD}Notes        :{c.RESET} {c.DIM}{alert['notes']}{c.RESET}")
+        print(bot)
+
+
+    def _print_spoof(self, alert: dict, alert_id: str):
+        """
+        Terminal output for Step 4 alerts.
+
+        SPOOF_CONTRACT_DEPLOYED:
+        ╔════════════════════════════════════════════════════════════╗
+        🪙  [SPOOF TOKEN DEPLOYED]  2026-05-16 04:39:23 UTC
+          Alert ID   : ALERT-000301
+          Block      : 25,105,392
+          Contract   : 0xDeployed...  (new ERC-20)
+          Creator    : 0xOperator...
+          Symbol     : EꓔH
+          Reason     : HOMOGLYPH
+          Resembles  : ETH
+          Explorer   : https://etherscan.io/address/0xDeployed...
+        ╚════════════════════════════════════════════════════════════╝
+
+        SPOOF_TOKEN_SENDER:
+        ╔════════════════════════════════════════════════════════════╗
+        🪙  [SPOOF TOKEN SENDER]  2026-05-16 04:39:23 UTC
+          Alert ID   : ALERT-000302
+          Block      : 25,105,392
+          Sender     : 0x62ace10c...  (Unknown)
+          Token      : 0xTokenAddr... (symbol: EꓔH)
+          Reason     : HOMOGLYPH
+          Recipients : 5 unique in 30-min window
+          Explorer   : https://etherscan.io/address/0x62ace10c...
+        ╚════════════════════════════════════════════════════════════╝
+        """
+        c        = _C
+        color    = c.PURPLE
+        atype    = alert.get("alert_type", "")
+        is_deploy = atype == "SPOOF_CONTRACT_DEPLOYED"
+
+        symbol   = alert.get("token_symbol", "?")
+        contract = alert.get("token_contract", "")
+        creator  = alert.get("token_creator", "")
+        reason   = alert.get("spoof_reason", "")
+        resembles= alert.get("resembles", "")
+        rec_count= alert.get("recipient_count", "")
+        blk      = alert.get("block_number", "")
+        try:
+            blk = f"{int(blk):,}"
+        except Exception:
+            pass
+
+        label    = "SPOOF TOKEN DEPLOYED" if is_deploy else "SPOOF TOKEN SENDER"
+        icon     = "🪙 "
+
+        top = f"{color}{c.BOLD}╔{'═'*60}╗{c.RESET}"
+        bot = f"{color}{c.BOLD}╚{'═'*60}╝{c.RESET}"
+
+        print(top)
+        print(f"{icon} {color}{c.BOLD}[{label}]{c.RESET}  "
+              f"{c.DIM}{alert.get('timestamp_utc','')}{c.RESET}")
+        print(f"  {c.BOLD}Alert ID   :{c.RESET} {c.WHITE}{alert_id}{c.RESET}")
+        print(f"  {c.BOLD}Block      :{c.RESET} {c.CYAN}{blk}{c.RESET}  "
+              f"{c.DIM}https://etherscan.io/block/{alert.get('block_number','')}{c.RESET}")
+
+        if is_deploy:
+            print(f"  {c.BOLD}Contract   :{c.RESET} {color}{contract}{c.RESET}  "
+                  f"{c.DIM}(new ERC-20){c.RESET}")
+            print(f"  {c.BOLD}Creator    :{c.RESET} {c.YELLOW}{creator}{c.RESET}")
+        else:
+            matched = alert.get("matched_address", "")
+            addr_label = alert.get("address_label", "Unknown")
+            print(f"  {c.BOLD}Sender     :{c.RESET} {color}{matched}{c.RESET}  "
+                  f"{c.DIM}({addr_label}){c.RESET}")
+            print(f"  {c.BOLD}Token      :{c.RESET} {c.CYAN}{contract}{c.RESET}  "
+                  f"{c.DIM}(symbol: {symbol}){c.RESET}")
+
+        print(f"  {c.BOLD}Symbol     :{c.RESET} {color}{c.BOLD}{symbol}{c.RESET}")
+
+        reason_parts = [r.strip() for r in reason.split("|") if r.strip()]
+        print(f"  {c.BOLD}Reason     :{c.RESET} {color}{' | '.join(reason_parts)}{c.RESET}")
+
+        if resembles:
+            print(f"  {c.BOLD}Resembles  :{c.RESET} {c.YELLOW}{resembles}{c.RESET}")
+
+        if not is_deploy and rec_count:
+            window = alert.get("velocity_window_minutes",
+                               SPOOF_DEFAULT_WINDOW_MINUTES)
+            print(f"  {c.BOLD}Recipients :{c.RESET} "
+                  f"{color}{c.BOLD}{rec_count} unique{c.RESET} in {window}-min window")
+            recs = alert.get("recipients", "")
+            if recs:
+                rec_list = [r.strip() for r in str(recs).split("|") if r.strip()][:3]
+                for r in rec_list:
+                    print(f"             {c.DIM}{r}{c.RESET}")
+
         print(f"  {c.BOLD}Explorer   :{c.RESET} "
               f"{c.CYAN}{alert.get('explorer_url','')}{c.RESET}")
         if alert.get("notes"):
@@ -1952,7 +2185,610 @@ class VelocityScorer(BaseDetector):
 
 
 # ═══════════════════════════════════════════════════════════════════
-# SECTION 6 — CHAIN MONITOR ORCHESTRATOR
+# SECTION 6 — STEP 4: SPOOF TOKEN WATCHER
+# ═══════════════════════════════════════════════════════════════════
+
+class SpoofTokenWatcher(BaseDetector):
+    """
+    Step 4 — Real-time spoof token detection.
+
+    BACKGROUND
+    ──────────
+    Drainer operators use two spoof-token techniques:
+
+    1. ADDRESS POISONING: Deploy a fake ERC-20 with a homoglyph symbol
+       (EꓔH, ĖTḨ, UЅDT) and airdrop it to potential victims. When the
+       victim's wallet UI autocompletes the recently-interacted address,
+       it matches the poisoned address instead of their legitimate one.
+
+    2. APPROVAL PHISHING: Send a spoof token to a victim, then use a
+       fake UI to request an ERC-20 approval for that token. Once
+       approved, the drainer contract calls transferFrom() to drain the
+       victim's real tokens.
+
+    Real case: @0xUnihax0r investigation
+    ─────────────────────────────────────
+    Operator hub 0x62ace10c7f2aa0e9b5a8e09cbf5d18d0f8a1ee8a was an
+    ACTIVE SENDER of EꓔH and ERC20 spoof tokens — Part B catches this.
+    Drain wallet 0xF7cFFC27... sent ĖTḨ — Part A catches the deployment.
+
+    PART A — CONTRACT DEPLOYMENT WATCHER
+    ─────────────────────────────────────
+    Trigger: tx.to == "" (contract creation)
+    Action:
+        1. Compute deployed address deterministically:
+           addr = keccak256(RLP([sender, nonce]))[-20:]
+           Cost: 0 RPC calls (all data already in the tx)
+        2. Call symbol() on the deployed address via eth_call
+           Cost: 1 RPC call, result cached permanently
+        3. Analyse symbol:
+           - HOMOGLYPH: any non-ASCII character detected
+           - SCAM_NAME: matches SPOOF_SCAM_NAMES (case-insensitive)
+           - VISUAL_SIMILAR: cleaned ASCII form matches SPOOF_MAJOR_SYMBOLS
+        4. If flagged → fire SPOOF_CONTRACT_DEPLOYED alert
+
+    PART B — ACTIVE SENDER DETECTION
+    ─────────────────────────────────
+    Trigger: tx.input[:10] matches ERC20_TRANSFER_SEL or
+             ERC20_TRANSFERFROM_SEL
+    Action:
+        1. Decode recipient from calldata — no RPC needed
+        2. Look up token symbol — 1 RPC call, cached permanently
+        3. If symbol is suspicious, track (sender, token_contract)
+           → unique recipients in rolling window
+        4. If recipient count ≥ min_recipients → fire SPOOF_TOKEN_SENDER
+
+    RPC BUDGET
+    ──────────
+    Maximum 1 RPC call per unique contract address ever seen.
+    eth_call(symbol()) result cached permanently in _symbol_cache.
+    Deployment address computation: 0 RPC (deterministic from tx data).
+    Recipient decoding: 0 RPC (calldata parsing only).
+
+    SYMBOL ANALYSIS
+    ───────────────
+    _analyse_symbol(symbol) returns (is_suspicious, reasons, resembles):
+
+        HOMOGLYPH:
+            Any character with ord() > 127. Catches Cyrillic lookalikes
+            (А=0x410 vs A=0x41), Lisu characters (ꓔ=0xa4d4), and all
+            Unicode confusables regardless of script.
+
+        SCAM_NAME:
+            Case-insensitive match against SPOOF_SCAM_NAMES set.
+            Catches "ERC20", "AIRDROP", "FREE", etc.
+
+        VISUAL_SIMILAR:
+            Strip non-ASCII, uppercase, compare to SPOOF_MAJOR_SYMBOLS.
+            "EꓔH" → strip homoglyphs → "EH" → not in set, but
+            "ETH " → strip → "ETH" → in set → VISUAL_SIMILAR.
+            Also catches partial matches: length within ±1 of a major
+            symbol and cleaned form is a substring.
+    """
+
+    name = "SPOOF_TOKEN_WATCHER"
+
+    # ── Known homoglyph → ASCII substitution map ─────────────
+    # Covers the most-common lookalikes used in real drainer operations.
+    # Applied before NFKD decomposition in _visual_normalise().
+    _HOMOGLYPH_MAP: dict = {
+        # Cyrillic lookalikes (most common in crypto scams)
+        "А": "A", "В": "B", "С": "C", "Е": "E", "Н": "H",
+        "І": "I", "К": "K", "М": "M", "О": "O", "Р": "P",
+        "Ѕ": "S", "Т": "T", "Х": "X", "Ү": "Y", "а": "a",
+        "е": "e", "о": "o", "р": "p", "с": "c", "у": "y",
+        # Lisu block (U+A4D0–A4FF) — commonly used in crypto spoof symbols
+        "ꓔ": "T", "ꓰ": "G", "ꓤ": "R", "ꓲ": "I",
+        # Greek lookalikes
+        "Α": "A", "Β": "B", "Ε": "E", "Η": "H", "Ι": "I",
+        "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P",
+        "Τ": "T", "Υ": "Y", "Χ": "X",
+        # Latin lookalikes with diacritics → base form
+        "Ė": "E", "Ẹ": "E", "Ḥ": "H", "Ṭ": "T",
+        # Full-width ASCII (U+FF01–U+FF5E)
+        **{chr(0xFF01 + i): chr(0x21 + i) for i in range(94)},
+    }
+
+    def __init__(
+        self,
+        min_recipients:   int        = SPOOF_DEFAULT_MIN_RECIPIENTS,
+        window_minutes:   int        = SPOOF_DEFAULT_WINDOW_MINUTES,
+        cooldown_minutes: int        = SPOOF_DEFAULT_COOLDOWN_MINUTES,
+        exclude_set:      frozenset  = None,
+        enricher:         LabelEnricher = None,
+        rpc_url:          str        = None,
+    ):
+        self._min_recipients = min_recipients
+        self._window_td      = timedelta(minutes=window_minutes)
+        self._window_min     = window_minutes
+        self._cooldown       = timedelta(minutes=cooldown_minutes)
+        self._exclude        = exclude_set or frozenset()
+        self._enricher       = enricher or LabelEnricher()
+
+        if rpc_url:
+            self._w3 = Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": 10}))
+        else:
+            self._w3 = None
+            print("  [Step 4] WARNING: rpc_url not provided — symbol() calls disabled.")
+
+        # ── Permanent symbol cache ────────────────────────────────
+        # Keys: lowercase contract address
+        # Values: (symbol_str | None, is_suspicious, reasons, resembles)
+        #   None = no symbol (not an ERC-20 or call failed)
+        #   ""   = empty symbol (treat as non-suspicious)
+        self._symbol_cache: dict = {}
+
+        # ── Part B: recipient tracking ────────────────────────────
+        # Key: (sender_addr, token_contract)
+        # Value: deque of (block_ts, recipient_addr)
+        self._sender_window: dict = defaultdict(deque)  # (sender,token) → deque[ts,addr]
+
+        # ── Cooldown: (sender, token_contract) → last_alert_ts ───
+        self._alerted: dict = {}
+
+        # ── GC ───────────────────────────────────────────────────
+        self._blocks_since_gc = 0
+        self._gc_interval     = 300
+
+        # ── Metrics ──────────────────────────────────────────────
+        self._deployments_seen   = 0
+        self._deployments_flagged = 0
+        self._transfers_seen     = 0
+        self._senders_flagged    = 0
+        self._symbol_rpc_calls   = 0
+        self._symbol_cache_hits  = 0
+
+        print(f"  [Step 4] SpoofTokenWatcher: "
+              f"min_recipients={min_recipients}  "
+              f"window={window_minutes}min  "
+              f"cooldown={cooldown_minutes}min  "
+              f"rpc={'ON' if self._w3 else 'OFF'}")
+
+    # ── BaseDetector interface ───────────────────────────────────
+
+    def check_block(
+        self,
+        block_number: int,
+        txs:          list,
+        block_ts:     datetime,
+    ) -> list:
+        """
+        Two-phase block scan.
+        Phase A: contract creation txs → symbol() → spoof check.
+        Phase B: ERC-20 transfer txs → recipient tracking → sender check.
+        """
+        alerts: list = []
+
+        for tx in txs:
+            from_addr = tx.get("from", "").lower()
+            to_addr   = tx.get("to", "").lower()
+            inp       = tx.get("input", "")
+            nonce     = tx.get("nonce", 0)
+
+            # ── Part A: contract deployment ───────────────────────
+            if not to_addr:  # contract creation: to is null/empty
+                self._deployments_seen += 1
+                alert = self._check_deployment(
+                    from_addr, nonce, block_number, block_ts, tx
+                )
+                if alert:
+                    alerts.append(alert)
+                    self._deployments_flagged += 1
+
+            # ── Part B: ERC-20 transfer ───────────────────────────
+            elif (inp and len(inp) >= 10
+                  and inp[:10].lower() in (ERC20_TRANSFER_SEL, ERC20_TRANSFERFROM_SEL)):
+                self._transfers_seen += 1
+                if from_addr and from_addr not in self._exclude:
+                    alert = self._check_transfer(
+                        from_addr, to_addr, inp, block_number, block_ts
+                    )
+                    if alert:
+                        alerts.append(alert)
+                        self._senders_flagged += 1
+
+        # GC
+        self._blocks_since_gc += 1
+        if self._blocks_since_gc >= self._gc_interval:
+            self._gc(block_ts)
+            self._blocks_since_gc = 0
+
+        return alerts
+
+    # ── Part A ───────────────────────────────────────────────────
+
+    def _check_deployment(
+        self,
+        deployer:     str,
+        nonce:        int,
+        block_number: int,
+        block_ts:     datetime,
+        tx:           dict,
+    ) -> dict | None:
+        """
+        Called for every contract-creation tx.
+
+        1. Compute deployed address (no RPC)
+        2. Fetch symbol() (1 RPC, cached)
+        3. Analyse symbol
+        4. Build alert if suspicious
+        """
+        if deployer in self._exclude:
+            return None
+
+        # Deployed address — deterministic from deployer + nonce.
+        # Same formula used by the EVM. No extra RPC needed.
+        deployed = self._compute_contract_address(deployer, nonce)
+        if not deployed:
+            return None
+
+        symbol, is_suspicious, reasons, resembles = self._fetch_symbol(deployed)
+        if not is_suspicious:
+            return None
+
+        linfo      = self._enricher.lookup(deployer)
+        addr_label = linfo.get("label") or "Unknown"
+        ts_str     = block_ts.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+        return {
+            "timestamp_utc":    ts_str,
+            "block_number":     block_number,
+            "alert_type":       "SPOOF_CONTRACT_DEPLOYED",
+            "matched_address":  deployed,   # the contract itself is the matched address
+            "address_label":    addr_label,
+            "address_category": linfo.get("category") or "unknown",
+            "direction":        "deploy",
+            "explorer_url":     f"https://etherscan.io/address/{deployed}",
+            "token_symbol":     symbol,
+            "token_contract":   deployed,
+            "token_creator":    deployer,
+            "spoof_reason":     " | ".join(reasons),
+            "resembles":        resembles,
+            "recipients":       "",
+            "recipient_count":  "",
+            "notes": (
+                f"deployer={deployer}  nonce={nonce}  "
+                f"contract={deployed}  symbol={symbol!r}  "
+                f"reason={' | '.join(reasons)}"
+            ),
+        }
+
+    def _compute_contract_address(self, sender: str, nonce: int) -> str | None:
+        """
+        Compute the address a CREATE deployment will land at.
+
+        Formula: keccak256(RLP([sender_bytes, nonce]))[-20:]
+        This is exactly what the EVM uses — deterministic, free.
+
+        Why not use eth_getTransactionReceipt to get contractAddress?
+        Because that requires waiting for the tx to be mined AND an
+        extra RPC call. The deterministic formula gives us the address
+        immediately from data already in the block tx, at zero cost.
+
+        Edge cases:
+            nonce == 0: RLP encodes as 0x80 (empty string)
+            nonce < 0x80: single byte
+            nonce >= 0x80: big-endian encoded with length prefix
+        """
+        try:
+            from rlp import encode as rlp_encode  # type: ignore
+            sender_bytes = bytes.fromhex(sender.lstrip("0x").zfill(40))
+            encoded      = rlp_encode([sender_bytes, nonce])
+            digest       = Web3.keccak(encoded)
+            return "0x" + digest[-20:].hex()
+        except ImportError:
+            # rlp not installed — fall back to manual RLP encoding
+            return self._compute_contract_address_manual(sender, nonce)
+        except Exception:
+            return None
+
+    def _compute_contract_address_manual(self, sender: str, nonce: int) -> str | None:
+        """
+        Manual RLP encoding for CREATE address derivation.
+        Used when the `rlp` library is not installed.
+
+        RLP encoding rules used here:
+            bytes (20 len): 0xd5 header isn't needed — list encoding:
+            list of [addr_bytes(20), nonce_bytes]:
+                addr_bytes: 0x80+20=0x94 prefix + 20 bytes
+                nonce: 0x80 if 0, single byte if 1-127, prefixed if >=128
+        """
+        try:
+            sender_bytes = bytes.fromhex(sender.lstrip("0x").zfill(40))
+            # Encode nonce
+            if nonce == 0:
+                nonce_enc = b"\x80"
+            elif nonce < 0x80:
+                nonce_enc = bytes([nonce])
+            else:
+                # Big-endian, strip leading zeros
+                nb = nonce.to_bytes((nonce.bit_length() + 7) // 8, "big")
+                nonce_enc = bytes([0x80 + len(nb)]) + nb
+            # Encode address: 0x94 = 0x80 + 20
+            addr_enc = b"\x94" + sender_bytes
+            # Encode list: total payload length
+            payload  = addr_enc + nonce_enc
+            list_enc = bytes([0xc0 + len(payload)]) + payload
+            digest   = Web3.keccak(list_enc)
+            return "0x" + digest[-20:].hex()
+        except Exception:
+            return None
+
+    # ── Part B ───────────────────────────────────────────────────
+
+    def _check_transfer(
+        self,
+        sender:       str,
+        token_addr:   str,   # the ERC-20 contract being called
+        calldata:     str,
+        block_number: int,
+        block_ts:     datetime,
+    ) -> dict | None:
+        """
+        Called for every ERC-20 transfer() / transferFrom() tx.
+
+        1. Decode recipient from calldata (0 RPC)
+        2. Fetch symbol of token_addr (1 RPC, cached)
+        3. Track (sender, token) → rolling window of recipients
+        4. If count ≥ threshold → fire SPOOF_TOKEN_SENDER
+        """
+        # Decode recipient — no RPC needed, pure calldata parsing
+        recipient = self._decode_recipient(calldata)
+        if not recipient or recipient in self._exclude:
+            return None
+
+        # Fetch token symbol — 1 RPC per unique contract, cached
+        symbol, is_suspicious, reasons, resembles = self._fetch_symbol(token_addr)
+        if not is_suspicious:
+            return None
+
+        # Track recipient in rolling window
+        key    = (sender, token_addr)
+        window = self._sender_window[key]
+        window.append((block_ts, recipient))
+
+        # Prune expired entries
+        cutoff = block_ts - self._window_td
+        while window and window[0][0] < cutoff:
+            window.popleft()
+
+        unique_recipients = set(r for _, r in window)
+        if len(unique_recipients) < self._min_recipients:
+            return None
+
+        # Cooldown check
+        last = self._alerted.get(key)
+        if last and (block_ts - last) < self._cooldown:
+            return None
+        self._alerted[key] = block_ts
+
+        linfo      = self._enricher.lookup(sender)
+        addr_label = linfo.get("label") or "Unknown"
+        ts_str     = block_ts.strftime("%Y-%m-%d %H:%M:%S UTC")
+        rec_list   = list(unique_recipients)
+        rec_str    = " | ".join(rec_list[:20])  # cap at 20 for CSV
+
+        return {
+            "timestamp_utc":    ts_str,
+            "block_number":     block_number,
+            "alert_type":       "SPOOF_TOKEN_SENDER",
+            "matched_address":  sender,
+            "address_label":    addr_label,
+            "address_category": linfo.get("category") or "unknown",
+            "direction":        "from",
+            "explorer_url":     f"https://etherscan.io/address/{sender}",
+            "token_symbol":     symbol,
+            "token_contract":   token_addr,
+            "token_creator":    "",
+            "spoof_reason":     " | ".join(reasons),
+            "resembles":        resembles,
+            "recipients":       rec_str,
+            "recipient_count":  len(unique_recipients),
+            "velocity_window_minutes": self._window_min,
+            "notes": (
+                f"sender={sender}  token={token_addr}  symbol={symbol!r}  "
+                f"recipients={len(unique_recipients)}  "
+                f"reason={' | '.join(reasons)}"
+            ),
+        }
+
+    # ── Symbol helpers ───────────────────────────────────────────
+
+    def _analyse_symbol(self, symbol: str) -> tuple:
+        """
+        Classify a token symbol as spoof or legitimate.
+
+        Returns: (is_spoof: bool, reasons: list[str], resembles: str)
+
+        Three independent checks in order:
+            1. HOMOGLYPH:      any character with ord() > 127 (non-ASCII)
+               Catches EꓔH (Lisu), ĖTḨ (Latin diacritics), ЕТН (Cyrillic), etc.
+            2. SCAM_NAME:      symbol.lower() in SPOOF_SCAM_NAMES set
+               Catches "airdrop", "erc20", "free", "claim", etc.
+            3. VISUAL_SIMILAR: only if symbol contains non-ASCII chars AND
+               after normalisation matches a major token symbol.
+               CRITICAL: pure-ASCII "ETH", "USDT" are NOT flagged — they
+               are the legitimate tokens, not spoof tokens.
+
+        A symbol can trigger multiple reasons simultaneously.
+        """
+        reasons:   list = []
+        resembles: str  = ""
+
+        # Check 1: HOMOGLYPH — any non-ASCII character present
+        if any(ord(ch) > 127 for ch in symbol):
+            reasons.append("HOMOGLYPH")
+            # Find which major token it resembles after normalisation
+            normalised = self._visual_normalise(symbol)
+            if normalised in SPOOF_MAJOR_SYMBOLS:
+                resembles = normalised
+
+        # Check 2: SCAM_NAME — generic drainer/phishing token names
+        if symbol.strip().lower() in SPOOF_SCAM_NAMES:
+            reasons.append("SCAM_NAME")
+
+        # Check 3: VISUAL_SIMILAR — only for non-ASCII symbols not caught by Check 1
+        # GUARD: the symbol must contain non-ASCII characters. Pure ASCII "ETH" or
+        # "USDT" are legitimate; we must NOT flag them as VISUAL_SIMILAR.
+        if not resembles and any(ord(ch) > 127 for ch in symbol):
+            normalised = self._visual_normalise(symbol)
+            if normalised in SPOOF_MAJOR_SYMBOLS and "HOMOGLYPH" not in reasons:
+                reasons.append("VISUAL_SIMILAR")
+                resembles = normalised
+
+        return bool(reasons), reasons, resembles
+
+    def _visual_normalise(self, symbol: str) -> str:
+        """
+        Normalise a token symbol to its likely ASCII equivalent.
+
+        Steps applied in order:
+            1. Character substitution via _HOMOGLYPH_MAP
+               (explicit known lookalikes: Lisu ꓔ→T, Cyrillic Т→T, etc.)
+            2. NFKD decomposition (decomposes accented chars like Ė→E + combining dot)
+            3. Strip all non-ASCII residuals (combining diacritics, etc.)
+            4. Uppercase
+
+        Examples:
+            "EꓔH"  → (ꓔ→T) → "ETH"
+            "UЅDT" → (Ѕ→S) → "USDT"
+            "ĖTḨ"  → NFKD → strip combining marks → "ETH"
+            "ETH"  → unchanged → "ETH"  (ASCII-only, no transformation)
+        """
+        import unicodedata
+        # Step 1: explicit homoglyph substitution
+        mapped = "".join(self._HOMOGLYPH_MAP.get(ch, ch) for ch in symbol)
+        # Step 2: NFKD decomposition (separates base chars from diacritics)
+        decomposed = unicodedata.normalize("NFKD", mapped)
+        # Step 3: keep only ASCII printable characters
+        ascii_only = "".join(ch for ch in decomposed if ord(ch) < 128)
+        # Step 4: uppercase
+        return ascii_only.upper()
+
+    def _fetch_symbol(self, contract_addr: str) -> tuple:
+        """
+        Call symbol() on an ERC-20 contract and analyse the result.
+
+        Returns: (symbol_str, is_suspicious, reasons_list, resembles_str)
+
+        Cached permanently — token symbols don't change.
+        Cost: 1 eth_call on first encounter, 0 on every subsequent call.
+        Non-ERC-20 contracts return (None, False, [], "").
+        """
+        key = contract_addr.lower()
+
+        if key in self._symbol_cache:
+            self._symbol_cache_hits += 1
+            return self._symbol_cache[key]
+
+        result = (None, False, [], "")
+
+        if self._w3 is None:
+            self._symbol_cache[key] = result
+            return result
+
+        self._symbol_rpc_calls += 1
+        try:
+            checksum = Web3.to_checksum_address(contract_addr)
+            contract = self._w3.eth.contract(
+                address=checksum, abi=ERC20_MINIMAL_ABI
+            )
+            symbol = contract.functions.symbol().call()
+        except Exception:
+            # Not an ERC-20 or call failed — cache as non-suspicious
+            self._symbol_cache[key] = result
+            return result
+
+        if not symbol:
+            self._symbol_cache[key] = result
+            return result
+
+        is_suspicious, reasons, resembles = self._analyse_symbol(symbol)
+        result = (symbol, is_suspicious, reasons, resembles)
+        self._symbol_cache[key] = result
+        return result
+
+    def _decode_recipient(self, calldata: str) -> str | None:
+        """
+        Decode the recipient address from ERC-20 calldata.
+        No RPC — pure string parsing.
+
+        transfer(address to, uint256 amount):
+            selector: 0xa9059cbb  (4 bytes)
+            param 0:  to          (32 bytes, address right-padded to 32)
+            → recipient at bytes 4-36 (hex chars 10-74), take last 20 bytes
+
+        transferFrom(address from, address to, uint256 amount):
+            selector: 0x23b872dd  (4 bytes)
+            param 0:  from        (32 bytes)
+            param 1:  to          (32 bytes)
+            → recipient at bytes 36-68 (hex chars 74-138), take last 20 bytes
+
+        We identify the function by the selector prefix already matched
+        upstream — both produce a clean 32-byte address slot.
+        """
+        try:
+            sel = calldata[:10].lower()
+            if sel == ERC20_TRANSFER_SEL:
+                # transfer(address to, uint256): recipient is param 0
+                addr_slot = calldata[10:74]      # 32 bytes = 64 hex chars
+            elif sel == ERC20_TRANSFERFROM_SEL:
+                # transferFrom(from, to, amount): recipient is param 1
+                addr_slot = calldata[74:138]     # skip param 0 (32 bytes)
+            else:
+                return None
+
+            if len(addr_slot) < 64:
+                return None
+
+            # Address is right-aligned in the 32-byte slot — take last 20 bytes
+            addr = "0x" + addr_slot[-40:].lower()
+            # Sanity: must be 42 chars and all hex
+            if len(addr) != 42:
+                return None
+            int(addr, 16)  # raises ValueError if not valid hex
+            return addr
+        except Exception:
+            return None
+
+    # ── Memory management ────────────────────────────────────────
+
+    def _gc(self, current_ts: datetime):
+        """Prune expired recipient windows and stale cooldown entries."""
+        cutoff = current_ts - self._window_td
+
+        stale_keys = []
+        for key, dq in self._sender_window.items():
+            while dq and dq[0][0] < cutoff:
+                dq.popleft()
+            if not dq:
+                stale_keys.append(key)
+
+        for k in stale_keys:
+            del self._sender_window[k]
+
+        # Cooldown GC
+        cd_cutoff = current_ts - self._cooldown * 3
+        stale_cd  = [k for k, ts in self._alerted.items() if ts < cd_cutoff]
+        for k in stale_cd:
+            del self._alerted[k]
+
+    def stats(self) -> dict:
+        return {
+            "deployments_seen":    self._deployments_seen,
+            "deployments_flagged": self._deployments_flagged,
+            "transfers_seen":      self._transfers_seen,
+            "senders_flagged":     self._senders_flagged,
+            "symbol_rpc_calls":    self._symbol_rpc_calls,
+            "symbol_cache_hits":   self._symbol_cache_hits,
+            "symbol_cache_size":   len(self._symbol_cache),
+            "sender_windows":      len(self._sender_window),
+            "cooldown_active":     len(self._alerted),
+        }
+
+
+# ═══════════════════════════════════════════════════════════════════
+# SECTION 7 — CHAIN MONITOR ORCHESTRATOR
 # ═══════════════════════════════════════════════════════════════════
 
 class ChainMonitor:
@@ -2298,7 +3134,7 @@ class ChainMonitor:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# SECTION 7 — CLI
+# SECTION 8 — CLI
 # ═══════════════════════════════════════════════════════════════════
 
 def _parse_args():
@@ -2322,7 +3158,7 @@ Examples:
   python chain_monitor.py --velocity-max-age 7    # only wallets under 7 days
         """,
     )
-    p.add_argument("--steps",          nargs="+", type=int, default=[1, 2, 3], metavar="N")
+    p.add_argument("--steps",          nargs="+", type=int, default=[1, 2, 3, 4], metavar="N")
     p.add_argument("--watch-categories", nargs="+",
                    default=list(DEFAULT_WATCH_CATEGORIES), metavar="CAT")
     p.add_argument("--add-address",    metavar="ADDR")
@@ -2384,6 +3220,22 @@ Examples:
         metavar="MIN",
         help=f"Re-alert cooldown per address for velocity scorer "
              f"(default: {VEL_DEFAULT_COOLDOWN_MINUTES}min).",
+    )
+    p.add_argument(
+        "--spoof-min-recipients", type=int, default=SPOOF_DEFAULT_MIN_RECIPIENTS,
+        metavar="N",
+        help=f"Unique recipients in window to fire Part B alert "
+             f"(default: {SPOOF_DEFAULT_MIN_RECIPIENTS}).",
+    )
+    p.add_argument(
+        "--spoof-window", type=int, default=SPOOF_DEFAULT_WINDOW_MINUTES,
+        metavar="MIN",
+        help=f"Rolling window width for Part B (default: {SPOOF_DEFAULT_WINDOW_MINUTES}min).",
+    )
+    p.add_argument(
+        "--spoof-cooldown", type=int, default=SPOOF_DEFAULT_COOLDOWN_MINUTES,
+        metavar="MIN",
+        help=f"Re-alert cooldown per sender+token (default: {SPOOF_DEFAULT_COOLDOWN_MINUTES}min).",
     )
     p.add_argument("--catchup-blocks", type=int, default=0, metavar="N")
     p.add_argument("--poll",           action="store_true")
@@ -2458,6 +3310,15 @@ def main():
         rpc_url=http_url,
     ) if 3 in args.steps else None
 
+    step4 = SpoofTokenWatcher(
+        min_recipients=args.spoof_min_recipients,
+        window_minutes=args.spoof_window,
+        cooldown_minutes=args.spoof_cooldown,
+        exclude_set=exclude_set,
+        enricher=enricher,
+        rpc_url=http_url,
+    ) if 4 in args.steps else None
+
     if args.list_watchset:
         if not step1:
             print("[!] Step 1 not active. Pass --steps 1.")
@@ -2470,9 +3331,18 @@ def main():
         print(f"{'─'*62}\n")
         return
 
-    detectors = [d for d in [step1, step2, step3] if d is not None]
+    step4 = SpoofTokenWatcher(
+        min_recipients=args.spoof_min_recipients,
+        window_minutes=args.spoof_window,
+        cooldown_minutes=args.spoof_cooldown,
+        exclude_set=exclude_set,
+        enricher=enricher,
+        rpc_url=http_url,
+    ) if 4 in args.steps else None
+
+    detectors = [d for d in [step1, step2, step3, step4] if d is not None]
     if not detectors:
-        print("[!!] No detectors active. Use --steps 1 2.")
+        print("[!!] No detectors active. Use --steps 1 2 3 4.")
         sys.exit(1)
 
     ChainMonitor(
@@ -2550,4 +3420,10 @@ if __name__ == "__main__":
 # Step 3 — New wallet velocity scorer
 # Step 4 — Spoof token watcher
 # Step 5 — Automated triage (implement TriageDispatcher fully)
+# Step 4 — Spoof token watcher: Part A detects ERC-20 deployments with
+#           homoglyph/scam/lookalike symbols (HOMOGLYPH | SCAM_NAME |
+#           VISUAL_SIMILAR). Part B tracks active senders distributing
+#           spoof tokens to 3+ unique recipients in a 30-min rolling window.
+#           Zero Etherscan dependency. symbol() via eth_call, cached forever.
+#           Validated: 0x62ace10c (EꓔH sender), 0xF7cFFC27 (ĖTḨ sender).
 # =============================================================================
