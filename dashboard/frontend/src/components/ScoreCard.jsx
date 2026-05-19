@@ -164,6 +164,17 @@ export default function ScoreCard({ lines, jobId }) {
         </div>
       </div>
 
+      {/* Balance Sheet — most analytically useful; shown first, full width */}
+      {Object.keys(data.balance).length > 0 && (
+        <Card title="Balance Sheet">
+          <div className="grid grid-cols-2 gap-x-8">
+            {Object.entries(data.balance).map(([k, v]) => (
+              <KV key={k} label={k} value={v} />
+            ))}
+          </div>
+        </Card>
+      )}
+
       <div className="grid grid-cols-2 gap-4">
         {/* Identity */}
         {Object.keys(data.identity).length > 0 && (
@@ -188,17 +199,6 @@ export default function ScoreCard({ lines, jobId }) {
             {Object.entries(data.volume).map(([k, v]) => (
               <KV key={k} label={k} value={v} />
             ))}
-          </Card>
-        )}
-
-        {/* Balance Sheet */}
-        {Object.keys(data.balance).length > 0 && (
-          <Card title="Balance Sheet" className="col-span-2">
-            <div className="grid grid-cols-2 gap-x-8">
-              {Object.entries(data.balance).map(([k, v]) => (
-                <KV key={k} label={k} value={v} />
-              ))}
-            </div>
           </Card>
         )}
       </div>

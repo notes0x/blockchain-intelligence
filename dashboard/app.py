@@ -204,6 +204,7 @@ def _read_triage_file(path: str, source_tag: str) -> list[dict]:
                     "eth_retained":     get(row, "eth_retained"),
                     "triggered_at":     get(row, "triggered_at"),
                     "completed_at":     get(row, "completed_at"),
+                    "triaged_at":       get(row, "completed_at") or get(row, "triggered_at"),
                     "duration_seconds": get(row, "duration_seconds"),
                     "etherscan_url":    get(row, "etherscan_url"),
                 })

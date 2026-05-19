@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 
 const PRIORITY_BANDS = ["ALL", "CRITICAL", "HIGH", "ELEVATED", "REVIEW", "LOW"];
-const SOURCES = ["ALL", "manual", "auto"];
+const SOURCES = ["ALL", "manual", "auto", "both"];
 
 function priorityStyle(p) {
   switch (p) {
@@ -41,7 +41,16 @@ export default function TriageTab({ onInvestigate }) {
   useEffect(() => {
     fetch("/api/triage")
       .then((r) => r.json())
-      .then((data) => { setRows(data); setLoading(false); })
+      .then((data) => {
+          const processed = data.map((r) => {
+            const flags = r.flag_rules
+              ? r.flag_rules.split(/[|,;]/).map((s) => s.trim()).filter(Boolean)
+              : [];
+            return { ...r, flags, flag_count: flags.length };
+          });
+          setRows(processed);
+          setLoading(false);
+        })
       .catch((e) => { setError(e.message); setLoading(false); });
   }, []);
 
@@ -196,19 +205,29 @@ export default function TriageTab({ onInvestigate }) {
                       {row.alert_type || "—"}
                     </td>
                     <td className="px-3 py-2">
-                      <span className={`text-xs px-1.5 py-0.5 rounded ${row.source === "auto" ? "bg-navy-600 text-slate-400" : "bg-slate-700 text-slate-300"}`}>
+                      <span className={`text-xs px-1.5 py-0.5 rounded ${
+                        row.source === "both"   ? "bg-cyan-900 text-cyan-300" :
+                        row.source === "auto"   ? "bg-navy-600 text-slate-400" :
+                                                  "bg-slate-700 text-slate-300"
+                      }`}>
                         {row.source}
                       </span>
                     </td>
                     <td className="px-3 py-2 text-xs font-mono text-slate-300">{fmt(row.eth_in)}</td>
                     <td className="px-3 py-2 text-xs font-mono text-slate-300">{fmt(row.eth_retained)}</td>
                     <td className="px-3 py-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-mono text-slate-300">{row.flag_count || 0}</span>
-                        {parseInt(row.flag_high_count) > 0 && (
-                          <span className="text-xs px-1.5 py-0.5 rounded bg-red-800 text-red-200">
-                            {row.flag_high_count} hi
+                      <div
+                        className="flex flex-wrap items-center gap-1 cursor-help"
+                        title={(row.flags?.length > 0 ? row.flags.join("\n") : "No flags")}
+                      >
+                        {row.flag_count === 0 && <span className="text-xs text-slate-600">—</span>}
+                        {row.flags?.slice(0, 2).map((f) => (
+                          <span key={f} className="text-xs px-1 py-0.5 rounded bg-red-900/60 text-red-300 font-mono leading-none">
+                            {f.replace(/_/g, " ")}
                           </span>
+                        ))}
+                        {row.flag_count > 2 && (
+                          <span className="text-xs text-slate-500 font-mono">+{row.flag_count - 2}</span>
                         )}
                       </div>
                     </td>

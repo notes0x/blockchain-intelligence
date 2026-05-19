@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as d3 from "d3";
 
 /**
@@ -31,16 +31,58 @@ function nodeColor(address, seedAddress, label) {
   return "#64748b"; // grey — unknown
 }
 
+const LEGEND_ITEMS = [
+  { color: "#22d3ee", label: "Seed address" },
+  { color: "#ef4444", label: "Mixer" },
+  { color: "#3b82f6", label: "Exchange/CEX" },
+  { color: "#8b5cf6", label: "DeFi" },
+  { color: "#f97316", label: "Bridge" },
+  { color: "#64748b", label: "Unknown" },
+];
+
+function Legend() {
+  return (
+    <div className="flex gap-4 px-4 py-2 bg-navy-900/60 border-b border-navy-700 text-xs flex-wrap">
+      {LEGEND_ITEMS.map(({ color, label }) => (
+        <div key={label} className="flex items-center gap-1.5">
+          <span className="w-3 h-3 rounded-full inline-block" style={{ background: color }} />
+          <span className="text-slate-400">{label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ExpandIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <polyline points="8,1 12,1 12,5" />
+      <line x1="7" y1="6" x2="12" y2="1" />
+      <polyline points="5,12 1,12 1,8" />
+      <line x1="6" y1="7" x2="1" y2="12" />
+    </svg>
+  );
+}
+
+function CollapseIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <polyline points="12,5 12,1 8,1" />
+      <line x1="7" y1="6" x2="12" y2="1" />
+      <polyline points="1,8 1,12 5,12" />
+      <line x1="6" y1="7" x2="1" y2="12" />
+    </svg>
+  );
+}
+
 export default function TraceGraph({ edges, seedAddress, onNodeClick }) {
   const svgRef = useRef(null);
+  const svgExpandRef = useRef(null);
+  const [expanded, setExpanded] = useState(false);
 
-  useEffect(() => {
-    if (!edges || edges.length === 0) return;
+  function buildGraph(svgEl, width, height) {
+    if (!svgEl || !edges || edges.length === 0) return () => {};
 
-    const width = svgRef.current.clientWidth || 800;
-    const height = 500;
-
-    // Build node/link sets
     const nodeMap = new Map();
     const links = [];
 
@@ -57,17 +99,15 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick }) {
     const maxEth = Math.max(...nodes.map((n) => n.totalEth), 1);
     const rScale = d3.scaleSqrt().domain([0, maxEth]).range([6, 28]);
 
-    // Clear previous
-    d3.select(svgRef.current).selectAll("*").remove();
+    d3.select(svgEl).selectAll("*").remove();
 
     const svg = d3
-      .select(svgRef.current)
+      .select(svgEl)
       .attr("width", width)
       .attr("height", height)
       .attr("viewBox", [0, 0, width, height])
       .style("background", "#060a14");
 
-    // Arrow marker
     svg.append("defs").append("marker")
       .attr("id", "arrow")
       .attr("viewBox", "0 -5 10 10")
@@ -82,14 +122,12 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick }) {
 
     const g = svg.append("g");
 
-    // Zoom
     svg.call(
       d3.zoom()
         .scaleExtent([0.2, 5])
         .on("zoom", (event) => g.attr("transform", event.transform))
     );
 
-    // Force sim
     const sim = d3
       .forceSimulation(nodes)
       .force("link", d3.forceLink(links).id((d) => d.id).distance(120).strength(0.6))
@@ -97,38 +135,22 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick }) {
       .force("center", d3.forceCenter(width / 2, height / 2))
       .force("collision", d3.forceCollide().radius((d) => rScale(d.totalEth) + 4));
 
-    // Edge weight scale for stroke width
     const maxW = Math.max(...links.map((l) => l.weight), 1);
     const wScale = d3.scaleLinear().domain([0, maxW]).range([1, 5]);
 
-    // Links
-    const link = g
-      .append("g")
-      .selectAll("line")
-      .data(links)
-      .join("line")
+    const link = g.append("g").selectAll("line").data(links).join("line")
       .attr("stroke", "#334155")
       .attr("stroke-width", (d) => wScale(d.weight))
       .attr("marker-end", "url(#arrow)");
 
-    // Edge labels
-    const edgeLabel = g
-      .append("g")
-      .selectAll("text")
-      .data(links)
-      .join("text")
+    const edgeLabel = g.append("g").selectAll("text").data(links).join("text")
       .attr("fill", "#64748b")
       .attr("font-size", 9)
       .attr("font-family", "monospace")
       .attr("text-anchor", "middle")
       .text((d) => d.weight.toFixed(3));
 
-    // Nodes
-    const node = g
-      .append("g")
-      .selectAll("circle")
-      .data(nodes)
-      .join("circle")
+    const node = g.append("g").selectAll("circle").data(nodes).join("circle")
       .attr("r", (d) => rScale(d.totalEth))
       .attr("fill", (d) => nodeColor(d.id, seedAddress, d.label))
       .attr("fill-opacity", 0.85)
@@ -143,15 +165,9 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick }) {
           .on("end",   (event, d) => { if (!event.active) sim.alphaTarget(0); d.fx = null; d.fy = null; })
       );
 
-    // Tooltips via title
     node.append("title").text((d) => `${d.id}\n${d.totalEth.toFixed(4)} ETH flow`);
 
-    // Node labels (truncated)
-    const label = g
-      .append("g")
-      .selectAll("text")
-      .data(nodes)
-      .join("text")
+    const label = g.append("g").selectAll("text").data(nodes).join("text")
       .attr("fill", "#94a3b8")
       .attr("font-size", 9)
       .attr("font-family", "monospace")
@@ -161,51 +177,103 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick }) {
 
     sim.on("tick", () => {
       link
-        .attr("x1", (d) => d.source.x)
-        .attr("y1", (d) => d.source.y)
-        .attr("x2", (d) => d.target.x)
-        .attr("y2", (d) => d.target.y);
-
+        .attr("x1", (d) => d.source.x).attr("y1", (d) => d.source.y)
+        .attr("x2", (d) => d.target.x).attr("y2", (d) => d.target.y);
       edgeLabel
         .attr("x", (d) => (d.source.x + d.target.x) / 2)
         .attr("y", (d) => (d.source.y + d.target.y) / 2);
-
       node.attr("cx", (d) => d.x).attr("cy", (d) => d.y);
       label.attr("x", (d) => d.x).attr("y", (d) => d.y);
     });
 
     return () => sim.stop();
-  }, [edges, seedAddress]);
+  }
+
+  // Draw on the normal SVG
+  useEffect(() => {
+    if (expanded) return; // expanded view has its own effect
+    if (!edges || edges.length === 0) return;
+    const width = svgRef.current?.clientWidth || 800;
+    const cleanup = buildGraph(svgRef.current, width, 500);
+    return cleanup;
+  }, [edges, seedAddress, expanded]);
+
+  // Draw on the expanded SVG (runs when overlay mounts)
+  useEffect(() => {
+    if (!expanded) return;
+    if (!edges || edges.length === 0) return;
+    // svgExpandRef.current is populated after the overlay renders
+    const frame = requestAnimationFrame(() => {
+      const width = svgExpandRef.current?.clientWidth || window.innerWidth;
+      const height = Math.max(window.innerHeight - 100, 600);
+      buildGraph(svgExpandRef.current, width, height);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [edges, seedAddress, expanded]);
+
+  // Prevent body scroll while overlay is open
+  useEffect(() => {
+    if (expanded) {
+      document.body.style.overflow = "hidden";
+      return () => { document.body.style.overflow = ""; };
+    }
+  }, [expanded]);
 
   return (
-    <div className="bg-navy-950 border border-navy-600 rounded-lg overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-2 bg-navy-800 border-b border-navy-600 text-xs text-slate-400">
-        <span>Fund Flow Graph</span>
-        <span className="text-slate-600">Drag nodes · Scroll to zoom · Click to investigate</span>
-      </div>
-
-      {/* Legend */}
-      <div className="flex gap-4 px-4 py-2 bg-navy-900/60 border-b border-navy-700 text-xs flex-wrap">
-        {[
-          { color: "#22d3ee", label: "Seed address" },
-          { color: "#ef4444", label: "Mixer" },
-          { color: "#3b82f6", label: "Exchange/CEX" },
-          { color: "#8b5cf6", label: "DeFi" },
-          { color: "#f97316", label: "Bridge" },
-          { color: "#64748b", label: "Unknown" },
-        ].map(({ color, label }) => (
-          <div key={label} className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-full inline-block" style={{ background: color }} />
-            <span className="text-slate-400">{label}</span>
+    <>
+      {/* ── Full-screen overlay ──────────────────────────────────── */}
+      {expanded && (
+        <div className="fixed inset-0 z-50 flex flex-col" style={{ background: "#060a14" }}>
+          <div className="flex items-center justify-between px-5 py-2.5 bg-navy-800 border-b border-navy-600 shrink-0">
+            <div className="flex items-center gap-4">
+              <span className="text-sm text-slate-200 font-mono">Fund Flow Graph</span>
+              <span className="text-xs text-slate-500">Drag · Scroll to zoom · Click node to investigate</span>
+            </div>
+            <button
+              onClick={() => setExpanded(false)}
+              className="flex items-center gap-1.5 text-xs font-mono text-slate-400 hover:text-white px-3 py-1.5 rounded border border-navy-600 hover:border-slate-400 transition-colors"
+            >
+              <CollapseIcon />
+              Close
+            </button>
           </div>
-        ))}
-      </div>
-
-      <svg ref={svgRef} style={{ width: "100%", height: 500, display: "block" }} />
-
-      {(!edges || edges.length === 0) && (
-        <div className="text-center py-16 text-slate-600 text-sm">No graph data yet</div>
+          <Legend />
+          <div className="flex-1 overflow-hidden">
+            <svg
+              ref={svgExpandRef}
+              style={{ width: "100%", height: Math.max(window.innerHeight - 100, 600), display: "block" }}
+            />
+          </div>
+        </div>
       )}
-    </div>
+
+      {/* ── Normal view ─────────────────────────────────────────── */}
+      <div className="bg-navy-950 border border-navy-600 rounded-lg overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-2 bg-navy-800 border-b border-navy-600 text-xs text-slate-400">
+          <span>Fund Flow Graph</span>
+          <div className="flex items-center gap-3">
+            <span className="text-slate-600">Drag nodes · Scroll to zoom · Click to investigate</span>
+            {edges && edges.length > 0 && (
+              <button
+                onClick={() => setExpanded(true)}
+                className="flex items-center gap-1.5 text-slate-400 hover:text-slate-100 transition-colors"
+                title="Open full-screen graph"
+              >
+                <ExpandIcon />
+                <span>Expand</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <Legend />
+
+        <svg ref={svgRef} style={{ width: "100%", height: 500, display: "block" }} />
+
+        {(!edges || edges.length === 0) && (
+          <div className="text-center py-16 text-slate-600 text-sm">No graph data yet</div>
+        )}
+      </div>
+    </>
   );
 }

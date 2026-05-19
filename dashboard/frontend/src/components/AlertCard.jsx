@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 export function alertColor(alertType) {
   switch (alertType) {
     case "KNOWN_ADDRESS_TRANSACTION": return {
@@ -36,6 +38,7 @@ function FieldRow({ label, value, mono = true }) {
 }
 
 export default function AlertCard({ alert, onInvestigate }) {
+  const [showNotes, setShowNotes] = useState(false);
   const c = alertColor(alert.alert_type);
   const type = alert.alert_type;
 
@@ -102,9 +105,24 @@ export default function AlertCard({ alert, onInvestigate }) {
           <FieldRow label="Creator" value={alert.token_creator ? truncAddr(alert.token_creator, 12) : null} />
         </>}
 
-        {/* Block + notes */}
+        {/* Block */}
         <FieldRow label="Block" value={alert.block_number} />
-        {alert.notes && <FieldRow label="Notes" value={alert.notes.slice(0, 160)} mono={false} />}
+        {/* Notes — collapsed by default; contains raw debug fields */}
+        {alert.notes && (
+          <div className="mt-1">
+            <button
+              onClick={() => setShowNotes((v) => !v)}
+              className="text-xs text-slate-600 hover:text-slate-400 select-none"
+            >
+              {showNotes ? "▾ Hide details" : "▸ Show details"}
+            </button>
+            {showNotes && (
+              <div className="mt-1.5 text-xs text-slate-400 font-mono break-all bg-navy-900/60 rounded px-2 py-1.5">
+                {alert.notes}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Footer: explorer link */}
@@ -122,7 +140,7 @@ export default function AlertCard({ alert, onInvestigate }) {
             onClick={() => onInvestigate?.(alert.matched_address)}
             className="text-xs px-3 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-300"
           >
-            Investigate →
+            Open in Investigate →
           </button>
         </div>
       )}
