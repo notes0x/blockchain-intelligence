@@ -19,6 +19,7 @@ export default function MonitorTab({ onInvestigate }) {
   const [loading, setLoading] = useState(true);
   const [lastRefresh, setLastRefresh] = useState(null);
   const [error, setError] = useState(null);
+  const [paused, setPaused] = useState(false);
 
   // Filters
   const [typeFilter, setTypeFilter] = useState("ALL");
@@ -42,10 +43,22 @@ export default function MonitorTab({ onInvestigate }) {
   }, []);
 
   useEffect(() => {
+    if (paused) return;
     fetchAlerts();
     const id = setInterval(fetchAlerts, 10000);
     return () => clearInterval(id);
-  }, [fetchAlerts]);
+  }, [fetchAlerts, paused]);
+
+  function togglePause() {
+    setPaused((prev) => {
+      if (prev) {
+        // Resuming: fetchAlerts will be called by the useEffect above
+        // but we trigger immediately here too
+        setTimeout(fetchAlerts, 0);
+      }
+      return !prev;
+    });
+  }
 
   // Compute summary counts
   const typeCounts = alerts.reduce((acc, a) => {
@@ -90,10 +103,23 @@ export default function MonitorTab({ onInvestigate }) {
               );
             })}
           </div>
-          <div className="text-xs text-slate-500">
-            {lastRefresh
-              ? `Refreshed ${lastRefresh.toLocaleTimeString()} · auto-refresh 10s`
-              : "Loading…"}
+          <div className="flex items-center gap-3">
+            {paused && (
+              <span className="text-xs px-2 py-0.5 rounded font-mono bg-amber-700 text-amber-100 font-bold">
+                Paused
+              </span>
+            )}
+            <span className="text-xs text-slate-500">
+              {lastRefresh
+                ? `Refreshed ${lastRefresh.toLocaleTimeString()}${paused ? "" : " · auto-refresh 10s"}`
+                : "Loading…"}
+            </span>
+            <button
+              onClick={togglePause}
+              className="text-xs px-2.5 py-1 rounded border border-navy-500 bg-navy-700 hover:bg-navy-600 text-slate-300 font-mono transition-colors"
+            >
+              {paused ? "▶ Resume" : "⏸ Pause"}
+            </button>
           </div>
         </div>
       </div>

@@ -3,6 +3,7 @@
  * structured sections (identity, volume, balance sheet, risk flags).
  * All parsing is regex-based on the known print_report() format.
  */
+import { useEffect } from "react";
 
 function priorityFromFlags(flags) {
   if (flags.some((f) => f.severity === "critical")) return "CRITICAL";
@@ -136,13 +137,20 @@ function KV({ label, value, mono = true, className = "" }) {
   );
 }
 
-export default function ScoreCard({ lines, jobId }) {
+export default function ScoreCard({ lines, jobId, onPriority }) {
   if (!lines || lines.length === 0) return null;
   const data = parseLines(lines);
 
   const hasContent =
     data.address || Object.keys(data.identity).length > 0 || data.flags.length > 0;
   if (!hasContent) return null;
+
+  // Notify parent of computed priority so history entries can be updated
+  useEffect(() => {
+    if (data.priority && onPriority) {
+      onPriority(data.priority);
+    }
+  }, [data.priority]);
 
   const priCls = priorityColor(data.priority);
 

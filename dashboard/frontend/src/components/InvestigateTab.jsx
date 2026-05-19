@@ -4,8 +4,44 @@ import ScoreCard from "./ScoreCard.jsx";
 
 const CHAINS = ["ethereum", "arbitrum", "polygon", "base", "optimism", "bsc", "avalanche"];
 
+const PRIORITY_BADGE = {
+  CRITICAL: "bg-red-700 text-red-100",
+  HIGH:     "bg-orange-700 text-orange-100",
+  ELEVATED: "bg-amber-700 text-amber-100",
+  REVIEW:   "bg-yellow-700 text-yellow-100",
+  LOW:      "bg-green-800 text-green-100",
+};
+
+const HISTORY_KEY = "inv_history";
+
+function loadHistory() {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveHistory(entries) {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(entries));
+  } catch {}
+}
+
 function isValidAddress(addr) {
   return /^0x[0-9a-fA-F]{40}$/.test(addr.trim());
+}
+
+function relativeTime(ts) {
+  if (!ts) return "—";
+  const diff = Date.now() - ts;
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return new Date(ts).toLocaleDateString();
 }
 
 // job prop = { jobId, address, chain } | null — lifted from App.jsx so it survives tab switches.
@@ -21,7 +57,14 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
   const [lines, setLines] = useState([]);
   const [error, setError] = useState(null);
   const [files, setFiles] = useState([]);
-  const [history, setHistory] = useState([]);
+
+  // Persistent history via localStorage
+  const [history, setHistory] = useState(() => loadHistory());
+
+  // Save history on every change
+  useEffect(() => {
+    saveHistory(history);
+  }, [history]);
 
   // Consume prefilled address from other tabs
   useEffect(() => {
@@ -58,9 +101,29 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
       onJobStart?.({ jobId: data.job_id, address: addr, chain }); // persist to App
       setJobId(data.job_id);
       setStreaming(true);
+      // Add to history immediately
+      setHistory((prev) => {
+        const entry = {
+          address: addr,
+          chain,
+          timestamp: Date.now(),
+          priority: null,
+          jobId: data.job_id,
+          status: "running",
+        };
+        return [entry, ...prev.filter((h) => h.jobId !== data.job_id).slice(0, 9)];
+      });
     } catch (e) {
       setError(e.message);
     }
+  }
+
+  async function handleCancel() {
+    if (!jobId) return;
+    try {
+      await fetch(`/api/investigate/cancel/${jobId}`, { method: "POST" });
+    } catch {}
+    // SSE will send done+cancelled — UI updates via handleDone
   }
 
   function handleDone({ status }) {
@@ -74,11 +137,22 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
         .then((d) => setFiles(d.files || []))
         .catch(() => {});
     }
-    // Add to history
-    setHistory((prev) => [
-      { address: address.trim(), chain, jobId, status, ts: new Date().toLocaleTimeString() },
-      ...prev.slice(0, 9),
-    ]);
+    // Update history entry status
+    setHistory((prev) =>
+      prev.map((h) => (h.jobId === jobId ? { ...h, status } : h))
+    );
+  }
+
+  function handlePriority(priority) {
+    if (!jobId) return;
+    setHistory((prev) =>
+      prev.map((h) => (h.jobId === jobId ? { ...h, priority } : h))
+    );
+  }
+
+  function removeHistoryEntry(e, idx) {
+    e.stopPropagation();
+    setHistory((prev) => prev.filter((_, i) => i !== idx));
   }
 
   const canRun = !streaming;
@@ -121,13 +195,29 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
             {streaming ? "Running…" : "Run Investigation"}
           </button>
 
+          {/* Cancel button — shown only while streaming */}
+          {streaming && jobId && (
+            <button
+              onClick={handleCancel}
+              className="mt-2 w-full py-1.5 rounded text-xs font-bold bg-red-900/60 hover:bg-red-800 text-red-300 border border-red-700 transition-colors"
+            >
+              ✕ Cancel
+            </button>
+          )}
+
           {error && (
             <div className="mt-3 text-xs text-red-400 bg-red-950/30 border border-red-800 rounded px-2 py-1.5">
               {error}
             </div>
           )}
 
-          {streamDone && address && (
+          {streamDone && streamStatus === "cancelled" && (
+            <div className="mt-3 text-xs text-slate-400 bg-navy-700/50 border border-navy-600 rounded px-2 py-1.5">
+              Cancelled — re-run with the button above
+            </div>
+          )}
+
+          {streamDone && address && streamStatus !== "cancelled" && (
             <button
               onClick={() => onTrace?.(address.trim())}
               className="mt-3 w-full py-1.5 rounded text-xs text-slate-300 bg-navy-700 hover:bg-navy-600 border border-navy-500 transition-colors"
@@ -143,17 +233,36 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
             <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">History</h3>
             <div className="space-y-2">
               {history.map((h, i) => (
-                <button
-                  key={i}
-                  onClick={() => { setAddress(h.address); setChain(h.chain); }}
-                  className="w-full text-left px-2 py-2 rounded bg-navy-700/50 hover:bg-navy-700 text-xs"
-                >
-                  <div className="font-mono text-slate-300 truncate">{h.address.slice(0, 18)}…</div>
-                  <div className="text-slate-500 flex justify-between mt-0.5">
-                    <span>{h.chain}</span>
-                    <span className={h.status === "done" ? "text-green-500" : "text-red-500"}>{h.ts}</span>
-                  </div>
-                </button>
+                <div key={i} className="relative group">
+                  <button
+                    onClick={() => { setAddress(h.address); setChain(h.chain); }}
+                    className="w-full text-left px-2 py-2 pr-6 rounded bg-navy-700/50 hover:bg-navy-700 text-xs"
+                  >
+                    <div className="font-mono text-slate-300 truncate">{h.address.slice(0, 18)}…</div>
+                    <div className="text-slate-500 flex justify-between mt-0.5 items-center gap-1">
+                      <span>{h.chain}</span>
+                      <div className="flex items-center gap-1.5">
+                        {h.priority ? (
+                          <span className={`text-xs px-1.5 py-0.5 rounded font-bold font-mono ${PRIORITY_BADGE[h.priority] || "bg-slate-600 text-slate-200"}`}>
+                            {h.priority}
+                          </span>
+                        ) : (
+                          <span className="text-slate-600">—</span>
+                        )}
+                        <span className={h.status === "done" ? "text-green-500" : h.status === "cancelled" ? "text-slate-500" : "text-red-500"}>
+                          {relativeTime(h.timestamp)}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    onClick={(e) => removeHistoryEntry(e, i)}
+                    className="absolute top-1.5 right-1.5 text-slate-600 hover:text-slate-300 text-xs leading-none px-1 hidden group-hover:block"
+                    title="Remove"
+                  >
+                    ×
+                  </button>
+                </div>
               ))}
             </div>
           </div>
@@ -182,7 +291,7 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
 
         {/* Structured cards after completion */}
         {streamDone && lines.length > 0 && (
-          <ScoreCard lines={lines} jobId={jobId} />
+          <ScoreCard lines={lines} jobId={jobId} onPriority={handlePriority} />
         )}
 
         {/* Output files */}
@@ -192,7 +301,13 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
             <div className="space-y-1.5">
               {files.map((f) => (
                 <div key={f.name} className="flex items-center justify-between text-xs">
-                  <span className="font-mono text-slate-300">{f.name}</span>
+                  <a
+                    href={`/api/files/${f.path}`}
+                    download={f.name}
+                    className="font-mono text-cyan-400 hover:text-cyan-300 hover:underline"
+                  >
+                    {f.name}
+                  </a>
                   <span className="text-slate-500">{(f.size / 1024).toFixed(1)} KB</span>
                 </div>
               ))}
@@ -268,6 +383,25 @@ function SSECapture({ url, active, onDone, onLines }) {
     return "text-slate-300";
   };
 
+  function headerStatus() {
+    if (!done) return (
+      <>
+        <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
+        Running…
+      </>
+    );
+    if (status === "cancelled") return <span className="text-slate-400">Cancelled</span>;
+    if (status === "done")      return <span className="text-green-400">Completed</span>;
+    return <span className="text-red-400">Error</span>;
+  }
+
+  function footerStatus() {
+    if (!done) return null;
+    if (status === "cancelled") return <span className="text-slate-400">Cancelled</span>;
+    if (status === "done")      return <span className="text-green-500">Exit 0</span>;
+    return <span className="text-red-500">Non-zero exit</span>;
+  }
+
   return (
     <div className="bg-navy-950 border border-navy-600 rounded-lg overflow-hidden mb-4">
       <div className="flex items-center justify-between px-4 py-2 bg-navy-800 border-b border-navy-600">
@@ -277,12 +411,7 @@ function SSECapture({ url, active, onDone, onLines }) {
           <span className="w-3 h-3 rounded-full bg-green-500/60" />
         </div>
         <div className="text-xs text-slate-500 flex items-center gap-2">
-          {!done && <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />}
-          {!done ? "Running…" : (
-            <span className={status === "done" ? "text-green-400" : "text-red-400"}>
-              {status === "done" ? "Completed" : "Error"}
-            </span>
-          )}
+          {headerStatus()}
         </div>
       </div>
       <div className="overflow-y-auto p-4 font-mono text-xs space-y-0.5" style={{ height: 400, background: "#060a14" }}>
@@ -294,7 +423,7 @@ function SSECapture({ url, active, onDone, onLines }) {
       </div>
       <div className="px-4 py-1.5 bg-navy-800 border-t border-navy-600 text-xs text-slate-600 flex justify-between">
         <span>{lines.length} lines</span>
-        {done && <span className={status === "done" ? "text-green-500" : "text-red-500"}>{status === "done" ? "Exit 0" : "Non-zero exit"}</span>}
+        {footerStatus()}
       </div>
     </div>
   );

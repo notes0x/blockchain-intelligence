@@ -1,7 +1,26 @@
 import { useState, useEffect } from "react";
+import CopyAddress from "./CopyAddress.jsx";
 
 const PRIORITY_BANDS = ["ALL", "CRITICAL", "HIGH", "ELEVATED", "REVIEW", "LOW"];
 const SOURCES = ["ALL", "manual", "auto", "both"];
+
+const FLAG_INFO = {
+  MIXER_INTERACTION:    { pts: 50, desc: "Direct ETH flow to/from a known mixer" },
+  KNOWN_MIXER_ADJACENT: { pts: 30, desc: "Within one hop of a known mixer" },
+  FRESH_WALLET:         { pts: 20, desc: "Wallet created less than 30 days before flagging" },
+  HIGH_VELOCITY:        { pts: 30, desc: "Unusually high transaction frequency in short window" },
+  LARGE_FAN_IN:         { pts: 40, desc: "Multiple senders aggregating funds to this address" },
+  CEX_EXIT:             { pts: 10, desc: "Funds sent to a centralised exchange" },
+  DEFI_HOP:             { pts: 15, desc: "Funds routed through a DeFi protocol" },
+  BRIDGE_USAGE:         { pts: 20, desc: "Cross-chain bridge interaction detected" },
+  SANCTIONS_ADJACENT:   { pts: 60, desc: "Within 2 hops of an OFAC-sanctioned address" },
+  SANCTIONS_DIRECT:     { pts: 80, desc: "Direct transaction with a sanctioned address" },
+  ROUND_AMOUNT:         { pts: 10, desc: "Suspiciously round ETH amounts in transactions" },
+  LAYERING:             { pts: 35, desc: "Multiple rapid redistribution hops detected" },
+  WALLET_CLUSTER:       { pts: 25, desc: "Shares common inputs with other wallets" },
+  TOKEN_SPOOF:          { pts: 45, desc: "Associated with a spoofed token or honeypot" },
+  RAPID_DRAIN:          { pts: 35, desc: "Funds withdrawn rapidly after deposit" },
+};
 
 function priorityStyle(p) {
   switch (p) {
@@ -24,10 +43,124 @@ function fmt(v, digits = 4) {
   return n.toFixed(digits);
 }
 
+function EthBar({ ethIn, ethRetained }) {
+  const total = parseFloat(ethIn) || 0;
+  const retained = parseFloat(ethRetained) || 0;
+  const out = Math.max(0, total - retained);
+  const pct = total > 0 ? Math.min(100, (retained / total) * 100) : 0;
+
+  return (
+    <div className="space-y-1.5">
+      <div className="w-full h-2 bg-navy-700 rounded-full overflow-hidden">
+        <div
+          className="h-full bg-cyan-600 rounded-full"
+          style={{ width: `${pct.toFixed(1)}%` }}
+        />
+      </div>
+      <div className="flex justify-between text-xs font-mono text-slate-400">
+        <span className="text-cyan-400">{fmt(retained, 4)} retained</span>
+        <span className="text-slate-500">{fmt(out, 4)} out</span>
+      </div>
+      <div className="text-xs text-slate-500 font-mono">
+        Total in: {fmt(total, 4)} ETH
+      </div>
+    </div>
+  );
+}
+
+function ExpandedPanel({ row, onInvestigate }) {
+  const [files, setFiles] = useState(null);
+  const [filesLoading, setFilesLoading] = useState(true);
+
+  useEffect(() => {
+    fetch(`/api/triage/files/${row.address}`)
+      .then((r) => r.json())
+      .then((d) => { setFiles(d.files || []); setFilesLoading(false); })
+      .catch(() => { setFiles([]); setFilesLoading(false); });
+  }, [row.address]);
+
+  return (
+    <tr>
+      <td colSpan={10} className="px-0 py-0 border-b border-navy-600">
+        <div className="bg-navy-900/60 px-6 py-4 grid grid-cols-3 gap-6">
+          {/* Column 1: Flags */}
+          <div>
+            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Flags</div>
+            {row.flags.length === 0 && (
+              <div className="text-xs text-slate-600">No flags</div>
+            )}
+            <div className="space-y-2">
+              {row.flags.map((flag) => {
+                const info = FLAG_INFO[flag];
+                return (
+                  <div key={flag} className="flex flex-col gap-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs px-1.5 py-0.5 rounded bg-red-900/60 text-red-300 font-mono leading-none">
+                        {flag.replace(/_/g, " ")}
+                      </span>
+                      {info && (
+                        <span className="text-xs text-slate-500 font-mono">
+                          +{info.pts}pts
+                        </span>
+                      )}
+                    </div>
+                    {info && (
+                      <div className="text-xs text-slate-500 pl-1">{info.desc}</div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Column 2: ETH balance bar */}
+          <div>
+            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">ETH Balance</div>
+            <EthBar ethIn={row.eth_in} ethRetained={row.eth_retained} />
+          </div>
+
+          {/* Column 3: Files + Investigate */}
+          <div>
+            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Files</div>
+            {filesLoading && (
+              <div className="text-xs text-slate-500 animate-pulse">Loading…</div>
+            )}
+            {!filesLoading && files !== null && files.length === 0 && (
+              <div className="text-xs text-slate-600">No output files found.</div>
+            )}
+            {!filesLoading && files && files.length > 0 && (
+              <div className="space-y-1 mb-4">
+                {files.map((f) => (
+                  <a
+                    key={f.path}
+                    href={`/api/files/${f.path}`}
+                    download={f.name}
+                    className="block text-xs font-mono text-cyan-400 hover:text-cyan-300 hover:underline truncate"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {f.name}
+                  </a>
+                ))}
+              </div>
+            )}
+            <button
+              onClick={(e) => { e.stopPropagation(); onInvestigate?.(row.address); }}
+              className="mt-2 text-xs px-3 py-1.5 rounded bg-cyan-800 hover:bg-cyan-700 text-cyan-100 font-mono transition-colors"
+            >
+              Investigate →
+            </button>
+          </div>
+        </div>
+      </td>
+    </tr>
+  );
+}
+
 export default function TriageTab({ onInvestigate }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [expandedAddress, setExpandedAddress] = useState(null);
 
   // Filters
   const [priorityFilter, setPriorityFilter] = useState("ALL");
@@ -83,6 +216,10 @@ export default function TriageTab({ onInvestigate }) {
   function toggleSort(key) {
     if (sortKey === key) setSortDir((d) => -d);
     else { setSortKey(key); setSortDir(-1); }
+  }
+
+  function handleRowClick(address) {
+    setExpandedAddress((prev) => (prev === address ? null : address));
   }
 
   function SortIcon({ col }) {
@@ -176,85 +313,97 @@ export default function TriageTab({ onInvestigate }) {
             <tbody>
               {sorted.map((row, i) => {
                 const ps = priorityStyle(row.priority);
+                const isExpanded = expandedAddress === row.address;
                 return (
-                  <tr
-                    key={row.address || i}
-                    className={`border-b border-navy-700 hover:bg-navy-700/40 ${ps.row}`}
-                  >
-                    <td className="px-3 py-2">
-                      <span className={`text-xs px-2 py-0.5 rounded font-bold font-mono ${ps.badge}`}>
-                        {row.priority || "—"}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-sm font-mono text-slate-200">
-                      {fmt(row.score, 1)}
-                    </td>
-                    <td className="px-3 py-2">
-                      <button
-                        onClick={() => onInvestigate?.(row.address)}
-                        className="font-mono text-xs text-cyan-400 hover:text-cyan-300 hover:underline text-left"
-                        title={row.address}
-                      >
-                        {truncAddr(row.address)}
-                      </button>
-                      {row.known_label && row.known_label !== "Unknown" && (
-                        <div className="text-xs text-yellow-500">{row.known_label}</div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-xs text-slate-400 font-mono">
-                      {row.alert_type || "—"}
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className={`text-xs px-1.5 py-0.5 rounded ${
-                        row.source === "both"   ? "bg-cyan-900 text-cyan-300" :
-                        row.source === "auto"   ? "bg-navy-600 text-slate-400" :
-                                                  "bg-slate-700 text-slate-300"
-                      }`}>
-                        {row.source}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-xs font-mono text-slate-300">{fmt(row.eth_in)}</td>
-                    <td className="px-3 py-2 text-xs font-mono text-slate-300">{fmt(row.eth_retained)}</td>
-                    <td className="px-3 py-2">
-                      <div
-                        className="flex flex-wrap items-center gap-1 cursor-help"
-                        title={(row.flags?.length > 0 ? row.flags.join("\n") : "No flags")}
-                      >
-                        {row.flag_count === 0 && <span className="text-xs text-slate-600">—</span>}
-                        {row.flags?.slice(0, 2).map((f) => (
-                          <span key={f} className="text-xs px-1 py-0.5 rounded bg-red-900/60 text-red-300 font-mono leading-none">
-                            {f.replace(/_/g, " ")}
-                          </span>
-                        ))}
-                        {row.flag_count > 2 && (
-                          <span className="text-xs text-slate-500 font-mono">+{row.flag_count - 2}</span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2 text-xs text-slate-500">
-                      {row.triaged_at ? row.triaged_at.slice(0, 16) : "—"}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex gap-2">
-                        {row.etherscan_url && (
-                          <a
-                            href={row.etherscan_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xs text-slate-500 hover:text-slate-300"
+                  <>
+                    <tr
+                      key={row.address || i}
+                      onClick={() => handleRowClick(row.address)}
+                      className={`border-b border-navy-700 hover:bg-navy-700/40 cursor-pointer ${ps.row} ${isExpanded ? "bg-navy-700/50" : ""}`}
+                    >
+                      <td className="px-3 py-2">
+                        <span className={`text-xs px-2 py-0.5 rounded font-bold font-mono ${ps.badge}`}>
+                          {row.priority || "—"}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-sm font-mono text-slate-200">
+                        {fmt(row.score, 1)}
+                      </td>
+                      <td className="px-3 py-2">
+                        <CopyAddress address={row.address}>
+                          <button
+                            onClick={(e) => { e.stopPropagation(); onInvestigate?.(row.address); }}
+                            className="font-mono text-xs text-cyan-400 hover:text-cyan-300 hover:underline text-left"
+                            title={row.address}
                           >
-                            ↗
-                          </a>
+                            {truncAddr(row.address)}
+                          </button>
+                        </CopyAddress>
+                        {row.known_label && row.known_label !== "Unknown" && (
+                          <div className="text-xs text-yellow-500">{row.known_label}</div>
                         )}
-                        <button
-                          onClick={() => onInvestigate?.(row.address)}
-                          className="text-xs text-cyan-600 hover:text-cyan-400"
+                      </td>
+                      <td className="px-3 py-2 text-xs text-slate-400 font-mono">
+                        {row.alert_type || "—"}
+                      </td>
+                      <td className="px-3 py-2">
+                        <span className={`text-xs px-1.5 py-0.5 rounded ${
+                          row.source === "both"   ? "bg-cyan-900 text-cyan-300" :
+                          row.source === "auto"   ? "bg-navy-600 text-slate-400" :
+                                                    "bg-slate-700 text-slate-300"
+                        }`}>
+                          {row.source}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-xs font-mono text-slate-300">{fmt(row.eth_in)}</td>
+                      <td className="px-3 py-2 text-xs font-mono text-slate-300">{fmt(row.eth_retained)}</td>
+                      <td className="px-3 py-2">
+                        <div
+                          className="flex flex-wrap items-center gap-1 cursor-help"
+                          title={(row.flags?.length > 0 ? row.flags.join("\n") : "No flags")}
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          Inv
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
+                          {row.flag_count === 0 && <span className="text-xs text-slate-600">—</span>}
+                          {row.flags?.slice(0, 2).map((f) => (
+                            <span key={f} className="text-xs px-1 py-0.5 rounded bg-red-900/60 text-red-300 font-mono leading-none">
+                              {f.replace(/_/g, " ")}
+                            </span>
+                          ))}
+                          {row.flag_count > 2 && (
+                            <span className="text-xs text-slate-500 font-mono">+{row.flag_count - 2}</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 text-xs text-slate-500">
+                        {row.triaged_at ? row.triaged_at.slice(0, 16) : "—"}
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="flex gap-2">
+                          {row.etherscan_url && (
+                            <a
+                              href={row.etherscan_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-xs text-slate-500 hover:text-slate-300"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              ↗
+                            </a>
+                          )}
+                          <button
+                            onClick={(e) => { e.stopPropagation(); onInvestigate?.(row.address); }}
+                            className="text-xs text-cyan-600 hover:text-cyan-400"
+                          >
+                            Inv
+                          </button>
+                          <span className="text-xs text-slate-600">{isExpanded ? "▲" : "▼"}</span>
+                        </div>
+                      </td>
+                    </tr>
+                    {isExpanded && (
+                      <ExpandedPanel key={`exp-${row.address}`} row={row} onInvestigate={onInvestigate} />
+                    )}
+                  </>
                 );
               })}
             </tbody>

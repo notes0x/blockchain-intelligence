@@ -8,6 +8,7 @@ Never imports from or modifies the existing toolkit scripts.
 import csv
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -97,7 +98,8 @@ def _drain_subprocess(job_id: str, process) -> None:
         pass
     process.wait()
     with jobs_lock:
-        job["status"] = "done" if process.returncode == 0 else "error"
+        if job["status"] != "cancelled":
+            job["status"] = "done" if process.returncode == 0 else "error"
         job["returncode"] = process.returncode
 
 
@@ -152,6 +154,30 @@ def sse_stream(job_id: str):
             return
 
         time.sleep(0.08)
+
+
+def _cancel_job(job_id: str) -> str:
+    """Terminate a running job. Returns the final status string."""
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if job is None:
+            return "not_found"
+        if job["status"] != "running":
+            return job["status"]
+        proc = job["process"]
+        job["status"] = "cancelled"   # set BEFORE releasing lock and calling terminate
+
+    # Outside lock: signal the process
+    try:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    except Exception:
+        pass
+    return "cancelled"
 
 
 # ── API routes ──────────────────────────────────────────────────────
@@ -361,6 +387,46 @@ def api_investigate_files(job_id: str):
             if f.is_file():
                 files.append({"name": f.name, "path": str(f.relative_to(PROJECT_DIR)), "size": f.stat().st_size})
     return jsonify({"files": files})
+
+
+@app.post("/api/investigate/cancel/<job_id>")
+def api_investigate_cancel(job_id: str):
+    status = _cancel_job(job_id)
+    return jsonify({"status": status})
+
+
+@app.post("/api/trace/cancel/<job_id>")
+def api_trace_cancel(job_id: str):
+    status = _cancel_job(job_id)
+    return jsonify({"status": status})
+
+
+@app.get("/api/triage/files/<address>")
+def api_triage_files(address: str):
+    """Return list of output files for a triaged address (by address, not job_id)."""
+    short = f"{address[:8]}...{address[-4:]}" if len(address) > 12 else address
+    out_dir = PROJECT_DIR / short
+    files = []
+    if out_dir.exists():
+        for f in sorted(out_dir.iterdir()):
+            if f.is_file():
+                files.append({"name": f.name, "path": str(f.relative_to(PROJECT_DIR)), "size": f.stat().st_size})
+    return jsonify({"files": files})
+
+
+@app.get("/api/files/<path:filepath>")
+def api_serve_file(filepath: str):
+    """Serve a project output file as a download, verifying it is under PROJECT_DIR."""
+    try:
+        target = (PROJECT_DIR / filepath).resolve()
+        project_resolved = PROJECT_DIR.resolve()
+        # Security check: must be inside PROJECT_DIR
+        target.relative_to(project_resolved)
+    except (ValueError, Exception):
+        return jsonify({"error": "forbidden"}), 403
+    if not target.is_file():
+        return jsonify({"error": "not found"}), 404
+    return send_from_directory(str(target.parent), target.name, as_attachment=True)
 
 
 @app.get("/api/status")

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import CopyAddress from "./CopyAddress.jsx";
 
 export function alertColor(alertType) {
   switch (alertType) {
@@ -63,13 +64,15 @@ export default function AlertCard({ alert, onInvestigate }) {
 
       {/* Matched address — clickable */}
       <div className="mb-3">
-        <button
-          onClick={() => onInvestigate?.(alert.matched_address)}
-          className="font-mono text-sm text-cyan-400 hover:text-cyan-300 hover:underline break-all text-left"
-          title="Open in Investigate tab"
-        >
-          {alert.matched_address}
-        </button>
+        <CopyAddress address={alert.matched_address}>
+          <button
+            onClick={() => onInvestigate?.(alert.matched_address)}
+            className="font-mono text-sm text-cyan-400 hover:text-cyan-300 hover:underline break-all text-left"
+            title="Open in Investigate tab"
+          >
+            {alert.matched_address}
+          </button>
+        </CopyAddress>
         {alert.address_label && alert.address_label !== "Unknown" && (
           <span className="ml-2 text-xs text-yellow-400 font-mono">[{alert.address_label}]</span>
         )}

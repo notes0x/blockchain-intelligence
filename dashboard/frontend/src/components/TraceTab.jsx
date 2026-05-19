@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import TraceGraph from "./TraceGraph.jsx";
+import CopyAddress from "./CopyAddress.jsx";
 
 const CHAINS = ["ethereum", "arbitrum", "polygon", "base", "optimism", "bsc", "avalanche"];
 const DEPTHS = [1, 2, 3];
@@ -54,6 +55,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   const [jobId, setJobId] = useState(() => job?.jobId ?? null);
   const [streaming, setStreaming] = useState(() => !!job?.jobId);
   const [streamDone, setStreamDone] = useState(false);
+  const [streamStatus, setStreamStatus] = useState(null);
   const [error, setError] = useState(null);
 
   const [edges, setEdges] = useState([]);
@@ -98,8 +100,17 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     }
   }
 
+  async function handleCancel() {
+    if (!jobId) return;
+    try {
+      await fetch(`/api/trace/cancel/${jobId}`, { method: "POST" });
+    } catch {}
+    // TraceTerminal SSE will fire done+cancelled — UI updates via handleDone
+  }
+
   function handleDone({ status }) {
     setStreamDone(true);
+    setStreamStatus(status);
     setStreaming(false);
     if (jobId) {
       setEdgesLoading(true);
@@ -216,6 +227,22 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
         >
           {streaming ? "Tracing…" : "Run Trace"}
         </button>
+
+        {/* Cancel button — shown only while streaming */}
+        {streaming && jobId && (
+          <button
+            onClick={handleCancel}
+            className="w-full py-1.5 rounded text-xs font-bold bg-red-900/60 hover:bg-red-800 text-red-300 border border-red-700 transition-colors"
+          >
+            ✕ Cancel
+          </button>
+        )}
+
+        {streamDone && streamStatus === "cancelled" && (
+          <div className="text-xs text-amber-400 bg-amber-950/30 border border-amber-800 rounded px-2 py-1.5">
+            Trace cancelled — re-run with the button above
+          </div>
+        )}
 
         {error && (
           <div className="text-xs text-red-400 bg-red-950/30 border border-red-800 rounded px-2 py-1.5">
@@ -380,9 +407,11 @@ function TraceTerminal({ url, active, onDone, onLines }) {
         <div className="flex items-center gap-2 text-xs text-slate-500">
           {!done && <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />}
           {!done ? "Running…" : (
-            <span className={status === "done" ? "text-green-400" : "text-red-400"}>
-              {status === "done" ? "Completed" : "Error"}
-            </span>
+            status === "cancelled"
+              ? <span className="text-slate-400">Cancelled</span>
+              : <span className={status === "done" ? "text-green-400" : "text-red-400"}>
+                  {status === "done" ? "Completed" : "Error"}
+                </span>
           )}
         </div>
       </div>
@@ -401,9 +430,11 @@ function TraceTerminal({ url, active, onDone, onLines }) {
       <div className="px-4 py-1.5 bg-navy-800 border-t border-navy-600 text-xs text-slate-600 flex justify-between">
         <span>{lines.length} lines</span>
         {done && (
-          <span className={status === "done" ? "text-green-500" : "text-red-500"}>
-            {status === "done" ? "Exit 0" : "Non-zero exit"}
-          </span>
+          status === "cancelled"
+            ? <span className="text-slate-400">Cancelled</span>
+            : <span className={status === "done" ? "text-green-500" : "text-red-500"}>
+                {status === "done" ? "Exit 0" : "Non-zero exit"}
+              </span>
         )}
       </div>
     </div>
@@ -492,22 +523,26 @@ function EdgeTable({ edges, onInvestigate }) {
             {sorted.map((edge, i) => (
               <tr key={i} className="border-t border-navy-700 hover:bg-navy-700/40">
                 <td className="px-3 py-2">
-                  <button
-                    onClick={() => onInvestigate?.(edge.from)}
-                    className="font-mono text-xs text-slate-300 hover:text-cyan-400 hover:underline"
-                    title={edge.from}
-                  >
-                    {edge.from?.slice(0, 10)}…{edge.from?.slice(-4)}
-                  </button>
+                  <CopyAddress address={edge.from}>
+                    <button
+                      onClick={() => onInvestigate?.(edge.from)}
+                      className="font-mono text-xs text-slate-300 hover:text-cyan-400 hover:underline"
+                      title={edge.from}
+                    >
+                      {edge.from?.slice(0, 10)}…{edge.from?.slice(-4)}
+                    </button>
+                  </CopyAddress>
                 </td>
                 <td className="px-3 py-2">
-                  <button
-                    onClick={() => onInvestigate?.(edge.to)}
-                    className="font-mono text-xs text-slate-300 hover:text-cyan-400 hover:underline"
-                    title={edge.to}
-                  >
-                    {edge.to?.slice(0, 10)}…{edge.to?.slice(-4)}
-                  </button>
+                  <CopyAddress address={edge.to}>
+                    <button
+                      onClick={() => onInvestigate?.(edge.to)}
+                      className="font-mono text-xs text-slate-300 hover:text-cyan-400 hover:underline"
+                      title={edge.to}
+                    >
+                      {edge.to?.slice(0, 10)}…{edge.to?.slice(-4)}
+                    </button>
+                  </CopyAddress>
                 </td>
                 <td className="px-3 py-2 font-mono text-xs text-cyan-400">
                   {parseFloat(edge.weight).toFixed(5)}
