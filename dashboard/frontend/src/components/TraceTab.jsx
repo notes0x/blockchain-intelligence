@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef } from "react";
-import LiveStream from "./LiveStream.jsx";
 import TraceGraph from "./TraceGraph.jsx";
 
 const CHAINS = ["ethereum", "arbitrum", "polygon", "base", "optimism", "bsc", "avalanche"];
@@ -7,6 +6,40 @@ const DEPTHS = [1, 2, 3];
 
 function isValidAddress(addr) {
   return /^0x[0-9a-fA-F]{40}$/.test(addr.trim());
+}
+
+function colorLine(line) {
+  if (/error|exception|traceback|fail/i.test(line)) return "text-red-400";
+  if (/warning|warn/i.test(line)) return "text-yellow-400";
+  if (/✅|success|complete|done/i.test(line)) return "text-green-400";
+  if (/🚨|critical|high.severity/i.test(line)) return "text-red-500";
+  if (/🔴|high/i.test(line)) return "text-orange-400";
+  if (/═{3,}|─{3,}/.test(line)) return "text-slate-500";
+  if (/INTELLIGENCE REPORT|BALANCE SHEET|RISK FLAGS|IDENTITY|COUNTERPARTIES/i.test(line))
+    return "text-cyan-400 font-bold";
+  return "text-slate-300";
+}
+
+function GraphIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <circle cx="2" cy="6" r="1.5" />
+      <circle cx="10" cy="2" r="1.5" />
+      <circle cx="10" cy="10" r="1.5" />
+      <line x1="3.4" y1="5.3" x2="8.6" y2="2.7" />
+      <line x1="3.4" y1="6.7" x2="8.6" y2="9.3" />
+    </svg>
+  );
+}
+
+function TerminalIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <rect x="0.75" y="1.5" width="10.5" height="9" rx="1.25" />
+      <polyline points="3,4.5 5,6 3,7.5" />
+      <line x1="6.5" y1="7.5" x2="9.5" y2="7.5" />
+    </svg>
+  );
 }
 
 // job prop = { jobId, address, chain, direction, depth, minEth } | null — lifted from App.jsx.
@@ -19,15 +52,15 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   const [minEth, setMinEth] = useState(() => job?.minEth ?? "0.1");
 
   const [jobId, setJobId] = useState(() => job?.jobId ?? null);
-  // If there is an existing job, start in streaming mode so LiveStream reconnects immediately.
   const [streaming, setStreaming] = useState(() => !!job?.jobId);
   const [streamDone, setStreamDone] = useState(false);
   const [error, setError] = useState(null);
 
   const [edges, setEdges] = useState([]);
   const [edgesLoading, setEdgesLoading] = useState(false);
+  const [logLines, setLogLines] = useState([]);
+  const [view, setView] = useState("graph"); // "graph" | "logs"
 
-  // Consume prefilled address
   useEffect(() => {
     if (prefillAddress) {
       setAddress(prefillAddress);
@@ -45,7 +78,9 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     setStreaming(false);
     setStreamDone(false);
     setEdges([]);
-    onJobStart?.(null); // clear previous lifted job before the new one is known
+    setLogLines([]);
+    setView("graph");
+    onJobStart?.(null);
 
     try {
       const res = await fetch("/api/trace", {
@@ -55,7 +90,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error || "Server error"); return; }
-      onJobStart?.({ jobId: data.job_id, address: addr, chain, direction, depth, minEth }); // persist to App
+      onJobStart?.({ jobId: data.job_id, address: addr, chain, direction, depth, minEth });
       setJobId(data.job_id);
       setStreaming(true);
     } catch (e) {
@@ -66,7 +101,6 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   function handleDone({ status }) {
     setStreamDone(true);
     setStreaming(false);
-    // Fetch graph edges after completion
     if (jobId) {
       setEdgesLoading(true);
       fetch(`/api/trace/result/${jobId}`)
@@ -79,7 +113,6 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     }
   }
 
-  // Fetch results when jobId becomes available and stream is done
   useEffect(() => {
     if (streamDone && jobId && edges.length === 0) {
       setEdgesLoading(true);
@@ -91,6 +124,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   }, [streamDone, jobId]);
 
   const canRun = !streaming;
+  const showToggle = streamDone && (edges.length > 0 || logLines.length > 0);
 
   return (
     <div className="h-full flex overflow-hidden">
@@ -189,7 +223,6 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
           </div>
         )}
 
-        {/* Summary */}
         {edges.length > 0 && (
           <div className="bg-navy-700 rounded-lg p-3 text-xs space-y-1">
             <div className="text-slate-400 font-bold uppercase tracking-wider mb-2">Graph Stats</div>
@@ -222,27 +255,60 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
           </div>
         )}
 
-        {/* Live stream */}
-        {(streaming || streamDone) && jobId && (
-          <LiveStream
+        {/* Live terminal — visible only while the trace is running */}
+        {streaming && jobId && (
+          <TraceTerminal
             url={`/api/trace/stream/${jobId}`}
             active={streaming}
             onDone={handleDone}
+            onLines={setLogLines}
           />
         )}
 
-        {/* Graph */}
-        {(streamDone || edges.length > 0) && (
-          edgesLoading
-            ? <div className="text-slate-500 text-sm animate-pulse">Loading graph data…</div>
-            : <TraceGraph
-                edges={edges}
-                seedAddress={address.trim()}
-                onNodeClick={(addr) => onInvestigate?.(addr)}
-              />
+        {/* Toggle — right-aligned, appears only after trace completes with results */}
+        {showToggle && (
+          <div className="flex justify-end">
+            <div className="inline-flex rounded overflow-hidden border border-navy-600">
+              <button
+                onClick={() => setView("graph")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border-r border-navy-600 transition-colors ${
+                  view === "graph"
+                    ? "bg-navy-700 text-slate-100"
+                    : "bg-transparent text-slate-400 hover:bg-navy-800 hover:text-slate-200"
+                }`}
+              >
+                <GraphIcon />
+                Graph
+              </button>
+              <button
+                onClick={() => setView("logs")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono transition-colors ${
+                  view === "logs"
+                    ? "bg-navy-700 text-slate-100"
+                    : "bg-transparent text-slate-400 hover:bg-navy-800 hover:text-slate-200"
+                }`}
+              >
+                <TerminalIcon />
+                Raw Logs
+              </button>
+            </div>
+          </div>
         )}
 
-        {/* Edge table */}
+        {/* Graph or raw logs — switches on toggle; only shown after streaming ends */}
+        {(streamDone || edges.length > 0) && (
+          view === "logs" && showToggle
+            ? <LogPanel lines={logLines} />
+            : edgesLoading
+              ? <div className="text-slate-500 text-sm animate-pulse">Loading graph data…</div>
+              : <TraceGraph
+                  edges={edges}
+                  seedAddress={address.trim()}
+                  onNodeClick={(addr) => onInvestigate?.(addr)}
+                />
+        )}
+
+        {/* Edge table — permanently visible below both toggle states */}
         {edges.length > 0 && (
           <EdgeTable edges={edges} onInvestigate={onInvestigate} />
         )}
@@ -251,6 +317,139 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   );
 }
 
+// ── TraceTerminal ─────────────────────────────────────────────────────────────
+// Replaces LiveStream for the Trace tab so lines can be lifted to the parent
+// for use in the raw-logs view. Visual is identical to LiveStream.
+function TraceTerminal({ url, active, onDone, onLines }) {
+  const [lines, setLines] = useState([]);
+  const [done, setDone] = useState(false);
+  const [status, setStatus] = useState(null);
+  const bottomRef = useRef(null);
+  const linesRef = useRef([]); // kept in sync with lines state; avoids stale closures
+
+  useEffect(() => {
+    if (!active || !url) return;
+    linesRef.current = [];
+    setLines([]);
+    setDone(false);
+    setStatus(null);
+
+    const es = new EventSource(url);
+
+    es.onmessage = (evt) => {
+      try {
+        const msg = JSON.parse(evt.data);
+        if (msg.line !== undefined) {
+          linesRef.current = [...linesRef.current, msg.line];
+          setLines([...linesRef.current]);
+          onLines?.(linesRef.current);
+        }
+        if (msg.done) {
+          setDone(true);
+          setStatus(msg.status);
+          onDone?.({ status: msg.status });
+          es.close();
+        }
+      } catch {}
+    };
+
+    es.onerror = () => {
+      setDone(true);
+      setStatus("error");
+      onDone?.({ status: "error" });
+      es.close();
+    };
+
+    return () => es.close();
+  }, [url, active]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [lines]);
+
+  if (!active) return null;
+
+  return (
+    <div className="bg-navy-950 border border-navy-600 rounded-lg overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-2 bg-navy-800 border-b border-navy-600">
+        <div className="flex gap-1.5">
+          <span className="w-3 h-3 rounded-full bg-red-500/60" />
+          <span className="w-3 h-3 rounded-full bg-yellow-500/60" />
+          <span className="w-3 h-3 rounded-full bg-green-500/60" />
+        </div>
+        <div className="flex items-center gap-2 text-xs text-slate-500">
+          {!done && <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />}
+          {!done ? "Running…" : (
+            <span className={status === "done" ? "text-green-400" : "text-red-400"}>
+              {status === "done" ? "Completed" : "Error"}
+            </span>
+          )}
+        </div>
+      </div>
+      <div
+        className="overflow-y-auto p-4 space-y-0.5 font-mono text-xs"
+        style={{ height: "420px", background: "#060a14" }}
+      >
+        {lines.length === 0 && (
+          <div className="text-slate-600 animate-pulse">Waiting for output…</div>
+        )}
+        {lines.map((line, i) => (
+          <div key={i} className={`terminal-line ${colorLine(line)}`}>{line || " "}</div>
+        ))}
+        <div ref={bottomRef} />
+      </div>
+      <div className="px-4 py-1.5 bg-navy-800 border-t border-navy-600 text-xs text-slate-600 flex justify-between">
+        <span>{lines.length} lines</span>
+        {done && (
+          <span className={status === "done" ? "text-green-500" : "text-red-500"}>
+            {status === "done" ? "Exit 0" : "Non-zero exit"}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── LogPanel ──────────────────────────────────────────────────────────────────
+// Static scrollable terminal showing the full captured trace log.
+// Height is sized to approximately match TraceGraph so layout does not shift.
+function LogPanel({ lines }) {
+  const bottomRef = useRef(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "instant" });
+  }, []);
+
+  return (
+    <div className="bg-navy-950 border border-navy-600 rounded-lg overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-2 bg-navy-800 border-b border-navy-600">
+        <div className="flex gap-1.5">
+          <span className="w-3 h-3 rounded-full bg-red-500/60" />
+          <span className="w-3 h-3 rounded-full bg-yellow-500/60" />
+          <span className="w-3 h-3 rounded-full bg-green-500/60" />
+        </div>
+        <div className="text-xs text-slate-500">Trace log</div>
+      </div>
+      <div
+        className="overflow-y-auto p-4 space-y-0.5 font-mono text-xs"
+        style={{ height: "536px", background: "#060a14" }}
+      >
+        {lines.length === 0 && (
+          <div className="text-slate-600">No log output captured.</div>
+        )}
+        {lines.map((line, i) => (
+          <div key={i} className={`terminal-line ${colorLine(line)}`}>{line || " "}</div>
+        ))}
+        <div ref={bottomRef} />
+      </div>
+      <div className="px-4 py-1.5 bg-navy-800 border-t border-navy-600 text-xs text-slate-600">
+        <span>{lines.length} lines</span>
+      </div>
+    </div>
+  );
+}
+
+// ── EdgeTable ─────────────────────────────────────────────────────────────────
 function EdgeTable({ edges, onInvestigate }) {
   const [sortKey, setSortKey] = useState("weight");
   const [sortDir, setSortDir] = useState(-1);
