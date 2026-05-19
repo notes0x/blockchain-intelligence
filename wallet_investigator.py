@@ -145,7 +145,6 @@ KNOWN_LABELS = {
     "0x21a31ee1afc51d94c2efccaa2092ad1028285549": {"label": "Binance Hot Wallet 20",         "category": "cex"},
     "0xdfd5293d8e347dfe59e90efd55b2956a1343963d": {"label": "Binance Hot Wallet 6",          "category": "cex"},
     "0x0d0707963952f2fba59dd06f2b425ace40b492fe": {"label": "Gate.io Hot Wallet",            "category": "cex"},
-    "0x6cc5f688a315f3dc28a7781717a9a798a59fda7b": {"label": "OKX Hot Wallet",                "category": "cex"},
     "0x2910543af39aba0cd09dbb2d50200b3e800a63d2": {"label": "Kraken Hot Wallet",             "category": "cex"},
     "0xa9d1e08c7793af67e9d92fe308d5697fb81d3e43": {"label": "Coinbase Hot Wallet",           "category": "cex"},
     "0x77696bb39917c91a0c3d2f8c0b58da38d580fc3d": {"label": "Coinbase 2",                    "category": "cex"},
@@ -153,11 +152,20 @@ KNOWN_LABELS = {
     "0x56eddb7aa87536c09ccc2793473599fd21a8b17f": {"label": "Binance Hot Wallet 17",         "category": "cex"},
     "0x9696f59e4d72e237be84ffd425dcad154bf96976": {"label": "Binance Hot Wallet 18",         "category": "cex"},
     "0xa9ac43f5b5e38155a288d1a01d2cbc4478e14573": {"label": "OKX Hot Wallet 3",              "category": "cex"},
-    "0xa9ac43f5b5e38155a288d1a01d2cbc4478e14573": {"label": "OKX Hot Wallet 3",              "category": "cex"},
     "0x6cc5f688a315f3dc28a7781717a9a798a59fda7b": {"label": "OKX Hot Wallet 1",              "category": "cex"},
     "0x98ec059dc3adfbdd63429454aeb0c990fba4a128": {"label": "OKX Hot Wallet 2",              "category": "cex"},
     "0xf3b0073e3a7f747c7a38b36b805247b222c302a4": {"label": "OKX Hot Wallet 4",              "category": "cex"},
     "0x3b9089e1ef73af65c9af13b7f6cf9fcb9f421e25": {"label": "OKX Hot Wallet 5",              "category": "cex"},
+    "0x3f5ce5fbfe3e9af3971dd833d26ba9b5c936f0be": {"label": "Binance Hot Wallet 1",          "category": "cex"},
+    "0xf977814e90da44bfa03b6295a0616a897441acec": {"label": "Binance Hot Wallet 20",         "category": "cex"},
+    "0xa180fe01b906a1be37be6c534a3300785b20d947": {"label": "Binance Hot Wallet 16",         "category": "cex"},
+    "0x1fbe2acee135d991592f167ac371f3dd893a508b": {"label": "Binance Hot Wallet 19",         "category": "cex"},
+    "0x161ba15a5f335c9f06bb5bbb0a9ce14076fbb645": {"label": "Binance Hot Wallet 11",         "category": "cex"},
+    "0xe9f7ecae3a53d2a67105292894676b00d1fab785": {"label": "Kraken Hot Wallet 1",           "category": "cex"},
+    "0xf30ba13e4b04ce5dc4d254ae5fa95477800f0eb0": {"label": "Kraken Hot Wallet 2",           "category": "cex"},
+    "0x05ff6964d21e5dae3b1010d5ae0465b3c450f381": {"label": "Kraken Hot Wallet 4",           "category": "cex"},
+    "0x267be1c1d684f78cb4f6a176c4911b741e4ffdc0": {"label": "Kraken 4",                      "category": "cex"},
+    "0xbaed383ede0e5d9d72430661f3285daa77e9439f": {"label": "Bybit Hot Wallet 6",          "category": "cex"},
 
     # ── Uniswap ───────────────────────────────────────────────────
     "0x7a250d5630b4cf539739df2c5dacb4c659f2488d": {"label": "Uniswap V2 Router",             "category": "defi"},
@@ -1020,6 +1028,12 @@ class LabelEnricher:
 
     def enrich_df(self, df: pd.DataFrame, address_col: str) -> pd.DataFrame:
         unique_addrs = df[address_col].dropna().unique()
+        if len(unique_addrs) == 0:  # NEW: guard — pd.DataFrame([]) has no columns, avoid KeyError
+            out = df.copy()
+            for col in (f"{address_col}_label", f"{address_col}_category",
+                        f"{address_col}_is_cex", f"{address_col}_is_mixer"):
+                out[col] = None
+            return out
         records      = [self.lookup(a) for a in unique_addrs]
         label_df     = pd.DataFrame(records).rename(columns={
             "address":  address_col,
