@@ -1,0 +1,403 @@
+"""
+dashboard/app.py
+Flask backend for Blockchain Intelligence Dashboard.
+Reads existing CSV output files and spawns investigation/trace subprocesses.
+Never imports from or modifies the existing toolkit scripts.
+"""
+
+import csv
+import json
+import os
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
+from flask_cors import CORS
+
+# Path resolution: os.path anchored to the file's location so it works
+# regardless of the working directory when the server is started.
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ALERTS_CSV   = os.path.join(PROJECT_ROOT, "alerts", "chain_monitor_alerts.csv")
+TRIAGE_LOG   = os.path.join(PROJECT_ROOT, "alerts", "triage", "triage_log.csv")
+AUTO_TRIAGE  = os.path.join(PROJECT_ROOT, "alerts", "triage", "auto_triage_results.csv")
+
+# Keep PROJECT_DIR as a Path for the rest of the code that uses it
+PROJECT_DIR   = Path(PROJECT_ROOT)
+FRONTEND_DIST = Path(__file__).parent / "frontend" / "dist"
+
+app = Flask(__name__, static_folder=str(FRONTEND_DIST), static_url_path="")
+CORS(app, resources={r"/api/*": {"origins": "*"}})
+
+# Job registry: job_id -> {type, process, lines, status, returncode, meta}
+jobs: dict = {}
+jobs_lock = threading.Lock()
+MAX_JOBS = 3
+
+# Positional schema for alerts CSV (actual file has 33 cols; we map all)
+ALERT_SCHEMA = [
+    "alert_id", "timestamp_utc", "block_number", "alert_type", "matched_address",
+    "address_label", "address_category", "direction", "explorer_url", "notes",
+    "counterparty_address", "counterparty_label", "value_eth", "tx_hash",
+    "unique_sender_count", "window_minutes", "total_eth_received", "senders",
+    "tx_hashes", "first_seen_block",
+    "wallet_age_days", "tx_count_in_window", "velocity_window_minutes",
+    "eth_received_window", "max_nonce", "velocity_signals",
+    "token_symbol", "token_contract", "token_creator", "spoof_reason",
+    "resembles", "recipients", "recipient_count",
+]
+
+
+# ── CSV helpers ─────────────────────────────────────────────────────
+
+def read_alerts_csv() -> list[dict]:
+    if not os.path.exists(ALERTS_CSV):
+        return []
+    rows = []
+    try:
+        with open(ALERTS_CSV, newline="", encoding="utf-8") as f:
+            reader = csv.reader(f)
+            next(reader, None)  # skip header row (may be mismatched)
+            for row in reader:
+                record = {col: (row[i] if i < len(row) else "") for i, col in enumerate(ALERT_SCHEMA)}
+                rows.append(record)
+    except Exception as e:
+        app.logger.error(f"Error reading alerts CSV: {e}")
+    return rows
+
+
+def read_csv_dicts(path) -> list[dict]:
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, newline="", encoding="utf-8") as f:
+            return [dict(row) for row in csv.DictReader(f)]
+    except Exception as e:
+        app.logger.error(f"Error reading {path}: {e}")
+        return []
+
+
+# ── Job management ──────────────────────────────────────────────────
+
+def active_job_count() -> int:
+    with jobs_lock:
+        return sum(1 for j in jobs.values() if j["status"] == "running")
+
+
+def _drain_subprocess(job_id: str, process) -> None:
+    job = jobs[job_id]
+    try:
+        for raw in iter(process.stdout.readline, ""):
+            if raw:
+                with jobs_lock:
+                    job["lines"].append(raw.rstrip("\n"))
+    except Exception:
+        pass
+    process.wait()
+    with jobs_lock:
+        job["status"] = "done" if process.returncode == 0 else "error"
+        job["returncode"] = process.returncode
+
+
+def spawn_job(cmd: list[str], meta: dict) -> str:
+    import subprocess
+    job_id = str(uuid.uuid4())
+
+    # Cause 1 fix: child Python process buffers stdout in 8 KB blocks when
+    # writing to a pipe (not a TTY). -u and PYTHONUNBUFFERED=1 together force
+    # line-by-line flushing so readline() in _drain_subprocess unblocks
+    # immediately after each print(), not after 8 KB accumulates.
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    if cmd and cmd[0] == sys.executable:
+        cmd = [cmd[0], "-u"] + cmd[1:]
+
+    process = subprocess.Popen(
+        cmd,
+        cwd=str(PROJECT_DIR),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        env=env,
+    )
+    with jobs_lock:
+        jobs[job_id] = {**meta, "process": process, "lines": [], "status": "running", "returncode": None}
+    t = threading.Thread(target=_drain_subprocess, args=(job_id, process), daemon=True)
+    t.start()
+    return job_id
+
+
+def sse_stream(job_id: str):
+    """Generator that yields SSE events from a job's stdout buffer."""
+    sent = 0
+    while True:
+        with jobs_lock:
+            job = jobs.get(job_id)
+            if job is None:
+                yield f"data: {json.dumps({'error': 'job not found'})}\n\n"
+                return
+            current_lines = list(job["lines"])
+            status = job["status"]
+
+        new_lines = current_lines[sent:]
+        for line in new_lines:
+            yield f"data: {json.dumps({'line': line})}\n\n"
+            sent += 1
+
+        if status != "running" and sent >= len(current_lines):
+            yield f"data: {json.dumps({'done': True, 'status': status})}\n\n"
+            return
+
+        time.sleep(0.08)
+
+
+# ── API routes ──────────────────────────────────────────────────────
+
+@app.get("/api/alerts")
+def api_alerts():
+    alerts = read_alerts_csv()
+    alerts.reverse()  # newest first
+    return jsonify(alerts)
+
+
+def _read_triage_file(path: str, source_tag: str) -> list[dict]:
+    """
+    Read one triage CSV with csv.reader, normalise to a common schema,
+    and tag every row with source_tag. Returns [] if the file is absent,
+    empty, or unreadable. Skips rows with a missing / non-0x address.
+    """
+    if not os.path.exists(path):
+        return []
+    rows = []
+    try:
+        with open(path, newline="", encoding="utf-8") as f:
+            reader = csv.reader(f)
+            header = next(reader, None)
+            if not header:
+                return []
+            header = [h.strip() for h in header]
+            idx = {col: i for i, col in enumerate(header)}
+
+            def get(row, col):
+                i = idx.get(col)
+                return row[i].strip() if i is not None and i < len(row) else ""
+
+            for row in reader:
+                addr = get(row, "address")
+                if not addr.startswith("0x"):
+                    continue
+                try:
+                    score = int(float(get(row, "score") or 0))
+                except (ValueError, TypeError):
+                    score = 0
+                rows.append({
+                    "address":          addr,
+                    "score":            score,
+                    "priority":         get(row, "priority"),
+                    "alert_type":       get(row, "alert_type"),
+                    "source":           source_tag,
+                    "flag_rules":       get(row, "flag_rules"),
+                    "eth_in":           get(row, "eth_in"),
+                    "eth_retained":     get(row, "eth_retained"),
+                    "triggered_at":     get(row, "triggered_at"),
+                    "completed_at":     get(row, "completed_at"),
+                    "duration_seconds": get(row, "duration_seconds"),
+                    "etherscan_url":    get(row, "etherscan_url"),
+                })
+    except Exception as e:
+        app.logger.error(f"Error reading triage file {path}: {e}")
+    return rows
+
+
+@app.get("/api/triage")
+def api_triage():
+    manual_rows = _read_triage_file(TRIAGE_LOG, "manual")
+    auto_rows   = _read_triage_file(AUTO_TRIAGE, "auto")
+
+    # best[addr] = highest-scoring normalised row seen so far
+    # sources[addr] = set of source_tags that contained this address
+    best: dict    = {}
+    sources: dict = {}
+
+    for row in manual_rows + auto_rows:
+        addr = row["address"]
+        sources.setdefault(addr, set()).add(row["source"])
+
+        if addr not in best:
+            best[addr] = row
+        else:
+            existing = best[addr]
+            if row["score"] > existing["score"]:
+                best[addr] = row
+            elif row["score"] == existing["score"]:
+                # Tie-break: most recent completed_at wins (lexicographic on ISO timestamps)
+                if row["completed_at"] > existing["completed_at"]:
+                    best[addr] = row
+
+    # Build final list; set source='both' where the address appeared in both files
+    merged = []
+    for addr, row in best.items():
+        if len(sources[addr]) > 1:
+            row["source"] = "both"
+        merged.append(row)
+
+    merged.sort(key=lambda r: r["score"], reverse=True)
+    return jsonify(merged)
+
+
+@app.post("/api/investigate")
+def api_investigate():
+    data = request.get_json(silent=True) or {}
+    address = (data.get("address") or "").strip()
+    chain = (data.get("chain") or "ethereum").strip()
+    if not address:
+        return jsonify({"error": "address required"}), 400
+    if active_job_count() >= MAX_JOBS:
+        return jsonify({"error": "max 3 concurrent jobs — try again shortly"}), 429
+
+    cmd = [sys.executable, str(PROJECT_DIR / "wallet_investigator.py"), address, chain]
+    job_id = spawn_job(cmd, {"type": "investigate", "address": address, "chain": chain})
+    return jsonify({"job_id": job_id})
+
+
+@app.get("/api/investigate/stream/<job_id>")
+def api_investigate_stream(job_id: str):
+    if job_id not in jobs:
+        return jsonify({"error": "job not found"}), 404
+    # Cause 2 fix: stream_with_context keeps the Flask app context alive for
+    # the lifetime of the generator; Connection: keep-alive prevents proxies
+    # from closing the SSE connection prematurely.
+    return Response(
+        stream_with_context(sse_stream(job_id)),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@app.post("/api/trace")
+def api_trace():
+    data = request.get_json(silent=True) or {}
+    address = (data.get("address") or "").strip()
+    direction = (data.get("direction") or "forward").strip()
+    depth = str(data.get("depth") or 2)
+    min_eth = str(data.get("min_eth") or 0.1)
+    chain = (data.get("chain") or "ethereum").strip()
+    if not address:
+        return jsonify({"error": "address required"}), 400
+    if active_job_count() >= MAX_JOBS:
+        return jsonify({"error": "max 3 concurrent jobs — try again shortly"}), 429
+
+    cmd = [
+        sys.executable, str(PROJECT_DIR / "multi_hop_tracer.py"),
+        address, direction, depth, min_eth, chain,
+    ]
+    job_id = spawn_job(
+        cmd,
+        {"type": "trace", "address": address, "direction": direction,
+         "depth": depth, "min_eth": min_eth, "chain": chain},
+    )
+    return jsonify({"job_id": job_id})
+
+
+@app.get("/api/trace/stream/<job_id>")
+def api_trace_stream(job_id: str):
+    if job_id not in jobs:
+        return jsonify({"error": "job not found"}), 404
+    return Response(
+        stream_with_context(sse_stream(job_id)),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@app.get("/api/trace/result/<job_id>")
+def api_trace_result(job_id: str):
+    if job_id not in jobs:
+        return jsonify({"error": "job not found"}), 404
+    job = jobs[job_id]
+    address = job.get("address", "")
+    direction = job.get("direction", "forward")
+
+    short = f"{address[:8]}...{address[-4:]}" if len(address) > 12 else address
+    out_dir = PROJECT_DIR / short
+    edges = []
+    if out_dir.exists():
+        # Look for trace CSV matching direction
+        for candidate in sorted(out_dir.glob(f"trace_*_{direction}.csv")):
+            edges = read_csv_dicts(candidate)
+            break
+        if not edges:
+            for candidate in sorted(out_dir.glob("trace_*.csv")):
+                edges = read_csv_dicts(candidate)
+                break
+
+    return jsonify({"edges": edges, "status": job["status"], "address": address})
+
+
+@app.get("/api/investigate/files/<job_id>")
+def api_investigate_files(job_id: str):
+    """Return list of output files for a completed investigation."""
+    if job_id not in jobs:
+        return jsonify({"files": []}), 404
+    job = jobs[job_id]
+    address = job.get("address", "")
+    short = f"{address[:8]}...{address[-4:]}" if len(address) > 12 else address
+    out_dir = PROJECT_DIR / short
+    files = []
+    if out_dir.exists():
+        for f in sorted(out_dir.iterdir()):
+            if f.is_file():
+                files.append({"name": f.name, "path": str(f.relative_to(PROJECT_DIR)), "size": f.stat().st_size})
+    return jsonify({"files": files})
+
+
+@app.get("/api/status")
+def api_status():
+    monitor_running = False
+    try:
+        import psutil
+        for proc in psutil.process_iter(["cmdline"]):
+            if any("chain_monitor.py" in str(c) for c in (proc.info.get("cmdline") or [])):
+                monitor_running = True
+                break
+    except Exception:
+        pass
+
+    return jsonify({
+        "monitor_running": monitor_running,
+        "active_jobs": active_job_count(),
+        "alerts_exists": os.path.exists(ALERTS_CSV),
+        "triage_exists": os.path.exists(TRIAGE_LOG),
+    })
+
+
+# ── Serve built React app ────────────────────────────────────────────
+
+@app.get("/")
+@app.get("/<path:path>")
+def serve_spa(path=""):
+    dist = FRONTEND_DIST
+    target = dist / path
+    if path and target.exists() and target.is_file():
+        return send_from_directory(str(dist), path)
+    return send_from_directory(str(dist), "index.html")
+
+
+if __name__ == "__main__":
+    print(f"[dashboard] Project dir : {PROJECT_DIR}")
+    print(f"[dashboard] Alerts CSV  : {ALERTS_CSV} ({'found' if os.path.exists(ALERTS_CSV) else 'missing'})")
+    print(f"[dashboard] Triage log  : {TRIAGE_LOG} ({'found' if os.path.exists(TRIAGE_LOG) else 'missing'})")
+    print(f"[dashboard] Frontend    : {FRONTEND_DIST} ({'built' if (FRONTEND_DIST / 'index.html').exists() else 'NOT BUILT — run: cd frontend && npm install && npm run build'})")
+    print("[dashboard] Starting at http://localhost:5000")
+    app.run(host="0.0.0.0", port=5000, debug=False, threaded=True)

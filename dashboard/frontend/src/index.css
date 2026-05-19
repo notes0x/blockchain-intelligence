@@ -1,0 +1,54 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body, #root {
+    @apply h-full;
+    background-color: #0a0e1a;
+    color: #e2e8f0;
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #0f1524;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #1e2a4a;
+    border-radius: 3px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #2d3d5c;
+  }
+}
+
+@layer utilities {
+  .font-mono {
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  }
+  .text-glow-red {
+    text-shadow: 0 0 8px rgba(239, 68, 68, 0.6);
+  }
+  .text-glow-blue {
+    text-shadow: 0 0 8px rgba(59, 130, 246, 0.6);
+  }
+  .border-glow-red {
+    box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.3), 0 0 12px rgba(239, 68, 68, 0.1);
+  }
+  .border-glow-blue {
+    box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.3), 0 0 12px rgba(59, 130, 246, 0.1);
+  }
+}
+
+/* SSE terminal output */
+.terminal-line {
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
