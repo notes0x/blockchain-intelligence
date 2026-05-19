@@ -1,0 +1,2348 @@
+[+] MultiHopTracer connected to Etherscan. Block: 25,071,571
+  [SanctionsChecker] Cache fresh (2h old, 67 ETH addresses).
+
+============================================================
+  MULTI-HOP TRACE
+  Seed         : 0xF7cFFC27732a5C9c4E2D592F3E33435F8dDb019A
+  Chain        : ETHEREUM (ETH)
+  Direction    : backward
+  Max depth    : 2
+  Min ETH      : 0.1 ETH
+  Token tracing: ON (min $100)
+  Vol. limit   : nonce > 50,000
+  BFS rec. cap : 30,000 per tx type per hop (seed unlimited)
+============================================================
+
+  [Depth 0] 0xf7cffc2773...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 11 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_11.csv
+  Done. Total: 11 records.
+  [*] Fetching internal transactions...
+    Fetched 4 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_4.csv
+  Done. Total: 4 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 6 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_6.csv
+  Done. Total: 6 records.
+    [🔴 SPOOF] 'ĖTḨ'  sent=1 (0.02)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: sat1  out=157,340.65  in=157,340.65
+  [Depth 1] 0x62ace10c7f...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 42 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_42.csv
+  Done. Total: 42 records.
+  [*] Fetching internal transactions...
+    Fetched 13 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_13.csv
+  Done. Total: 13 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 33 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_33.csv
+  Done. Total: 33 records.
+    [🟡 SPOOF] 'Ε⊤Η'  sent=0 (0.00)  recv=2 (3.00)
+           → RECEIVER ONLY — likely dust/spam noise, not operator
+    [🔴 SPOOF] 'ĖTḨ'  sent=3 (17.40)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'EꓔH'  sent=1 (5.80)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: BOBO  out=5,250,857,060,175.60  in=5,250,857,060,175.60
+    [🪙] TOKEN: FLOOD  out=186,021.58  in=74,249.62
+    [🪙] TOKEN: RAIL  out=15,745.15  in=15,745.15
+    [🪙] TOKEN: sat1  out=655,441.66  in=655,441.66
+  [Depth 1] 0xafeecf2def...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 218 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_218.csv
+  Done. Total: 218 records.
+  [*] Fetching internal transactions...
+    Fetched 67 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_67.csv
+  Done. Total: 67 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 235 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_235.csv
+  Done. Total: 235 records.
+    [🔴 SPOOF] 'EꓔH'  sent=7 (10.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ERC20'  sent=1 (0.10)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁯U﻿S⁢D⁤Τ⁡⁢'  sent=1 (9,350.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: 777  out=10,880.39  in=10,880.39
+    [🪙] TOKEN: Apu  out=11,718,095.02  in=11,718,095.02
+    [🪙] TOKEN: BIAO  out=9,038,703.81  in=9,038,703.81
+    [🪙] TOKEN: BOBO  out=14,983,336,278,981.23  in=14,983,336,278,981.23
+    [🪙] TOKEN: BUDDY  out=1,052,579.16  in=1,052,579.16
+    [🪙] TOKEN: CAM  out=7,647,458,963.34  in=7,647,458,963.34
+    [🪙] TOKEN: CAR  out=16,022,007.67  in=16,022,007.67
+    [🪙] TOKEN: CHEEMS  out=2,774,523,131,443.49  in=2,774,523,131,443.49
+    [🪙] TOKEN: CHIBIELON  out=24,116,854.47  in=24,116,854.47
+    [🪙] TOKEN: COBSON  out=7,857,178.02  in=7,857,178.02
+    [🪙] TOKEN: DART  out=56,548,743.18  in=56,548,743.18
+    [🪙] TOKEN: DU  out=2,888,536.79  in=3,040,565.05
+    [🪙] TOKEN: ETHEREUM  out=1,133,797.04  in=1,133,797.04
+    [🪙] TOKEN: EXITPAD  out=749,434.06  in=749,434.06
+    [🪙] TOKEN: LIDUM  out=15,806,721.62  in=15,806,721.62
+    [🪙] TOKEN: MARS  out=1,947,779,103.79  in=1,947,779,103.79
+    [🪙] TOKEN: MLDSTR  out=22,743,082.15  in=45,486,164.30
+    [🪙] TOKEN: MUMU  out=14,572,878,421,777.21  in=14,572,878,421,777.21
+    [🪙] TOKEN: N  out=7,004,091.17  in=7,004,091.17
+    [🪙] TOKEN: PEP  out=21,970,606,800,557.05  in=21,970,606,800,557.05
+    [🪙] TOKEN: PUPPY  out=3,195,094.58  in=3,195,094.58
+    [🪙] TOKEN: Pepe  out=325.98  in=325.98
+    [🪙] TOKEN: QACE  out=829,526.65  in=495,841.24
+    [🪙] TOKEN: RSX6900  out=8,413,800,000,000.00  in=8,413,800,000,000.00
+    [🪙] TOKEN: SBET  out=26,477,451.66  in=26,477,451.66
+    [🪙] TOKEN: SPCX  out=13,614,837.90  in=13,614,837.90
+    [🪙] TOKEN: SSHIP  out=1,318,095.71  in=1,318,095.71
+    [🪙] TOKEN: TAX  out=582,000.00  in=19,400,000.00
+    [🪙] TOKEN: TECT  out=2,776,234.23  in=2,776,234.23
+    [🪙] TOKEN: USDT  out=63,712.53  in=81,220.06
+    [🪙] TOKEN: WIN  out=181,488.34  in=18,148,833.86
+    [🪙] TOKEN: inu  out=86,690,664,766,912.78  in=86,690,664,766,912.78
+    [🪙] TOKEN: wASH  out=25,432.63  in=508,652.57
+  [Depth 1] 0x6131b5fae1...  (defi: KyberSwap Router)
+  [Depth 2] 0x41ca3a1c07...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 75 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_75.csv
+  Done. Total: 75 records.
+  [*] Fetching internal transactions...
+    Fetched 12 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_12.csv
+  Done. Total: 12 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 42 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_42.csv
+  Done. Total: 42 records.
+    [🔴 SPOOF] 'ĖTḨ'  sent=4 (4.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'EꓔH'  sent=2 (2.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ƐТН'  sent=1 (2.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Ε⊤Η'  sent=1 (1.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: sato  out=612,672.75  in=612,672.75
+    [🪙] TOKEN: vita  out=51,460.73  in=51,460.73
+  [Depth 2] 0xbb8f60d899...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 62 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_62.csv
+  Done. Total: 62 records.
+  [*] Fetching internal transactions...
+    Fetched 9 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_9.csv
+  Done. Total: 9 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 45 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_45.csv
+  Done. Total: 45 records.
+    [🔴 SPOOF] 'Ε⊤Η'  sent=2 (3.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ĖTḨ'  sent=2 (2.50)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🟡 SPOOF] 'ƐТН'  sent=0 (0.00)  recv=1 (6.20)
+           → RECEIVER ONLY — likely dust/spam noise, not operator
+    [🪙] TOKEN: BIO  out=640,165.39  in=0.00
+    [🪙] TOKEN: USDT  out=6,003.17  in=6,003.17
+    [🪙] TOKEN: VITA  out=46,518.15  in=55,363.51
+    [🪙] TOKEN: sato  out=244,151.40  in=244,151.40
+  [Depth 2] 0xd2ea199c6b...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 709 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_709.csv
+  Done. Total: 709 records.
+  [*] Fetching internal transactions...
+    Fetched 205 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_205.csv
+  Done. Total: 205 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 453 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_453.csv
+  Done. Total: 453 records.
+    [🔴 SPOOF] 'EꓔH'  sent=7 (5.20)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ĖTḨ'  sent=4 (3.10)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Ε⊤Η'  sent=2 (0.06)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ƐТН'  sent=2 (2.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN:   out=192,750.39  in=192,750.39
+    [🪙] TOKEN: 10T  out=30,725,718.30  in=30,725,718.30
+    [🪙] TOKEN: 8647  out=8,280,659,865.10  in=8,280,659,865.10
+    [🪙] TOKEN: AAPL  out=3,336,412.25  in=3,336,412.25
+    [🪙] TOKEN: AGI  out=15,410,559.41  in=15,410,559.41
+    [🪙] TOKEN: AI  out=55,403.05  in=55,403.05
+    [🪙] TOKEN: ANIMALS  out=14,509,080.24  in=14,509,080.24
+    [🪙] TOKEN: ASSET  out=39,325.97  in=39,325.97
+    [🪙] TOKEN: ASTEROID  out=10,233,212,768,774.44  in=10,233,212,768,774.44
+    [🪙] TOKEN: BAG  out=284,480.15  in=1,236,870.22
+    [🪙] TOKEN: BIAO  out=967,121,871.55  in=967,121,871.55
+    [🪙] TOKEN: BOBO  out=1,906,987,051,962.76  in=1,906,987,051,962.76
+    [🪙] TOKEN: BWOJAK  out=34,722.01  in=34,722.01
+    [🪙] TOKEN: BadAni  out=67,734,921.10  in=67,734,921.10
+    [🪙] TOKEN: CHADLON  out=32,148,192.81  in=32,148,192.81
+    [🪙] TOKEN: CLERDENT  out=24,595,582.80  in=27,929,768.09
+    [🪙] TOKEN: CODEY  out=11,881,197.19  in=11,881,197.19
+    [🪙] TOKEN: CRAYONIFY  out=13,633,823.51  in=13,633,823.51
+    [🪙] TOKEN: CRAZYBUSTER  out=5,815,352.99  in=5,815,352.99
+    [🪙] TOKEN: DUDU  out=531,486,706.88  in=10,629,734,137.60
+    [🪙] TOKEN: DUMACRATS  out=1,727,679.54  in=1,727,679.54
+    [🪙] TOKEN: Dumacrats  out=19,086,152.03  in=19,086,152.03
+    [🪙] TOKEN: E  out=34,693,099.49  in=6,452,712,600.47
+    [🪙] TOKEN: EAG  out=52,665,079.74  in=52,665,079.74
+    [🪙] TOKEN: ECITY  out=1,356,064,478.03  in=3,099,575,949.79
+    [🪙] TOKEN: EDOGE  out=15,786,085.92  in=15,786,085.92
+    [🪙] TOKEN: EGG  out=4,856,404.19  in=4,948,509.44
+    [🪙] TOKEN: FAN  out=2,498.65  in=83,288.40
+    [🪙] TOKEN: Falcon  out=34,909.13  in=34,909.13
+    [🪙] TOKEN: GALACTICA  out=1,267,216,322.10  in=5,509,636,183.03
+    [🪙] TOKEN: GLIM  out=29,500,280.94  in=29,500,280.94
+    [🪙] TOKEN: GOBLIN  out=539,398.08  in=539,398.08
+    [🪙] TOKEN: GORKLON  out=1,016,583.68  in=1,016,583.68
+    [🪙] TOKEN: GUSTAF  out=14,152,905.76  in=14,152,905.76
+    [🪙] TOKEN: Glim  out=68,939,877.00  in=68,939,877.00
+    [🪙] TOKEN: Goblin  out=497,863,911.00  in=6,223,298,887.55
+    [🪙] TOKEN: Hantavirus  out=12,440,336.83  in=12,440,336.83
+    [🪙] TOKEN: Hoppy  out=18,244,345.32  in=18,244,345.32
+    [🪙] TOKEN: ID  out=17,558,301.34  in=17,558,301.34
+    [🪙] TOKEN: IDB  out=21,087,280.99  in=21,087,280.99
+    [🪙] TOKEN: ISS  out=5,033,917.98  in=5,033,917.98
+    [🪙] TOKEN: JUAN  out=2,797,032,750.35  in=2,883,538,917.88
+    [🪙] TOKEN: JUSTIN  out=944,529.77  in=944,529.77
+    [🪙] TOKEN: LILCENT  out=22,328,247.68  in=22,328,247.68
+    [🪙] TOKEN: LORD  out=875.00  in=1,130.79
+    [🪙] TOKEN: MAPA  out=22,774,838,703.17  in=22,774,838,703.17
+    [🪙] TOKEN: MARS  out=7,622,242.74  in=7,622,242.74
+    [🪙] TOKEN: MAXXING  out=20,619,622.42  in=20,619,622.42
+    [🪙] TOKEN: MILADY  out=31,542,589.15  in=31,542,589.15
+    [🪙] TOKEN: MIQ  out=18,855.59  in=18,855.59
+    [🪙] TOKEN: MOGG  out=1,007,503.19  in=1,007,503.19
+    [🪙] TOKEN: MOGMAN  out=24,560,047.25  in=24,560,047.25
+    [🪙] TOKEN: MONKE  out=1,091,389.32  in=1,091,389.32
+    [🪙] TOKEN: MUSK  out=17,125,485.35  in=17,125,485.35
+    [🪙] TOKEN: Mr.Bigglesworth  out=28,294,630.21  in=28,294,630.21
+    [🪙] TOKEN: NIB  out=3,338,437,262.83  in=3,338,437,262.83
+    [🪙] TOKEN: NICE  out=2,455,213,262.88  in=10,674,840,273.39
+    [🪙] TOKEN: OPTIMA  out=7,697,723,194.71  in=7,697,723,194.71
+    [🪙] TOKEN: PARA  out=26,481.07  in=26,481.07
+    [🪙] TOKEN: PEELY  out=980,551.29  in=980,551.29
+    [🪙] TOKEN: PEEPO  out=3,053,534,343,547.94  in=3,053,534,343,547.94
+    [🪙] TOKEN: PNKPAD  out=7,833,996.02  in=7,833,996.02
+    [🪙] TOKEN: POU  out=18,291,174.69  in=18,291,174.69
+    [🪙] TOKEN: PUPPY  out=10,025,535.09  in=10,025,535.09
+    [🪙] TOKEN: Perpect  out=321,084.36  in=1,284,337.46
+    [🪙] TOKEN: RISE  out=9,292,881.13  in=9,292,881.13
+    [🪙] TOKEN: ROT  out=9,643,500.78  in=9,643,500.78
+    [🪙] TOKEN: Ryder  out=1,484,912,860.06  in=6,416,411,592.59
+    [🪙] TOKEN: SATOSTR  out=55,665.92  in=1,855,530.63
+    [🪙] TOKEN: SNT  out=172,500.99  in=172,500.99
+    [🪙] TOKEN: SPCX  out=44,275,243.91  in=6,448,819,052.39
+    [🪙] TOKEN: STWRS  out=8,304,895,089,527.17  in=8,304,895,089,527.17
+    [🪙] TOKEN: SpaceXAI  out=25,429,171.04  in=25,429,171.04
+    [🪙] TOKEN: Spirit  out=9,187,066.42  in=9,187,066.42
+    [🪙] TOKEN: Tortellini  out=25,529,623.22  in=25,529,623.22
+    [🪙] TOKEN: UNC  out=28,580,037.68  in=28,580,037.68
+    [🪙] TOKEN: UPEGSTR  out=121,545.55  in=1,215,455.49
+    [🪙] TOKEN: Vitalik  out=16,039,542.53  in=16,039,542.53
+    [🪙] TOKEN: WINNING  out=4,489,982.28  in=4,489,982.28
+    [🪙] TOKEN: WISH  out=7,135,525.04  in=7,511,078.99
+    [🪙] TOKEN: Wish  out=15,647,704.55  in=15,647,704.55
+    [🪙] TOKEN: X  out=62,775,299.41  in=62,775,299.41
+    [🪙] TOKEN: XBusiness  out=1,431,496,158.07  in=5,725,984,632.29
+    [🪙] TOKEN: aliens.gov  out=483,032.96  in=483,032.96
+    [🪙] TOKEN: ewon  out=15,138,823.85  in=15,138,823.85
+    [🪙] TOKEN: l20p  out=58,656.10  in=58,656.10
+    [🪙] TOKEN: mPEG  out=11,146,535.69  in=11,146,535.69
+    [🪙] TOKEN: sat1  out=54,527.61  in=54,527.61
+    [🪙] TOKEN: uCANVA  out=2,947,547.90  in=2,947,547.90
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x4313c378cc91ea583c91387b9216e2c03096b27f
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 2] 0x4313c378cc...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xe7351fd770a37282b91d153ee690b63579d6dd7f
+         (normal=10,000  internal=10,000  erc20=90)
+  [Depth 2] 0xe7351fd770...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x000000000004444c5dc75cb358380d2e3de08a90
+         (normal=2,245  internal=10,000  erc20=10,000)
+  [Depth 2] 0x0000000000...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xae90e6e5c4c3e70aed104cf9c7ce93b24577b29a
+         (normal=5,887  internal=7,625  erc20=10,000)
+  [Depth 2] 0xae90e6e5c4...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x00000011f84b9aa48e5f8aa8b9897600006289be
+         (normal=10,000  internal=10,000  erc20=7)
+  [Depth 2] 0x00000011f8...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0x80187e1397...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+    Fetched 2 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_2.csv
+  Done. Total: 2 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 5,752 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_5752.csv
+  Done. Total: 5,752 records.
+    [🪙] TOKEN: BOBO  out=201,844,843,288.10  in=3,340,137,681,307,492.00
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x53fdca91fd33b9131b5ceade42a3edbd9b38edff
+         (normal=594  internal=0  erc20=10,000)
+  [Depth 2] 0x53fdca91fd...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xd8da6bf26964af9d7eed9e03e53415d37aa96045
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 2] 0xd8da6bf269...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x4c82d1fbfe28c977cbb58d8c7ff8fcf9f70a2cca
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 2] 0x4c82d1fbfe...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0xf70da97812...  (bridge: Relay Solver)
+  [Depth 2] 0xd736b80f25...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 798 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_798.csv
+  Done. Total: 798 records.
+  [*] Fetching internal transactions...
+    Fetched 40 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_40.csv
+  Done. Total: 40 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 671 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_671.csv
+  Done. Total: 671 records.
+    [🔴 SPOOF] 'ЕTН'  sent=9 (174.15)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ЕТH'  sent=5 (97.44)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ЕТН...'  sent=20 (1,384.55)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'EТH'  sent=4 (301.80)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ЕTH'  sent=13 (462.95)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'USDС'  sent=2 (99,900.02)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁣U⁣⁣S⁣⁣DC'  sent=1 (50,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ՍSDТ'  sent=1 (8,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] '⁢U⁢S⁢D⁤С⁤'  sent=1 (50,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Е⁤T⁣Н'  sent=1 (0.77)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Е‏T⁤Н'  sent=2 (7.22)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'Е᠎T᠎Н'  sent=2 (0.52)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ET⁣H'  sent=1 (10.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'EꓔH'  sent=29 (131.47)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: DOLO  out=130,772.23  in=0.00
+    [🪙] TOKEN: NKP  out=32,685.01  in=653,700.24
+    [🪙] TOKEN: USD1  out=21,916.68  in=78,272.57
+    [🪙] TOKEN: USDC  out=1,083,359.77  in=890,829.39
+    [🪙] TOKEN: USDT  out=202,874.89  in=204,242.25
+  [Depth 2] 0x5fb314383b...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 122 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_122.csv
+  Done. Total: 122 records.
+  [*] Fetching internal transactions...
+    Fetched 32 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_32.csv
+  Done. Total: 32 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 174 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_174.csv
+  Done. Total: 174 records.
+    [🔴 SPOOF] 'ERC20'  sent=2 (8.92)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'EꓔH'  sent=6 (1.91)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'ꓴꓢꓓС'  sent=2 (2,000.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🪙] TOKEN: BAD  out=4,671.73  in=93,434.55
+    [🪙] TOKEN: BTBT  out=64,600.49  in=64,600.49
+    [🪙] TOKEN: CAPTAIN  out=60,953,824.63  in=60,953,824.63
+    [🪙] TOKEN: CETH  out=21,976,320.61  in=21,976,320.61
+    [🪙] TOKEN: DEPLOY  out=15,750.19  in=393,754.86
+    [🪙] TOKEN: DOK  out=2,000,000.00  in=2,000,000.00
+    [🪙] TOKEN: ETHM  out=7,393,927.31  in=7,393,927.31
+    [🪙] TOKEN: ETS  out=66,716.46  in=66,716.46
+    [🪙] TOKEN: FRAME  out=488,878.87  in=16,295,962.28
+    [🪙] TOKEN: KAORI  out=17,806,760.26  in=17,806,760.26
+    [🪙] TOKEN: KOKORO  out=3,176,240,544.33  in=3,176,240,544.33
+    [🪙] TOKEN: Kokoro  out=1,635,453,180.57  in=1,635,453,180.57
+    [🪙] TOKEN: MATH  out=29,295,738,429.99  in=29,295,738,429.99
+    [🪙] TOKEN: MCPAX  out=579,327.62  in=11,586,552.48
+    [🪙] TOKEN: MTA  out=30,881,881.12  in=30,881,881.12
+    [🪙] TOKEN: REGEN  out=3,652,228,637.14  in=3,652,228,637.14
+    [🪙] TOKEN: SBET  out=55,902,177.97  in=55,902,177.97
+    [🪙] TOKEN: U5DC  out=2,000.00  in=0.00
+    [🪙] TOKEN: UNO  out=2,657,383,994.50  in=2,657,383,994.50
+    [🪙] TOKEN: USDC  out=27,000.00  in=22,000.00
+    [🪙] TOKEN: USDT  out=9,210.26  in=5,710.00
+    [🪙] TOKEN: VIRTUALCAM  out=3,096,913,127.79  in=3,096,913,127.79
+    [🪙] TOKEN: WYNN  out=9,248,913.79  in=9,248,913.79
+    [!!] UNKNOWN HIGH-VOLUME WALLET logged for review: 0x3bdb03ad7363152dfbc185ee23ebc93f0cf93fd1
+  [Depth 2] 0x3bdb03ad73...  (high_volume_infrastructure: High-volume (77,580 outgoing txs))
+  [!!] Etherscan server error on attempt 1/5 — retrying in 5s...
+    [!!] Volume check failed for 0x963737c550: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')) — proceeding
+  [Depth 2] 0x963737c550...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 10,000 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_10000.csv
+    Fetched 19,999 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_19999.csv
+    Fetched 29,997 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_29997.csv
+    Fetched 39,996 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_39996.csv
+  [!!] Record limit (30,000) reached — stopping fetch. Use wallet_investigator.py for full data.
+  [*] Fetching internal transactions...
+    Fetched 8 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_8.csv
+  Done. Total: 8 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 1,725 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1725.csv
+  Done. Total: 1,725 records.
+    [🔴 SPOOF] 'ΕΤH'  sent=2 (0.17)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🟡 SPOOF] 'ЕТН'  sent=0 (0.00)  recv=1 (107.87)
+           → RECEIVER ONLY — likely dust/spam noise, not operator
+    [🔴 SPOOF] 'ET H'  sent=1 (0.12)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🔴 SPOOF] 'EТН'  sent=16 (438.49)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [🟡 SPOOF] 'BΝB'  sent=0 (0.00)  recv=1 (3.24)
+           → RECEIVER ONLY — likely dust/spam noise, not operator
+    [🟡 SPOOF] '以太AI'  sent=0 (0.00)  recv=1 (5.00)
+           → RECEIVER ONLY — likely dust/spam noise, not operator
+    [🟡 SPOOF] '以太人生'  sent=0 (0.00)  recv=1 (5.00)
+           → RECEIVER ONLY — likely dust/spam noise, not operator
+    [🟠 SPOOF] 'EṬH'  sent=7 (9.12)  recv=2 (35.09)
+           → BOTH DIRECTIONS — examine individually
+    [🪙] TOKEN: APM  out=5,267.00  in=33,632.37
+    [🪙] TOKEN: AUC  out=23,000.00  in=35,318.11
+    [🪙] TOKEN: AUTO  out=1,573,155.97  in=4,237,023.84
+    [🪙] TOKEN: BDP  out=1,428,061.00  in=1,651,909.69
+    [🪙] TOKEN: BEST  out=210.79  in=304.62
+    [🪙] TOKEN: BIST  out=11,697.00  in=30,893.91
+    [🪙] TOKEN: BIT  out=1,277,846.12  in=2,358,468.96
+    [🪙] TOKEN: BTNYX  out=642.00  in=10,499.57
+    [🪙] TOKEN: BTRST  out=110.83  in=117.48
+    [🪙] TOKEN: BZRX  out=5,470.83  in=5,470.83
+    [🪙] TOKEN: CL  out=507.00  in=576,138.49
+    [🪙] TOKEN: COCOS  out=241.52  in=241.52
+    [🪙] TOKEN: CTR  out=31,970.18  in=229,303.31
+    [🪙] TOKEN: DAI  out=20,000.00  in=20,000.00
+    [🪙] TOKEN: DDF  out=1,381.59  in=5,480.96
+    [🪙] TOKEN: DRGN  out=7,926.00  in=8,522.45
+    [🪙] TOKEN: DRT  out=308,986.00  in=7,853,751.86
+    [🪙] TOKEN: ELEC  out=249,362.00  in=253,578.46
+    [🪙] TOKEN: ETH  out=1,973.34  in=0.00
+    [🪙] TOKEN: EVN  out=108.65  in=599,003.98
+    [🪙] TOKEN: EXM  out=2,670.00  in=6,479.28
+    [🪙] TOKEN: FDZ  out=4,218,920.33  in=6,057,418.57
+    [🪙] TOKEN: FRONT  out=7,281.49  in=7,353.64
+    [🪙] TOKEN: FTX  out=6,203.00  in=178,246.41
+    [🪙] TOKEN: FXT  out=69,850.00  in=11,703,914.84
+    [🪙] TOKEN: GHST  out=134.08  in=198.44
+    [🪙] TOKEN: GT  out=116.93  in=455.02
+    [🪙] TOKEN: HIT  out=369,270.75  in=369,270.75
+    [🪙] TOKEN: IDRT  out=61,517,306.54  in=61,654,168.06
+    [🪙] TOKEN: IHT  out=497,786.00  in=792,174.19
+    [🪙] TOKEN: IPL  out=760,110.00  in=764,706.22
+    [🪙] TOKEN: IXT  out=7,373.16  in=1,120,707.31
+    [🪙] TOKEN: KIN  out=91,600,303.80  in=91,600,303.80
+    [🪙] TOKEN: KIND  out=619,624.00  in=2,563,369.04
+    [🪙] TOKEN: LA  out=3,216.33  in=9,864.12
+    [🪙] TOKEN: LAMB  out=85,924.73  in=97,968.64
+    [🪙] TOKEN: LEO  out=1,721.71  in=2,093.07
+    [🪙] TOKEN: LIFE  out=1,843,900.00  in=2,499,000.00
+    [🪙] TOKEN: LINA  out=33,066.57  in=33,801.05
+    [🪙] TOKEN: LNC  out=9,930.00  in=47,056.33
+    [🪙] TOKEN: LUN  out=8,596.35  in=10,476.03
+    [🪙] TOKEN: MAHA  out=159.87  in=319.74
+    [🪙] TOKEN: MO  out=1,603.38  in=1,911.35
+    [🪙] TOKEN: MTC  out=313.24  in=592,357.17
+    [🪙] TOKEN: OAX  out=576.90  in=840.34
+    [🪙] TOKEN: OCEAN  out=5,409.58  in=5,685.96
+    [🪙] TOKEN: OCN  out=1,570,922.36  in=1,831,399.77
+    [🪙] TOKEN: OGN  out=949.94  in=1,074.95
+    [🪙] TOKEN: OM  out=12,838.05  in=12,913.10
+    [🪙] TOKEN: OPT  out=1,067,300.00  in=8,058,541.39
+    [🪙] TOKEN: OXT  out=1,196.41  in=1,235.15
+    [🪙] TOKEN: PAN  out=3,314.85  in=3,368.85
+    [🪙] TOKEN: PNT  out=1,018.05  in=1,916.41
+    [🪙] TOKEN: POND  out=7,504.75  in=7,809.24
+    [🪙] TOKEN: PROS  out=219.17  in=219.17
+    [🪙] TOKEN: PTOY  out=269,545.64  in=276,376.32
+    [🪙] TOKEN: PUNDIX  out=1,119.80  in=1,252.47
+    [🪙] TOKEN: REVV  out=22,113.50  in=23,192.25
+    [🪙] TOKEN: REX  out=4,366.00  in=82,573.68
+    [🪙] TOKEN: ROOBEE  out=138,249.10  in=178,187.05
+    [🪙] TOKEN: Rewards Token From https://axpool.site  out=241.00  in=0.00
+    [🪙] TOKEN: SAN  out=1,000.00  in=5,772.82
+    [🪙] TOKEN: SATT  out=31,146,771.33  in=53,157,001.90
+    [🪙] TOKEN: SCC  out=2,340,100.00  in=7,417,948.34
+    [🪙] TOKEN: SNGLS  out=3,812,476.00  in=3,818,281.00
+    [🪙] TOKEN: SNT  out=4,095.41  in=4,207.29
+    [🪙] TOKEN: STAR  out=30,921.98  in=147,690.58
+    [🪙] TOKEN: STC  out=842,177.12  in=933,882.70
+    [🪙] TOKEN: STPT  out=2,767.95  in=2,767.95
+    [🪙] TOKEN: STQ  out=3,342,000.00  in=150,516,443.64
+    [🪙] TOKEN: SUPERBID  out=312.05  in=4,992.61
+    [🪙] TOKEN: SVD  out=7,313,500.00  in=18,419,202.44
+    [🪙] TOKEN: SXP  out=3,292.76  in=3,292.76
+    [🪙] TOKEN: THETA  out=1,000.00  in=1,000.00
+    [🪙] TOKEN: TIX  out=264.11  in=3,023,743.73
+    [🪙] TOKEN: TORN  out=344.86  in=344.86
+    [🪙] TOKEN: TVK  out=11,236.90  in=11,236.90
+    [🪙] TOKEN: USDC  out=1,000,232.38  in=1,000,232.97
+    [🪙] TOKEN: USDT  out=2,789.72  in=2,789.82
+    [🪙] TOKEN: UTK  out=4,432.70  in=4,492.45
+    [🪙] TOKEN: UTNP  out=226,287.83  in=778,753.87
+    [🪙] TOKEN: UZDT  out=8,480,191,960,000.00  in=0.00
+    [🪙] TOKEN: WILD  out=2,039.00  in=586,475.61
+    [🪙] TOKEN: WINGS  out=175,804.50  in=252,599.02
+    [🪙] TOKEN: WOZX  out=1,153.96  in=4,486.08
+    [🪙] TOKEN: WSM  out=98,783.00  in=153,700.00
+    [🪙] TOKEN: Wrapped Ethereum  out=1,000.00  in=0.00
+    [🪙] TOKEN: XCON  out=88,315.70  in=1,308,755.79
+    [🪙] TOKEN: ZSC  out=851,030.00  in=887,659.74
+    [!!] UNKNOWN HIGH-VOLUME WALLET logged for review: 0x5babe600b9fcd5fb7b66c0611bf4896d967b23a1
+  [Depth 2] 0x5babe600b9...  (high_volume_infrastructure: High-volume (920,240 outgoing txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 2] 0x5c7bcd6e7d...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x207e1074858a7e78f17002075739ed2745dbaece
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 2] 0x207e107485...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0x1111111254...  (defi: 1inch Router V6)
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x3a10dc1a145da500d5fba38b9ec49c8ff11a981f
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 2] 0x3a10dc1a14...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x041248594a21b5f80ac58e5e688904c1e71dd4df
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 2] 0x041248594a...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xfec5db3e0b274a32ddfe2339997fbb6c21724883
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 2] 0xfec5db3e0b...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xf827725498e6fcf62d331566965f5254bcda081f
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 2] 0xf827725498...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xc7bbec68d12a0d1830360f8ec58fa599ba1b0e9b
+         (normal=58  internal=1  erc20=10,000)
+  [Depth 2] 0xc7bbec68d1...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x38b6088849e98115315bad2786f6490474158c33
+         (normal=2,117  internal=10,000  erc20=10,000)
+  [Depth 2] 0x38b6088849...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x6e4141d33021b52c91c28608403db4a0ffb50ec6
+         (normal=44  internal=10,000  erc20=10,000)
+  [Depth 2] 0x6e4141d330...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [>>] High combined volume (10,006 txs across all types) but nonce=0 — proceeding with caution
+  [Depth 2] 0x11bf2e0d39...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 6 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_6.csv
+  Done. Total: 6 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 10,000 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_10000.csv
+    Fetched 19,214 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_19214.csv
+    Fetched 29,203 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_29203.csv
+    Fetched 39,189 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_39189.csv
+  [!!] Record limit (30,000) reached — stopping fetch. Use wallet_investigator.py for full data.
+    [🪙] TOKEN: AICC  out=2,677,500.00  in=0.00
+    [!!] Volume check failed for 0xa8a6ac7e82: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')) — proceeding
+  [Depth 2] 0xa8a6ac7e82...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 251 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_251.csv
+  Done. Total: 251 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 10,000 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_10000.csv
+    Fetched 19,799 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_19799.csv
+    Fetched 29,601 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_29601.csv
+    Fetched 39,403 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_39403.csv
+  [!!] Record limit (30,000) reached — stopping fetch. Use wallet_investigator.py for full data.
+    [🔴 SPOOF] 'ERC20'  sent=21 (0.00)  recv=0 (0.00)
+           → ACTIVE SENDER — wallet distributed fake tokens to victims
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x467bce7e1dc1f1d421bfda3ae84b00b043b51161
+         (normal=655  internal=0  erc20=10,000)
+  [Depth 2] 0x467bce7e1d...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x142197e542380737024d122b291d17478d1f81d0
+         (normal=2,235  internal=0  erc20=10,000)
+  [Depth 2] 0x142197e542...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0x66a9893cc0...  (defi: Uniswap Universal Router V4)
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x3fc29836e84e471a053d2d9e80494a867d670ead
+         (normal=10,000  internal=1  erc20=10,000)
+  [Depth 2] 0x3fc29836e8...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x3b0aa7d38bf3c103bf02d1de2e37568cbed3d6e8
+         (normal=6  internal=10,000  erc20=10,000)
+  [Depth 2] 0x3b0aa7d38b...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x660b045699ecc049036c0db165bcb99fc22a2d51
+         (normal=1,089  internal=0  erc20=10,000)
+  [Depth 2] 0x660b045699...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x2088933e4242cc7020fb8fb18481c7d22f3e8a55
+         (normal=1,562  internal=0  erc20=10,000)
+  [Depth 2] 0x2088933e42...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x4add9ee147deb9452da4726d21b4885896081c1d
+         (normal=1,383  internal=0  erc20=10,000)
+  [Depth 2] 0x4add9ee147...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x161a4682a69a0cf35713268f1348a068d745a5d2
+         (normal=1,277  internal=0  erc20=10,000)
+  [Depth 2] 0x161a4682a6...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x70fffd5ab47c36db7c85f771068497033d5523fd
+         (normal=1,042  internal=0  erc20=10,000)
+  [Depth 2] 0x70fffd5ab4...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xf8fb55139b9acac7bb72e3d6de9ab412e01d2528
+         (normal=1,061  internal=0  erc20=10,000)
+  [Depth 2] 0xf8fb55139b...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x111bb5c4157f3ec5f1967e57025ea84a924efe07
+         (normal=1,063  internal=0  erc20=10,000)
+  [Depth 2] 0x111bb5c415...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x7f97f3d313d336714a5ed43ed636d5507fef6165
+         (normal=2,783  internal=1  erc20=10,000)
+  [Depth 2] 0x7f97f3d313...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x6f9fe88ce51936bdf7701bf23d7d479dbb05d44a
+         (normal=966  internal=1  erc20=10,000)
+  [Depth 2] 0x6f9fe88ce5...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x53bd4713a1dfac2d0d9d74a49c01c2d4e3c3672c
+         (normal=712  internal=0  erc20=10,000)
+  [Depth 2] 0x53bd4713a1...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x51e5315e62460e4fe50d80dea05765747f88f51c
+         (normal=895  internal=0  erc20=10,000)
+  [Depth 2] 0x51e5315e62...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x0f49943d89e7417522107f6e824c30aad487e6c0
+         (normal=1,211  internal=0  erc20=10,000)
+  [Depth 2] 0x0f49943d89...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x3416cf6c708da44db2624d63ea0aaef7113527c6
+         (normal=108  internal=1  erc20=10,000)
+  [Depth 2] 0x3416cf6c70...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xd1071163ea0670b011d7456c10a9456e5528b4e6
+         (normal=666  internal=0  erc20=10,000)
+  [Depth 2] 0xd1071163ea...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x1fb5eaa93251fd014773dc66dd740bdb2637379d
+         (normal=241  internal=0  erc20=10,000)
+  [Depth 2] 0x1fb5eaa932...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0x149f11896f...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 4 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_4.csv
+  Done. Total: 4 records.
+  [*] Fetching internal transactions...
+    Fetched 3 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_3.csv
+  Done. Total: 3 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 20 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_20.csv
+  Done. Total: 20 records.
+    [🪙] TOKEN: USDT  out=0.00  in=0.00
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xb9d514814c1780c235e4b973d16210d917e32926
+         (normal=2,307  internal=2  erc20=10,000)
+  [Depth 2] 0xb9d514814c...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xc38e4e6a15593f908255214653d3d947ca1c2338
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 2] 0xc38e4e6a15...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xb162e8129a5db70ded28c2f2cc38facde8257522
+         (normal=432  internal=0  erc20=10,000)
+  [Depth 2] 0xb162e8129a...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xbaf8e479dda4066240409b11dda86cb4041f05e3
+         (normal=457  internal=0  erc20=10,000)
+  [Depth 2] 0xbaf8e479dd...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xdc5cb57711ac6ea18bc9e07404a3fa2a9b4913e9
+         (normal=1,354  internal=0  erc20=10,000)
+  [Depth 2] 0xdc5cb57711...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xa62c5ef5dc67b6b38b3d14c79efca2c27eca8518
+         (normal=1,337  internal=0  erc20=10,000)
+  [Depth 2] 0xa62c5ef5dc...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xed1a16253f77db8b21e4b73a3cc196d54259bc43
+         (normal=895  internal=1  erc20=10,000)
+  [Depth 2] 0xed1a16253f...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x6acbeeac8590eb7b22c295bc68974f9366a83edf
+         (normal=339  internal=0  erc20=10,000)
+  [Depth 2] 0x6acbeeac85...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xad6cea45f98444a922a2b4fe96b8c90f0862d2f4
+         (normal=177  internal=10,000  erc20=10,000)
+  [Depth 2] 0xad6cea45f9...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xdd0d0781fd0045ccb8c4f56ab4229a37f8e86e42
+         (normal=1,532  internal=0  erc20=10,000)
+  [Depth 2] 0xdd0d0781fd...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0x149617a7c9...  (wallet)
+  [*] Fetching normal transactions from block 0...
+    Fetched 2 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_2.csv
+  Done. Total: 2 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 2 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_2.csv
+  Done. Total: 2 records.
+    [🪙] TOKEN: USDT  out=0.01  in=0.01
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x0ed868c5410794c9100414eacb8454f3f019c279
+         (normal=1,111  internal=1  erc20=10,000)
+  [Depth 2] 0x0ed868c541...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xcba360df45bbb3ddd97da98d4b26fc860ebc2d32
+         (normal=682  internal=0  erc20=10,000)
+  [Depth 2] 0xcba360df45...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xfffc1fd463d953422ef7b3e4f39ac8fcb6a93825
+         (normal=1,181  internal=0  erc20=10,000)
+  [Depth 2] 0xfffc1fd463...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [!!] Etherscan server error on attempt 1/5 — retrying in 5s...
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x1c9b1717181f12b26a2b1b9d93d41e3085df54ed
+         (normal=911  internal=0  erc20=10,000)
+  [Depth 2] 0x1c9b171718...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x86863490f091864b224f431cbef28d428b7ad32f
+         (normal=1,297  internal=0  erc20=10,000)
+  [Depth 2] 0x86863490f0...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xcdb9f907bd8828be9643b39cd4638d362fd6e9c4
+         (normal=2,329  internal=1  erc20=10,000)
+  [Depth 2] 0xcdb9f907bd...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x52f771fe43bbfce63f5193cb116e98392c78edd3
+         (normal=1,846  internal=0  erc20=10,000)
+  [Depth 2] 0x52f771fe43...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x7c1dade9b4774d941cf0f01a4b9b1694046de148
+         (normal=173  internal=1  erc20=10,000)
+  [Depth 2] 0x7c1dade9b4...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x9347e04ea939b15f5965dd1adb5e496423d21956
+         (normal=1,408  internal=0  erc20=10,000)
+  [Depth 2] 0x9347e04ea9...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x84bbc67b11881fdaffb4f0ca10a3a07300a151a6
+         (normal=2,038  internal=0  erc20=10,000)
+  [Depth 2] 0x84bbc67b11...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x7f3ba3f18f1378fbd8efa0a20bfe7016e2efd266
+         (normal=1,290  internal=0  erc20=10,000)
+  [Depth 2] 0x7f3ba3f18f...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xc477032db5ccbea767fa74ab76556ba15a06de5b
+         (normal=1,084  internal=6,284  erc20=10,000)
+  [Depth 2] 0xc477032db5...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x9a9fb1d7b263939ef7de83d5f69956b111f9a706
+         (normal=1  internal=1  erc20=10,000)
+  [Depth 2] 0x9a9fb1d7b2...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x83819bf7e906bcf57e9f5b20453a2eff43f3845c
+         (normal=3,037  internal=1  erc20=10,000)
+  [Depth 2] 0x83819bf7e9...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x522a8f36e23fe1c5018e28764fea161c5f951cad
+         (normal=1,615  internal=0  erc20=10,000)
+  [Depth 2] 0x522a8f36e2...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0x86efc60b9d...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 501 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_501.csv
+  Done. Total: 501 records.
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x51c9a7324ced2d8c783c44eecafb00c1518ad849
+         (normal=1  internal=1  erc20=10,000)
+  [Depth 2] 0x51c9a7324c...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x1160710fb610b4c75626f7b518a7455e0f3edf8f
+         (normal=116  internal=0  erc20=10,000)
+  [Depth 2] 0x1160710fb6...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x276cea2c682f16a9c2a455338bdb075134669dd8
+         (normal=1,556  internal=0  erc20=10,000)
+  [Depth 2] 0x276cea2c68...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x60597bff98bfb335f57d08bd2d23f96ee0015bdc
+         (normal=1,498  internal=0  erc20=10,000)
+  [Depth 2] 0x60597bff98...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x608ffecd1be44e77493791b75ffc3f6cb49b7489
+         (normal=165  internal=1  erc20=10,000)
+  [Depth 2] 0x608ffecd1b...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0x7afe9dd40b...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 1,754 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1754.csv
+  Done. Total: 1,754 records.
+  [Depth 2] 0x9b2ce8cdd0...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+  Done. Total: 0 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 2,801 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_2801.csv
+  Done. Total: 2,801 records.
+    [🪙] TOKEN: PUPPY  out=4,969,762,783.23  in=1,000,000,000.00
+    [🪙] TOKEN: WETH  out=1,841.86  in=0.00
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x1509b54dfe30dca512a981cac6d9181560919851
+         (normal=1,306  internal=0  erc20=10,000)
+  [Depth 2] 0x1509b54dfe...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0x8b412a06e8...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 3,120 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_3120.csv
+  Done. Total: 3,120 records.
+  [Depth 2] 0xbac02e7f1c...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+  Done. Total: 0 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 1,069 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1069.csv
+  Done. Total: 1,069 records.
+    [🪙] TOKEN: N  out=3,628,319,472.07  in=1,000,000,000.00
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xd8f1200650fb2e28b8a068d4bc4d53c4d8984990
+         (normal=1,321  internal=0  erc20=10,000)
+  [Depth 2] 0xd8f1200650...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x290b3b9f7661a6834135be44c3475aef987fa3b2
+         (normal=2,205  internal=1  erc20=10,000)
+  [Depth 2] 0x290b3b9f76...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x37dabad8ac496148596196fe9adeb54ee3111c78
+         (normal=1,763  internal=0  erc20=10,000)
+  [Depth 2] 0x37dabad8ac...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0x3d4db9da9f...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching internal transactions...
+  Done. Total: 0 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 481 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_481.csv
+  Done. Total: 481 records.
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0xd152f549545093347a162dce210e7293f1452150
+         (normal=10,000  internal=10,000  erc20=10,000)
+  [Depth 2] 0xd152f54954...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0x7765a65518...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+  Done. Total: 0 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 709 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_709.csv
+  Done. Total: 709 records.
+    [!!] UNKNOWN HIGH-VOLUME CONTRACT logged for review: 0x00e2b6d170740c15bf9fb01d0b6e77c0d4510e32
+         (normal=7,187  internal=1  erc20=10,000)
+  [Depth 2] 0x00e2b6d170...  (high_volume_infrastructure: High-volume contract (10k+ txs))
+  [Depth 2] 0x92cfecebcd...  (unknown_contract)
+  [*] Fetching normal transactions from block 0...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching internal transactions...
+    Fetched 1 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_1.csv
+  Done. Total: 1 records.
+  [*] Fetching ERC-20 transfers...
+    Fetched 672 records so far...
+    [>>] Checkpoint saved → checkpoints/checkpoint_672.csv
+  Done. Total: 672 records.
+  [!!] Max nodes (100) reached — stopping.
+  [📊] Clustering: 2 addresses in 1 clusters
+
+[+] 74 unknown high-volume address(es) logged.
+    Saved to : /home/digitalhub/work/notebooks/py_analysis/0xF7cFFC...019A/unknown_high_volume_ethereum.csv
+    Review each — if identified, add to KNOWN_LABELS like:
+    "0xADDRESS": {"label": "Name", "category": "cex|defi|bridge|mixer"},
+
+    https://etherscan.io/address/0x4313c378cc91ea583c91387b9216e2c03096b27f  (contract)
+    https://etherscan.io/address/0xe7351fd770a37282b91d153ee690b63579d6dd7f  (contract)
+    https://etherscan.io/address/0x000000000004444c5dc75cb358380d2e3de08a90  (contract)
+    https://etherscan.io/address/0xae90e6e5c4c3e70aed104cf9c7ce93b24577b29a  (contract)
+    https://etherscan.io/address/0x00000011f84b9aa48e5f8aa8b9897600006289be  (contract)
+    https://etherscan.io/address/0x53fdca91fd33b9131b5ceade42a3edbd9b38edff  (contract)
+    https://etherscan.io/address/0xd8da6bf26964af9d7eed9e03e53415d37aa96045  (contract)
+    https://etherscan.io/address/0x4c82d1fbfe28c977cbb58d8c7ff8fcf9f70a2cca  (contract)
+    https://etherscan.io/address/0x3bdb03ad7363152dfbc185ee23ebc93f0cf93fd1  (nonce=77,580)
+    https://etherscan.io/address/0x5babe600b9fcd5fb7b66c0611bf4896d967b23a1  (nonce=920,240)
+    https://etherscan.io/address/0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5  (contract)
+    https://etherscan.io/address/0x207e1074858a7e78f17002075739ed2745dbaece  (contract)
+    https://etherscan.io/address/0x3a10dc1a145da500d5fba38b9ec49c8ff11a981f  (contract)
+    https://etherscan.io/address/0x041248594a21b5f80ac58e5e688904c1e71dd4df  (contract)
+    https://etherscan.io/address/0xfec5db3e0b274a32ddfe2339997fbb6c21724883  (contract)
+    https://etherscan.io/address/0xf827725498e6fcf62d331566965f5254bcda081f  (contract)
+    https://etherscan.io/address/0xc7bbec68d12a0d1830360f8ec58fa599ba1b0e9b  (contract)
+    https://etherscan.io/address/0x38b6088849e98115315bad2786f6490474158c33  (contract)
+    https://etherscan.io/address/0x6e4141d33021b52c91c28608403db4a0ffb50ec6  (contract)
+    https://etherscan.io/address/0x467bce7e1dc1f1d421bfda3ae84b00b043b51161  (contract)
+    https://etherscan.io/address/0x142197e542380737024d122b291d17478d1f81d0  (contract)
+    https://etherscan.io/address/0x3fc29836e84e471a053d2d9e80494a867d670ead  (contract)
+    https://etherscan.io/address/0x3b0aa7d38bf3c103bf02d1de2e37568cbed3d6e8  (contract)
+    https://etherscan.io/address/0x660b045699ecc049036c0db165bcb99fc22a2d51  (contract)
+    https://etherscan.io/address/0x2088933e4242cc7020fb8fb18481c7d22f3e8a55  (contract)
+    https://etherscan.io/address/0x4add9ee147deb9452da4726d21b4885896081c1d  (contract)
+    https://etherscan.io/address/0x161a4682a69a0cf35713268f1348a068d745a5d2  (contract)
+    https://etherscan.io/address/0x70fffd5ab47c36db7c85f771068497033d5523fd  (contract)
+    https://etherscan.io/address/0xf8fb55139b9acac7bb72e3d6de9ab412e01d2528  (contract)
+    https://etherscan.io/address/0x111bb5c4157f3ec5f1967e57025ea84a924efe07  (contract)
+    https://etherscan.io/address/0x7f97f3d313d336714a5ed43ed636d5507fef6165  (contract)
+    https://etherscan.io/address/0x6f9fe88ce51936bdf7701bf23d7d479dbb05d44a  (contract)
+    https://etherscan.io/address/0x53bd4713a1dfac2d0d9d74a49c01c2d4e3c3672c  (contract)
+    https://etherscan.io/address/0x51e5315e62460e4fe50d80dea05765747f88f51c  (contract)
+    https://etherscan.io/address/0x0f49943d89e7417522107f6e824c30aad487e6c0  (contract)
+    https://etherscan.io/address/0x3416cf6c708da44db2624d63ea0aaef7113527c6  (contract)
+    https://etherscan.io/address/0xd1071163ea0670b011d7456c10a9456e5528b4e6  (contract)
+    https://etherscan.io/address/0x1fb5eaa93251fd014773dc66dd740bdb2637379d  (contract)
+    https://etherscan.io/address/0xb9d514814c1780c235e4b973d16210d917e32926  (contract)
+    https://etherscan.io/address/0xc38e4e6a15593f908255214653d3d947ca1c2338  (contract)
+    https://etherscan.io/address/0xb162e8129a5db70ded28c2f2cc38facde8257522  (contract)
+    https://etherscan.io/address/0xbaf8e479dda4066240409b11dda86cb4041f05e3  (contract)
+    https://etherscan.io/address/0xdc5cb57711ac6ea18bc9e07404a3fa2a9b4913e9  (contract)
+    https://etherscan.io/address/0xa62c5ef5dc67b6b38b3d14c79efca2c27eca8518  (contract)
+    https://etherscan.io/address/0xed1a16253f77db8b21e4b73a3cc196d54259bc43  (contract)
+    https://etherscan.io/address/0x6acbeeac8590eb7b22c295bc68974f9366a83edf  (contract)
+    https://etherscan.io/address/0xad6cea45f98444a922a2b4fe96b8c90f0862d2f4  (contract)
+    https://etherscan.io/address/0xdd0d0781fd0045ccb8c4f56ab4229a37f8e86e42  (contract)
+    https://etherscan.io/address/0x0ed868c5410794c9100414eacb8454f3f019c279  (contract)
+    https://etherscan.io/address/0xcba360df45bbb3ddd97da98d4b26fc860ebc2d32  (contract)
+    https://etherscan.io/address/0xfffc1fd463d953422ef7b3e4f39ac8fcb6a93825  (contract)
+    https://etherscan.io/address/0x1c9b1717181f12b26a2b1b9d93d41e3085df54ed  (contract)
+    https://etherscan.io/address/0x86863490f091864b224f431cbef28d428b7ad32f  (contract)
+    https://etherscan.io/address/0xcdb9f907bd8828be9643b39cd4638d362fd6e9c4  (contract)
+    https://etherscan.io/address/0x52f771fe43bbfce63f5193cb116e98392c78edd3  (contract)
+    https://etherscan.io/address/0x7c1dade9b4774d941cf0f01a4b9b1694046de148  (contract)
+    https://etherscan.io/address/0x9347e04ea939b15f5965dd1adb5e496423d21956  (contract)
+    https://etherscan.io/address/0x84bbc67b11881fdaffb4f0ca10a3a07300a151a6  (contract)
+    https://etherscan.io/address/0x7f3ba3f18f1378fbd8efa0a20bfe7016e2efd266  (contract)
+    https://etherscan.io/address/0xc477032db5ccbea767fa74ab76556ba15a06de5b  (contract)
+    https://etherscan.io/address/0x9a9fb1d7b263939ef7de83d5f69956b111f9a706  (contract)
+    https://etherscan.io/address/0x83819bf7e906bcf57e9f5b20453a2eff43f3845c  (contract)
+    https://etherscan.io/address/0x522a8f36e23fe1c5018e28764fea161c5f951cad  (contract)
+    https://etherscan.io/address/0x51c9a7324ced2d8c783c44eecafb00c1518ad849  (contract)
+    https://etherscan.io/address/0x1160710fb610b4c75626f7b518a7455e0f3edf8f  (contract)
+    https://etherscan.io/address/0x276cea2c682f16a9c2a455338bdb075134669dd8  (contract)
+    https://etherscan.io/address/0x60597bff98bfb335f57d08bd2d23f96ee0015bdc  (contract)
+    https://etherscan.io/address/0x608ffecd1be44e77493791b75ffc3f6cb49b7489  (contract)
+    https://etherscan.io/address/0x1509b54dfe30dca512a981cac6d9181560919851  (contract)
+    https://etherscan.io/address/0xd8f1200650fb2e28b8a068d4bc4d53c4d8984990  (contract)
+    https://etherscan.io/address/0x290b3b9f7661a6834135be44c3475aef987fa3b2  (contract)
+    https://etherscan.io/address/0x37dabad8ac496148596196fe9adeb54ee3111c78  (contract)
+    https://etherscan.io/address/0xd152f549545093347a162dce210e7293f1452150  (contract)
+    https://etherscan.io/address/0x00e2b6d170740c15bf9fb01d0b6e77c0d4510e32  (contract)
+
+════════════════════════════════════════════════════════════
+  TRACE REPORT
+  Seed      : 0xf7cffc27732a5c9c4e2d592f3e33435f8ddb019a
+  Chain     : ETHEREUM (ETH)
+  Direction : backward
+  Generated : 2026-05-11 12:48 UTC
+════════════════════════════════════════════════════════════
+
+  Addresses traced    : 100
+  Graph edges         : 12478
+  Max depth           : 2
+  Exchange endpoints  : 3
+  Mixer endpoints     : 0
+  High-volume halted  : 74
+  Bridge events found : 0
+  Token types seen    : 225 signal (178 suppressed) — top: MATH, MAPA, 8647, OPTIMA, CAM, PUPPY
+  ⚠️  Spoof tokens at  : 10 address(es)
+  Total ETH traced    : 31892.33755
+
+────────────────────────────────────────────────────────────
+  HOP-BY-HOP BREAKDOWN
+────────────────────────────────────────────────────────────
+
+  ── Depth 0 (1 nodes) ──
+
+    🔵 TRACED  0xf7cffc27732a5c9c4e2d592f3e33435f8ddb019a
+    Classification : wallet
+    Transactions   : 15
+    ETH In         : 10.22342
+    ETH Out        : 0.02000
+    Retained       : 10.20342
+    ⚠️  SPOOF TOKENS (1):
+       🔴 'ĖTḨ'  sent=1 (0.02)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+    🪙 sat1          in=  157,340.65  out=  157,340.65
+
+  ── Depth 1 (3 nodes) ──
+
+    🔵 TRACED  0x62ace10c7f2aa0e9b5a8e09cbf5d18d0f8a1ee8a
+    Classification : wallet
+    Transactions   : 55
+    ETH In         : 68.74162
+    ETH Out        : 69.06533
+    Retained       : -0.32371
+    ⚠️  SPOOF TOKENS (3):
+       🟡 'Ε⊤Η'  sent=0 (0.00)  recv=2 (3.00)
+          → RECEIVER ONLY — likely dust/spam noise, not operator
+       🔴 'ĖTḨ'  sent=3 (17.40)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'EꓔH'  sent=1 (5.80)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+    🪙 FLOOD         in=   74,249.62  out=  186,021.58
+    🪙 RAIL          in=   15,745.15  out=   15,745.15
+    🪙 sat1          in=  655,441.66  out=  655,441.66
+
+    🔵 TRACED  0xafeecf2def92819df55428b144bf41319b8adf5e
+    Classification : wallet
+    Transactions   : 285
+    ETH In         : 63.50064
+    ETH Out        : 64.30603
+    Retained       : -0.80539
+    ⚠️  SPOOF TOKENS (3):
+       🔴 'EꓔH'  sent=7 (10.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ERC20'  sent=1 (0.10)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 '⁯U﻿S⁢D⁤Τ⁡⁢'  sent=1 (9,350.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+    🪙 777           in=   10,880.39  out=   10,880.39
+    🪙 Apu           in=11,718,095.02  out=11,718,095.02
+    🪙 BIAO          in=9,038,703.81  out=9,038,703.81
+    🪙 BUDDY         in=1,052,579.16  out=1,052,579.16
+    🪙 CAM           in=7,647,458,963.34  out=7,647,458,963.34
+    🪙 CAR           in=16,022,007.67  out=16,022,007.67
+    🪙 CHIBIELON      in=24,116,854.47  out=24,116,854.47
+    🪙 COBSON        in=7,857,178.02  out=7,857,178.02
+    🪙 DART          in=56,548,743.18  out=56,548,743.18
+    🪙 DU            in=3,040,565.05  out=2,888,536.79
+    🪙 ETHEREUM      in=1,133,797.04  out=1,133,797.04
+    🪙 EXITPAD       in=  749,434.06  out=  749,434.06
+    🪙 LIDUM         in=15,806,721.62  out=15,806,721.62
+    🪙 MARS          in=1,947,779,103.79  out=1,947,779,103.79
+    🪙 MLDSTR        in=45,486,164.30  out=22,743,082.15
+    🪙 N             in=7,004,091.17  out=7,004,091.17
+    🪙 PUPPY         in=3,195,094.58  out=3,195,094.58
+    🪙 Pepe          in=      325.98  out=      325.98
+    🪙 QACE          in=  495,841.24  out=  829,526.65
+    🪙 SBET          in=26,477,451.66  out=26,477,451.66
+    🪙 SPCX          in=13,614,837.90  out=13,614,837.90
+    🪙 SSHIP         in=1,318,095.71  out=1,318,095.71
+    🪙 TAX           in=19,400,000.00  out=  582,000.00
+    🪙 TECT          in=2,776,234.23  out=2,776,234.23
+    🪙 USDT          in=   81,220.06  out=   63,712.53
+    🪙 WIN           in=18,148,833.86  out=  181,488.34
+    🪙 wASH          in=  508,652.57  out=   25,432.63
+
+    🔴 HALTED  0x6131b5fae19ea4f9d964eac0408e4408b66337b5 [KyberSwap Router]
+    Classification : defi
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Known defi: KyberSwap Router
+
+  ── Depth 2 (96 nodes) ──
+
+    🔵 TRACED  0x41ca3a1c075b965b298ab28d92c77d46f2acdb92
+    Classification : wallet
+    Transactions   : 87
+    ETH In         : 92.51416
+    ETH Out        : 92.50423
+    Retained       : 0.00992
+    ⚠️  SPOOF TOKENS (4):
+       🔴 'ĖTḨ'  sent=4 (4.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'EꓔH'  sent=2 (2.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ƐТН'  sent=1 (2.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'Ε⊤Η'  sent=1 (1.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+    🪙 sato          in=  612,672.75  out=  612,672.75
+    🪙 vita          in=   51,460.73  out=   51,460.73
+
+    🔵 TRACED  0xbb8f60d899d78e25a63ef38291198a665f7f92e1
+    Classification : wallet
+    Transactions   : 71
+    ETH In         : 137.49156
+    ETH Out        : 137.48540
+    Retained       : 0.00616
+    ⚠️  SPOOF TOKENS (3):
+       🔴 'Ε⊤Η'  sent=2 (3.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ĖTḨ'  sent=2 (2.50)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🟡 'ƐТН'  sent=0 (0.00)  recv=1 (6.20)
+          → RECEIVER ONLY — likely dust/spam noise, not operator
+    🪙 BIO           in=        0.00  out=  640,165.39
+    🪙 USDT          in=    6,003.17  out=    6,003.17
+    🪙 VITA          in=   55,363.51  out=   46,518.15
+    🪙 sato          in=  244,151.40  out=  244,151.40
+
+    🔵 TRACED  0xd2ea199c6b1b3e92e7e2394dc387eb0e5af61b72
+    Classification : wallet
+    Transactions   : 914
+    ETH In         : 38.64840
+    ETH Out        : 38.17391
+    Retained       : 0.47448
+    ⚠️  SPOOF TOKENS (4):
+       🔴 'EꓔH'  sent=7 (5.20)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ĖTḨ'  sent=4 (3.10)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'Ε⊤Η'  sent=2 (0.06)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ƐТН'  sent=2 (2.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+    🪙 10T           in=30,725,718.30  out=30,725,718.30
+    🪙 8647          in=8,280,659,865.10  out=8,280,659,865.10
+    🪙 AAPL          in=3,336,412.25  out=3,336,412.25
+    🪙 AGI           in=15,410,559.41  out=15,410,559.41
+    🪙 AI            in=   55,403.05  out=   55,403.05
+    🪙 ANIMALS       in=14,509,080.24  out=14,509,080.24
+    🪙 ASSET         in=   39,325.97  out=   39,325.97
+    🪙 BAG           in=1,236,870.22  out=  284,480.15
+    🪙 BIAO          in=967,121,871.55  out=967,121,871.55
+    🪙 BWOJAK        in=   34,722.01  out=   34,722.01
+    🪙 BadAni        in=67,734,921.10  out=67,734,921.10
+    🪙 CHADLON       in=32,148,192.81  out=32,148,192.81
+    🪙 CLERDENT      in=27,929,768.09  out=24,595,582.80
+    🪙 CODEY         in=11,881,197.19  out=11,881,197.19
+    🪙 CRAYONIFY      in=13,633,823.51  out=13,633,823.51
+    🪙 CRAZYBUSTER      in=5,815,352.99  out=5,815,352.99
+    🪙 DUDU          in=10,629,734,137.60  out=531,486,706.88
+    🪙 DUMACRATS      in=1,727,679.54  out=1,727,679.54
+    🪙 Dumacrats      in=19,086,152.03  out=19,086,152.03
+    🪙 E             in=6,452,712,600.47  out=34,693,099.49
+    🪙 EAG           in=52,665,079.74  out=52,665,079.74
+    🪙 ECITY         in=3,099,575,949.79  out=1,356,064,478.03
+    🪙 EDOGE         in=15,786,085.92  out=15,786,085.92
+    🪙 EGG           in=4,948,509.44  out=4,856,404.19
+    🪙 FAN           in=   83,288.40  out=    2,498.65
+    🪙 Falcon        in=   34,909.13  out=   34,909.13
+    🪙 GALACTICA      in=5,509,636,183.03  out=1,267,216,322.10
+    🪙 GLIM          in=29,500,280.94  out=29,500,280.94
+    🪙 GOBLIN        in=  539,398.08  out=  539,398.08
+    🪙 GORKLON       in=1,016,583.68  out=1,016,583.68
+    🪙 GUSTAF        in=14,152,905.76  out=14,152,905.76
+    🪙 Glim          in=68,939,877.00  out=68,939,877.00
+    🪙 Goblin        in=6,223,298,887.55  out=497,863,911.00
+    🪙 Hantavirus      in=12,440,336.83  out=12,440,336.83
+    🪙 Hoppy         in=18,244,345.32  out=18,244,345.32
+    🪙 ID            in=17,558,301.34  out=17,558,301.34
+    🪙 IDB           in=21,087,280.99  out=21,087,280.99
+    🪙 ISS           in=5,033,917.98  out=5,033,917.98
+    🪙 JUAN          in=2,883,538,917.88  out=2,797,032,750.35
+    🪙 JUSTIN        in=  944,529.77  out=  944,529.77
+    🪙 LILCENT       in=22,328,247.68  out=22,328,247.68
+    🪙 LORD          in=    1,130.79  out=      875.00
+    🪙 MAPA          in=22,774,838,703.17  out=22,774,838,703.17
+    🪙 MARS          in=7,622,242.74  out=7,622,242.74
+    🪙 MAXXING       in=20,619,622.42  out=20,619,622.42
+    🪙 MILADY        in=31,542,589.15  out=31,542,589.15
+    🪙 MIQ           in=   18,855.59  out=   18,855.59
+    🪙 MOGG          in=1,007,503.19  out=1,007,503.19
+    🪙 MOGMAN        in=24,560,047.25  out=24,560,047.25
+    🪙 MONKE         in=1,091,389.32  out=1,091,389.32
+    🪙 MUSK          in=17,125,485.35  out=17,125,485.35
+    🪙 Mr.Bigglesworth      in=28,294,630.21  out=28,294,630.21
+    🪙 NIB           in=3,338,437,262.83  out=3,338,437,262.83
+    🪙 NICE          in=10,674,840,273.39  out=2,455,213,262.88
+    🪙 OPTIMA        in=7,697,723,194.71  out=7,697,723,194.71
+    🪙 PARA          in=   26,481.07  out=   26,481.07
+    🪙 PEELY         in=  980,551.29  out=  980,551.29
+    🪙 PNKPAD        in=7,833,996.02  out=7,833,996.02
+    🪙 POU           in=18,291,174.69  out=18,291,174.69
+    🪙 PUPPY         in=10,025,535.09  out=10,025,535.09
+    🪙 Perpect       in=1,284,337.46  out=  321,084.36
+    🪙 RISE          in=9,292,881.13  out=9,292,881.13
+    🪙 ROT           in=9,643,500.78  out=9,643,500.78
+    🪙 Ryder         in=6,416,411,592.59  out=1,484,912,860.06
+    🪙 SATOSTR       in=1,855,530.63  out=   55,665.92
+    🪙 SNT           in=  172,500.99  out=  172,500.99
+    🪙 SPCX          in=6,448,819,052.39  out=44,275,243.91
+    🪙 SpaceXAI      in=25,429,171.04  out=25,429,171.04
+    🪙 Spirit        in=9,187,066.42  out=9,187,066.42
+    🪙 Tortellini      in=25,529,623.22  out=25,529,623.22
+    🪙 UNC           in=28,580,037.68  out=28,580,037.68
+    🪙 UPEGSTR       in=1,215,455.49  out=  121,545.55
+    🪙 Vitalik       in=16,039,542.53  out=16,039,542.53
+    🪙 WINNING       in=4,489,982.28  out=4,489,982.28
+    🪙 WISH          in=7,511,078.99  out=7,135,525.04
+    🪙 Wish          in=15,647,704.55  out=15,647,704.55
+    🪙 X             in=62,775,299.41  out=62,775,299.41
+    🪙 XBusiness      in=5,725,984,632.29  out=1,431,496,158.07
+    🪙 aliens.gov      in=  483,032.96  out=  483,032.96
+    🪙 ewon          in=15,138,823.85  out=15,138,823.85
+    🪙 l20p          in=   58,656.10  out=   58,656.10
+    🪙 mPEG          in=11,146,535.69  out=11,146,535.69
+    🪙 sat1          in=   54,527.61  out=   54,527.61
+    🪙 uCANVA        in=2,947,547.90  out=2,947,547.90
+
+    🔴 HALTED  0x4313c378cc91ea583c91387b9216e2c03096b27f [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xe7351fd770a37282b91d153ee690b63579d6dd7f [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x000000000004444c5dc75cb358380d2e3de08a90 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xae90e6e5c4c3e70aed104cf9c7ce93b24577b29a [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x00000011f84b9aa48e5f8aa8b9897600006289be [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔵 TRACED  0x80187e13978a4135a7a20884338a8025a62a32ea
+    Classification : unknown_contract
+    Transactions   : 3
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+
+    🔴 HALTED  0x53fdca91fd33b9131b5ceade42a3edbd9b38edff [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xd8da6bf26964af9d7eed9e03e53415d37aa96045 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x4c82d1fbfe28c977cbb58d8c7ff8fcf9f70a2cca [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xf70da97812cb96acdf810712aa562db8dfa3dbef [Relay Solver]
+    Classification : bridge
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Known bridge: Relay Solver
+
+    🔵 TRACED  0xd736b80f2578ff8ea3d81620fbdbdef0fb8d169c
+    Classification : wallet
+    Transactions   : 838
+    ETH In         : 2018.61856
+    ETH Out        : 2038.57698
+    Retained       : -19.95842
+    ⚠️  SPOOF TOKENS (14):
+       🔴 'ЕTН'  sent=9 (174.15)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ЕТH'  sent=5 (97.44)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ЕТН...'  sent=20 (1,384.55)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'EТH'  sent=4 (301.80)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ЕTH'  sent=13 (462.95)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'USDС'  sent=2 (99,900.02)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 '⁣U⁣⁣S⁣⁣DC'  sent=1 (50,000.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ՍSDТ'  sent=1 (8,000.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 '⁢U⁢S⁢D⁤С⁤'  sent=1 (50,000.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'Е⁤T⁣Н'  sent=1 (0.77)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'Е‏T⁤Н'  sent=2 (7.22)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'Е᠎T᠎Н'  sent=2 (0.52)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ET⁣H'  sent=1 (10.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'EꓔH'  sent=29 (131.47)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+    🪙 BUSD          in=        0.00  out=        0.00
+    🪙 DOLO          in=        0.00  out=  130,772.23
+    🪙 NKP           in=  653,700.24  out=   32,685.01
+    🪙 USD1          in=   78,272.57  out=   21,916.68
+    🪙 USDC          in=  890,829.39  out=1,083,359.77
+    🪙 USDT          in=  204,242.25  out=  202,874.89
+
+    🔵 TRACED  0x5fb314383b9eb12275dda83a996e486cf2c80bf8
+    Classification : wallet
+    Transactions   : 154
+    ETH In         : 49.49411
+    ETH Out        : 49.38525
+    Retained       : 0.10887
+    ⚠️  SPOOF TOKENS (3):
+       🔴 'ERC20'  sent=2 (8.92)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'EꓔH'  sent=6 (1.91)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'ꓴꓢꓓС'  sent=2 (2,000.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+    🪙 BAD           in=   93,434.55  out=    4,671.73
+    🪙 BTBT          in=   64,600.49  out=   64,600.49
+    🪙 CAPTAIN       in=60,953,824.63  out=60,953,824.63
+    🪙 CETH          in=21,976,320.61  out=21,976,320.61
+    🪙 DEPLOY        in=  393,754.86  out=   15,750.19
+    🪙 DOK           in=2,000,000.00  out=2,000,000.00
+    🪙 ETHM          in=7,393,927.31  out=7,393,927.31
+    🪙 ETS           in=   66,716.46  out=   66,716.46
+    🪙 FRAME         in=16,295,962.28  out=  488,878.87
+    🪙 KAORI         in=17,806,760.26  out=17,806,760.26
+    🪙 KOKORO        in=3,176,240,544.33  out=3,176,240,544.33
+    🪙 Kokoro        in=1,635,453,180.57  out=1,635,453,180.57
+    🪙 MATH          in=29,295,738,429.99  out=29,295,738,429.99
+    🪙 MCPAX         in=11,586,552.48  out=  579,327.62
+    🪙 MTA           in=30,881,881.12  out=30,881,881.12
+    🪙 REGEN         in=3,652,228,637.14  out=3,652,228,637.14
+    🪙 SBET          in=55,902,177.97  out=55,902,177.97
+    🪙 U5DC          in=        0.00  out=    2,000.00
+    🪙 UNO           in=2,657,383,994.50  out=2,657,383,994.50
+    🪙 USDC          in=   22,000.00  out=   27,000.00
+    🪙 USDT          in=    5,710.00  out=    9,210.26
+    🪙 VIRTUALCAM      in=3,096,913,127.79  out=3,096,913,127.79
+    🪙 WYNN          in=9,248,913.79  out=9,248,913.79
+
+    🔴 HALTED  0x3bdb03ad7363152dfbc185ee23ebc93f0cf93fd1 [High-volume (77,580 outgoing txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Nonce=77,580 exceeds threshold 50,000
+
+    🔵 TRACED  0x963737c550e70ffe4d59464542a28604edb2ef9a
+    Classification : wallet
+    Transactions   : 40004
+    ETH In         : 89840.18394
+    ETH Out        : 89689.05357
+    Retained       : 151.13037
+    ⚠️  SPOOF TOKENS (8):
+       🔴 'ΕΤH'  sent=2 (0.17)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🟡 'ЕТН'  sent=0 (0.00)  recv=1 (107.87)
+          → RECEIVER ONLY — likely dust/spam noise, not operator
+       🔴 'ET H'  sent=1 (0.12)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🔴 'EТН'  sent=16 (438.49)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+       🟡 'BΝB'  sent=0 (0.00)  recv=1 (3.24)
+          → RECEIVER ONLY — likely dust/spam noise, not operator
+       🟡 '以太AI'  sent=0 (0.00)  recv=1 (5.00)
+          → RECEIVER ONLY — likely dust/spam noise, not operator
+       🟡 '以太人生'  sent=0 (0.00)  recv=1 (5.00)
+          → RECEIVER ONLY — likely dust/spam noise, not operator
+       🟠 'EṬH'  sent=7 (9.12)  recv=2 (35.09)
+          → BOTH DIRECTIONS — examine individually
+    🪙 APM           in=   33,632.37  out=    5,267.00
+    🪙 AUC           in=   35,318.11  out=   23,000.00
+    🪙 AUTO          in=4,237,023.84  out=1,573,155.97
+    🪙 BDP           in=1,651,909.69  out=1,428,061.00
+    🪙 BEST          in=      304.62  out=      210.79
+    🪙 BIST          in=   30,893.91  out=   11,697.00
+    🪙 BIT           in=2,358,468.96  out=1,277,846.12
+    🪙 BTNYX         in=   10,499.57  out=      642.00
+    🪙 BTRST         in=      117.48  out=      110.83
+    🪙 BZRX          in=    5,470.83  out=    5,470.83
+    🪙 CL            in=  576,138.49  out=      507.00
+    🪙 COCOS         in=      241.52  out=      241.52
+    🪙 CTR           in=  229,303.31  out=   31,970.18
+    🪙 DAI           in=   20,000.00  out=   20,000.00
+    🪙 DDF           in=    5,480.96  out=    1,381.59
+    🪙 DRGN          in=    8,522.45  out=    7,926.00
+    🪙 DRT           in=7,853,751.86  out=  308,986.00
+    🪙 ELEC          in=  253,578.46  out=  249,362.00
+    🪙 ETH           in=        0.00  out=    1,973.34
+    🪙 EVN           in=  599,003.98  out=      108.65
+    🪙 EXM           in=    6,479.28  out=    2,670.00
+    🪙 FDZ           in=6,057,418.57  out=4,218,920.33
+    🪙 FRONT         in=    7,353.64  out=    7,281.49
+    🪙 FTX           in=  178,246.41  out=    6,203.00
+    🪙 FXT           in=11,703,914.84  out=   69,850.00
+    🪙 GHST          in=      198.44  out=      134.08
+    🪙 GT            in=      455.02  out=      116.93
+    🪙 HIT           in=  369,270.75  out=  369,270.75
+    🪙 IDRT          in=61,654,168.06  out=61,517,306.54
+    🪙 IHT           in=  792,174.19  out=  497,786.00
+    🪙 IPL           in=  764,706.22  out=  760,110.00
+    🪙 IXT           in=1,120,707.31  out=    7,373.16
+    🪙 KIN           in=91,600,303.80  out=91,600,303.80
+    🪙 KIND          in=2,563,369.04  out=  619,624.00
+    🪙 KNC           in=      361.00  out=        0.00
+    🪙 LA            in=    9,864.12  out=    3,216.33
+    🪙 LAMB          in=   97,968.64  out=   85,924.73
+    🪙 LEO           in=    2,093.07  out=    1,721.71
+    🪙 LIFE          in=2,499,000.00  out=1,843,900.00
+    🪙 LINA          in=   33,801.05  out=   33,066.57
+    🪙 LNC           in=   47,056.33  out=    9,930.00
+    🪙 LUN           in=   10,476.03  out=    8,596.35
+    🪙 MAHA          in=      319.74  out=      159.87
+    🪙 MO            in=    1,911.35  out=    1,603.38
+    🪙 MTC           in=  592,357.17  out=      313.24
+    🪙 OAX           in=      840.34  out=      576.90
+    🪙 OCEAN         in=    5,685.96  out=    5,409.58
+    🪙 OCN           in=1,831,399.77  out=1,570,922.36
+    🪙 OGN           in=    1,074.95  out=      949.94
+    🪙 OM            in=   12,913.10  out=   12,838.05
+    🪙 OPT           in=8,058,541.39  out=1,067,300.00
+    🪙 OXT           in=    1,235.15  out=    1,196.41
+    🪙 PAN           in=    3,368.85  out=    3,314.85
+    🪙 PNT           in=    1,916.41  out=    1,018.05
+    🪙 POND          in=    7,809.24  out=    7,504.75
+    🪙 PROS          in=      219.17  out=      219.17
+    🪙 PTOY          in=  276,376.32  out=  269,545.64
+    🪙 PUNDIX        in=    1,252.47  out=    1,119.80
+    🪙 REVV          in=   23,192.25  out=   22,113.50
+    🪙 REX           in=   82,573.68  out=    4,366.00
+    🪙 ROOBEE        in=  178,187.05  out=  138,249.10
+    🪙 SAN           in=    5,772.82  out=    1,000.00
+    🪙 SATT          in=53,157,001.90  out=31,146,771.33
+    🪙 SCC           in=7,417,948.34  out=2,340,100.00
+    🪙 SNGLS         in=3,818,281.00  out=3,812,476.00
+    🪙 SNT           in=    4,207.29  out=    4,095.41
+    🪙 STAR          in=  147,690.58  out=   30,921.98
+    🪙 STC           in=  933,882.70  out=  842,177.12
+    🪙 STPT          in=    2,767.95  out=    2,767.95
+    🪙 STQ           in=150,516,443.64  out=3,342,000.00
+    🪙 SUPERBID      in=    4,992.61  out=      312.05
+    🪙 SVD           in=18,419,202.44  out=7,313,500.00
+    🪙 SXP           in=    3,292.76  out=    3,292.76
+    🪙 THETA         in=    1,000.00  out=    1,000.00
+    🪙 TIX           in=3,023,743.73  out=      264.11
+    🪙 TORN          in=      344.86  out=      344.86
+    🪙 TVK           in=   11,236.90  out=   11,236.90
+    🪙 USDC          in=1,000,232.97  out=1,000,232.38
+    🪙 USDT          in=    2,789.82  out=    2,789.72
+    🪙 UTK           in=    4,492.45  out=    4,432.70
+    🪙 UTNP          in=  778,753.87  out=  226,287.83
+    🪙 WILD          in=  586,475.61  out=    2,039.00
+    🪙 WINGS         in=  252,599.02  out=  175,804.50
+    🪙 WOZX          in=    4,486.08  out=    1,153.96
+    🪙 WSM           in=  153,700.00  out=   98,783.00
+    🪙 Wrapped Ethereum      in=        0.00  out=    1,000.00
+    🪙 XCON          in=1,308,755.79  out=   88,315.70
+    🪙 ZSC           in=  887,659.74  out=  851,030.00
+
+    🔴 HALTED  0x5babe600b9fcd5fb7b66c0611bf4896d967b23a1 [High-volume (920,240 outgoing txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Nonce=920,240 exceeds threshold 50,000
+
+    🔴 HALTED  0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x207e1074858a7e78f17002075739ed2745dbaece [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x111111125421ca6dc452d289314280a0f8842a65 [1inch Router V6]
+    Classification : defi
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Known defi: 1inch Router V6
+
+    🔴 HALTED  0x3a10dc1a145da500d5fba38b9ec49c8ff11a981f [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x041248594a21b5f80ac58e5e688904c1e71dd4df [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xfec5db3e0b274a32ddfe2339997fbb6c21724883 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xf827725498e6fcf62d331566965f5254bcda081f [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xc7bbec68d12a0d1830360f8ec58fa599ba1b0e9b [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x38b6088849e98115315bad2786f6490474158c33 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x6e4141d33021b52c91c28608403db4a0ffb50ec6 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔵 TRACED  0x11bf2e0d39d8589c96171a4102ea39c834067e26
+    Classification : wallet
+    Transactions   : 6
+    ETH In         : 0.06078
+    ETH Out        : 0.00000
+    Retained       : 0.06078
+    🪙 AICC          in=        0.00  out=2,677,500.00
+
+    🔵 TRACED  0xa8a6ac7e82f835abe740785bb4e3c1867e09c749
+    Classification : wallet
+    Transactions   : 251
+    ETH In         : 1.07899
+    ETH Out        : 0.51800
+    Retained       : 0.56099
+    ⚠️  SPOOF TOKENS (1):
+       🔴 'ERC20'  sent=21 (0.00)  recv=0 (0.00)
+          → ACTIVE SENDER — wallet distributed fake tokens to victims
+
+    🔴 HALTED  0x467bce7e1dc1f1d421bfda3ae84b00b043b51161 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x142197e542380737024d122b291d17478d1f81d0 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x66a9893cc07d91d95644aedd05d03f95e1dba8af [Uniswap Universal Router V4]
+    Classification : defi
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Known defi: Uniswap Universal Router V4
+
+    🔴 HALTED  0x3fc29836e84e471a053d2d9e80494a867d670ead [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x3b0aa7d38bf3c103bf02d1de2e37568cbed3d6e8 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x660b045699ecc049036c0db165bcb99fc22a2d51 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x2088933e4242cc7020fb8fb18481c7d22f3e8a55 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x4add9ee147deb9452da4726d21b4885896081c1d [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x161a4682a69a0cf35713268f1348a068d745a5d2 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x70fffd5ab47c36db7c85f771068497033d5523fd [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xf8fb55139b9acac7bb72e3d6de9ab412e01d2528 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x111bb5c4157f3ec5f1967e57025ea84a924efe07 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x7f97f3d313d336714a5ed43ed636d5507fef6165 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x6f9fe88ce51936bdf7701bf23d7d479dbb05d44a [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x53bd4713a1dfac2d0d9d74a49c01c2d4e3c3672c [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x51e5315e62460e4fe50d80dea05765747f88f51c [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x0f49943d89e7417522107f6e824c30aad487e6c0 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x3416cf6c708da44db2624d63ea0aaef7113527c6 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xd1071163ea0670b011d7456c10a9456e5528b4e6 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x1fb5eaa93251fd014773dc66dd740bdb2637379d [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔵 TRACED  0x149f11896fb8907a3b5a3281d77b60cff53f3056
+    Classification : wallet
+    Transactions   : 7
+    ETH In         : 0.00005
+    ETH Out        : 0.00000
+    Retained       : 0.00005
+    🪙 USDT          in=        0.00  out=        0.00
+
+    🔴 HALTED  0xb9d514814c1780c235e4b973d16210d917e32926 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xc38e4e6a15593f908255214653d3d947ca1c2338 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xb162e8129a5db70ded28c2f2cc38facde8257522 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xbaf8e479dda4066240409b11dda86cb4041f05e3 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xdc5cb57711ac6ea18bc9e07404a3fa2a9b4913e9 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xa62c5ef5dc67b6b38b3d14c79efca2c27eca8518 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xed1a16253f77db8b21e4b73a3cc196d54259bc43 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x6acbeeac8590eb7b22c295bc68974f9366a83edf [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xad6cea45f98444a922a2b4fe96b8c90f0862d2f4 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xdd0d0781fd0045ccb8c4f56ab4229a37f8e86e42 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔵 TRACED  0x149617a7c9af6712f64c5352c4424fdb08743056
+    Classification : wallet
+    Transactions   : 3
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    🪙 USDT          in=        0.01  out=        0.01
+
+    🔴 HALTED  0x0ed868c5410794c9100414eacb8454f3f019c279 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xcba360df45bbb3ddd97da98d4b26fc860ebc2d32 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xfffc1fd463d953422ef7b3e4f39ac8fcb6a93825 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x1c9b1717181f12b26a2b1b9d93d41e3085df54ed [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x86863490f091864b224f431cbef28d428b7ad32f [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xcdb9f907bd8828be9643b39cd4638d362fd6e9c4 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x52f771fe43bbfce63f5193cb116e98392c78edd3 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x7c1dade9b4774d941cf0f01a4b9b1694046de148 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x9347e04ea939b15f5965dd1adb5e496423d21956 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x84bbc67b11881fdaffb4f0ca10a3a07300a151a6 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x7f3ba3f18f1378fbd8efa0a20bfe7016e2efd266 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0xc477032db5ccbea767fa74ab76556ba15a06de5b [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x9a9fb1d7b263939ef7de83d5f69956b111f9a706 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x83819bf7e906bcf57e9f5b20453a2eff43f3845c [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x522a8f36e23fe1c5018e28764fea161c5f951cad [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔵 TRACED  0x86efc60b9dccd6226bc851a02f448eb5851d0a2d
+    Classification : unknown_contract
+    Transactions   : 1
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+
+    🔴 HALTED  0x51c9a7324ced2d8c783c44eecafb00c1518ad849 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x1160710fb610b4c75626f7b518a7455e0f3edf8f [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x276cea2c682f16a9c2a455338bdb075134669dd8 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x60597bff98bfb335f57d08bd2d23f96ee0015bdc [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x608ffecd1be44e77493791b75ffc3f6cb49b7489 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔵 TRACED  0x7afe9dd40b848577e2820b24db2dbb077359b885
+    Classification : unknown_contract
+    Transactions   : 2
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+
+    🔵 TRACED  0x9b2ce8cdd030f7a36338dd6d99e1e41cdb5c8bb7
+    Classification : unknown_contract
+    Transactions   : 1
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    🪙 PUPPY         in=1,000,000,000.00  out=4,969,762,783.23
+    🪙 WETH          in=        0.00  out=    1,841.86
+
+    🔴 HALTED  0x1509b54dfe30dca512a981cac6d9181560919851 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔵 TRACED  0x8b412a06e845781d5a06ff8bd6ffad19fc403fc0
+    Classification : unknown_contract
+    Transactions   : 2
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+
+    🔵 TRACED  0xbac02e7f1cad3632e76370966ad1b457b4a90e5a
+    Classification : unknown_contract
+    Transactions   : 1
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    🪙 N             in=1,000,000,000.00  out=3,628,319,472.07
+
+    🔴 HALTED  0xd8f1200650fb2e28b8a068d4bc4d53c4d8984990 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x290b3b9f7661a6834135be44c3475aef987fa3b2 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔴 HALTED  0x37dabad8ac496148596196fe9adeb54ee3111c78 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔵 TRACED  0x3d4db9da9fc4d8384ecbee90820be02ef30d3f7e
+    Classification : unknown_contract
+    Transactions   : 1
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+
+    🔴 HALTED  0xd152f549545093347a162dce210e7293f1452150 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔵 TRACED  0x7765a655183a8a3911042aa04dda1aa5ac52570d
+    Classification : unknown_contract
+    Transactions   : 1
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+
+    🔴 HALTED  0x00e2b6d170740c15bf9fb01d0b6e77c0d4510e32 [High-volume contract (10k+ txs)]
+    Classification : high_volume_infrastructure
+    Transactions   : 0
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+    Halt reason    : Contract with 10,000+ transactions — likely infrastructure
+
+    🔵 TRACED  0x92cfecebcd4ece207e00efcdda68a28352a28ffe
+    Classification : unknown_contract
+    Transactions   : 2
+    ETH In         : 0.00000
+    ETH Out        : 0.00000
+    Retained       : 0.00000
+
+────────────────────────────────────────────────────────────
+  TOKEN FLOW SUMMARY  (signal tokens only)
+  178 spam/airdrop/URL tokens suppressed — all tokens saved to token_flows CSV
+────────────────────────────────────────────────────────────
+  Symbol               Vol Out          Vol In    Txs
+  ──────               ───────          ──────    ───
+  MATH         29,295,738,429.99 29,295,738,429.99      9
+  MAPA         22,774,838,703.17 22,774,838,703.17      2
+  8647         8,280,659,865.10 8,280,659,865.10      3
+  OPTIMA       7,697,723,194.71 7,697,723,194.71      4
+  CAM          7,647,458,963.34 7,647,458,963.34      2
+  PUPPY        4,982,983,412.90 1,013,220,629.67    743
+  REGEN        3,652,228,637.14 3,652,228,637.14      3
+  N            3,635,323,563.24 1,007,004,091.17    274
+  NIB          3,338,437,262.83 3,338,437,262.83     11
+  KOKORO       3,176,240,544.33 3,176,240,544.33      2
+  VIRTUALCAM   3,096,913,127.79 3,096,913,127.79      2
+  JUAN         2,797,032,750.35 2,883,538,917.88      2
+  UNO          2,657,383,994.50 2,657,383,994.50      5
+  NICE         2,455,213,262.88 10,674,840,273.39      2
+  MARS         1,955,401,346.52 1,955,401,346.52      6
+  Kokoro       1,635,453,180.57 1,635,453,180.57      2
+  Ryder        1,484,912,860.06 6,416,411,592.59      7
+  XBusiness    1,431,496,158.07 5,725,984,632.29      2
+  ECITY        1,356,064,478.03 3,099,575,949.79      3
+  GALACTICA    1,267,216,322.10 5,509,636,183.03      2
+  BIAO          976,160,575.36  976,160,575.36      5
+  DUDU          531,486,706.88 10,629,734,137.60      2
+  Goblin        497,863,911.00 6,223,298,887.55      2
+  KIN            91,600,303.80   91,600,303.80      2
+  SBET           82,379,629.63   82,379,629.63     14
+  Glim           68,939,877.00   68,939,877.00      6
+  BadAni         67,734,921.10   67,734,921.10      4
+  X              62,775,299.41   62,775,299.41      9
+  IDRT           61,517,306.54   61,654,168.06     11
+  CAPTAIN        60,953,824.63   60,953,824.63      8
+  SPCX           57,890,081.81 9,851,082,243.77    176
+  DART           56,548,743.18   56,548,743.18      3
+  EAG            52,665,079.74   52,665,079.74      4
+  E              34,693,099.49 6,452,712,600.47      4
+  CHADLON        32,148,192.81   32,148,192.81      2
+  MILADY         31,542,589.15   31,542,589.15      2
+  SATT           31,146,771.33   53,157,001.90      9
+  MTA            30,881,881.12   30,881,881.12      2
+  10T            30,725,718.30   30,725,718.30      2
+  GLIM           29,500,280.94   29,500,280.94      5
+  UNC            28,580,037.68   28,580,037.68      7
+  Mr.Bigglesworth   28,294,630.21   28,294,630.21      2
+  Tortellini     25,529,623.22   25,529,623.22      2
+  SpaceXAI       25,429,171.04   25,429,171.04     18
+  CLERDENT       24,595,582.80   27,929,768.09     21
+  MOGMAN         24,560,047.25   24,560,047.25      4
+  CHIBIELON      24,116,854.47   24,116,854.47      4
+  MLDSTR         22,743,082.15   45,486,164.30      7
+  LILCENT        22,328,247.68   22,328,247.68      7
+  CETH           21,976,320.61   21,976,320.61      2
+  IDB            21,087,280.99   21,087,280.99      3
+  MAXXING        20,619,622.42   20,619,622.42      2
+  Dumacrats      19,086,152.03   19,086,152.03      2
+  POU            18,291,174.69   18,291,174.69      6
+  Hoppy          18,244,345.32   18,244,345.32      3
+  KAORI          17,806,760.26   17,806,760.26      5
+  ID             17,558,301.34   17,558,301.34      2
+  MUSK           17,125,485.35   17,125,485.35      3
+  Vitalik        16,039,542.53   16,039,542.53      2
+  CAR            16,022,007.67   16,022,007.67      2
+  LIDUM          15,806,721.62   15,806,721.62      4
+  EDOGE          15,786,085.92   15,786,085.92      3
+  Wish           15,647,704.55   15,647,704.55      2
+  AGI            15,410,559.41   15,410,559.41      2
+  ewon           15,138,823.85   15,138,823.85      2
+  ANIMALS        14,509,080.24   14,509,080.24      2
+  GUSTAF         14,152,905.76   14,152,905.76      2
+  CRAYONIFY      13,633,823.51   13,633,823.51      2
+  Hantavirus     12,440,336.83   12,440,336.83      2
+  CODEY          11,881,197.19   11,881,197.19      2
+  Apu            11,718,095.02   11,718,095.02      2
+  mPEG           11,146,535.69   11,146,535.69      3
+  ROT             9,643,500.78    9,643,500.78      2
+  RISE            9,292,881.13    9,292,881.13      2
+  WYNN            9,248,913.79    9,248,913.79      2
+  Spirit          9,187,066.42    9,187,066.42      2
+  COBSON          7,857,178.02    7,857,178.02      2
+  PNKPAD          7,833,996.02    7,833,996.02      8
+  ETHM            7,393,927.31    7,393,927.31      3
+  SVD             7,313,500.00   18,419,202.44      3
+  WISH            7,135,525.04    7,511,078.99      2
+  CRAZYBUSTER     5,815,352.99    5,815,352.99      2
+  ISS             5,033,917.98    5,033,917.98      2
+  EGG             4,856,404.19    4,948,509.44      7
+  WINNING         4,489,982.28    4,489,982.28      2
+  FDZ             4,218,920.33    6,057,418.57      4
+  SNGLS           3,812,476.00    3,818,281.00      3
+  STQ             3,342,000.00  150,516,443.64      2
+  AAPL            3,336,412.25    3,336,412.25      2
+  uCANVA          2,947,547.90    2,947,547.90      2
+  DU              2,888,536.79    3,040,565.05      4
+  TECT            2,776,234.23    2,776,234.23      3
+  AICC            2,677,500.00  227,859,767.65    158
+  SCC             2,340,100.00    7,417,948.34      4
+  USDC            2,110,592.15    1,913,062.36    104
+  DOK             2,000,000.00    2,000,000.00      2
+  LIFE            1,843,900.00    2,499,000.00      3
+  DUMACRATS       1,727,679.54    1,727,679.54      2
+  AUTO            1,573,155.97    4,237,023.84      6
+  OCN             1,570,922.36    1,831,399.77      5
+  BDP             1,428,061.00    1,651,909.69      3
+  SSHIP           1,318,095.71    1,318,095.71      2
+  BIT             1,277,846.12    2,358,468.96      4
+  ETHEREUM        1,133,797.04    1,133,797.04      2
+  MONKE           1,091,389.32    1,091,389.32      2
+  OPT             1,067,300.00    8,058,541.39      3
+  BUDDY           1,052,579.16 1,094,576,371.30    653
+  GORKLON         1,016,583.68    1,016,583.68      2
+  MOGG            1,007,503.19    1,007,503.19      2
+  PEELY             980,551.29      980,551.29      2
+  JUSTIN            944,529.77      944,529.77      2
+  sat1              867,309.92      867,309.92     24
+  sato              856,824.14      856,824.14     38
+  ZSC               851,030.00      887,659.74      4
+  STC               842,177.12      933,882.70     21
+  QACE              829,526.65      495,841.24      4
+  IPL               760,110.00      764,706.22      4
+  EXITPAD           749,434.06  252,374,327.02    299
+  BIO               640,165.39            0.00      1
+  KIND              619,624.00    2,563,369.04      3
+  TAX               582,000.00   19,400,000.00      2
+  MCPAX             579,327.62   11,586,552.48      3
+  GOBLIN            539,398.08      539,398.08      2
+  IHT               497,786.00      792,174.19      2
+  FRAME             488,878.87   16,295,962.28      2
+  aliens.gov        483,032.96      483,032.96      2
+  HIT               369,270.75      369,270.75      2
+  Perpect           321,084.36    1,284,337.46      2
+  DRT               308,986.00    7,853,751.86      3
+  USDT              284,590.58      299,965.31    317
+  BAG               284,480.15    1,236,870.22      2
+  PTOY              269,545.64      276,376.32      5
+  ELEC              249,362.00      253,578.46      3
+  UTNP              226,287.83      778,753.87      2
+  FLOOD             186,021.58       74,249.62      2
+  WIN               181,488.34   18,148,833.86      3
+  SNT               176,596.40      176,708.28      8
+  WINGS             175,804.50      252,599.02      3
+  ROOBEE            138,249.10      178,187.05      3
+  DOLO              130,772.23            0.00      1
+  UPEGSTR           121,545.55    1,215,455.49      2
+  WSM                98,783.00      153,700.00      4
+  XCON               88,315.70    1,308,755.79      2
+  LAMB               85,924.73       97,968.64      3
+  FXT                69,850.00   11,703,914.84      2
+  ETS                66,716.46       66,716.46      2
+  BTBT               64,600.49       64,600.49      2
+  l20p               58,656.10       58,656.10     11
+  SATOSTR            55,665.92    1,855,530.63      2
+  AI                 55,403.05       55,403.05      6
+  vita               51,460.73       51,460.73      2
+  VITA               46,518.15       55,363.51      9
+  ASSET              39,325.97       39,325.97      8
+  Falcon             34,909.13       34,909.13      2
+  BWOJAK             34,722.01       34,722.01      2
+  LINA               33,066.57       33,801.05      4
+  NKP                32,685.01      653,700.24      4
+  CTR                31,970.18      229,303.31      4
+  STAR               30,921.98      147,690.58      3
+  PARA               26,481.07       26,481.07      2
+  wASH               25,432.63      508,652.57      3
+  AUC                23,000.00       35,318.11      2
+  REVV               22,113.50       23,192.25      3
+  USD1               21,916.68       78,272.57      6
+  DAI                20,000.00       20,000.00     10
+  MIQ                18,855.59       18,855.59     10
+  DEPLOY             15,750.19      393,754.86      4
+  RAIL               15,745.15       15,745.15      2
+  OM                 12,838.05       12,913.10     12
+  BIST               11,697.00       30,893.91      4
+  TVK                11,236.90       11,236.90      4
+  777                10,880.39       10,880.39      2
+  LNC                 9,930.00       47,056.33      4
+  LUN                 8,596.35       10,476.03      2
+  DRGN                7,926.00        8,522.45      3
+  POND                7,504.75        7,809.24      3
+  IXT                 7,373.16    1,120,707.31      4
+  FRONT               7,281.49        7,353.64      7
+  FTX                 6,203.00      178,246.41      3
+  BZRX                5,470.83        5,470.83      2
+  OCEAN               5,409.58        5,685.96      8
+  APM                 5,267.00       33,632.37      3
+  BAD                 4,671.73       93,434.55      2
+  UTK                 4,432.70        4,492.45      4
+  REX                 4,366.00       82,573.68      2
+  PAN                 3,314.85        3,368.85      3
+  SXP                 3,292.76        3,292.76      2
+  LA                  3,216.33        9,864.12      4
+  STPT                2,767.95        2,767.95      4
+  EXM                 2,670.00        6,479.28      2
+  FAN                 2,498.65       83,288.40      4
+  WILD                2,039.00      586,475.61      2
+  U5DC                2,000.00            0.00      2
+  ETH                 1,973.34            0.00      6
+  WETH                1,841.86            0.00      2
+  LEO                 1,721.71        2,093.07      5
+  MO                  1,603.38        1,911.35      2
+  DDF                 1,381.59        5,480.96      2
+  OXT                 1,196.41        1,235.15      3
+  WOZX                1,153.96        4,486.08      2
+  PUNDIX              1,119.80        1,252.47      3
+  PNT                 1,018.05        1,916.41      2
+  SAN                 1,000.00        5,772.82      2
+  THETA               1,000.00        1,000.00      2
+  Wrapped Ethereum        1,000.00            0.00      1
+  OGN                   949.94        1,074.95      2
+  LORD                  875.00        1,130.79      5
+  BTNYX                 642.00       10,499.57      2
+  OAX                   576.90          840.34      4
+  CL                    507.00      576,138.49      2
+  TORN                  344.86          344.86      2
+  Pepe                  325.98          325.98      2
+  MTC                   313.24      592,357.17      2
+  SUPERBID              312.05        4,992.61      2
+  TIX                   264.11    3,023,743.73      2
+  COCOS                 241.52          241.52      2
+  PROS                  219.17          219.17      2
+  BEST                  210.79          304.62      2
+  MAHA                  159.87          319.74      3
+  GHST                  134.08          198.44      2
+  GT                    116.93          455.02      2
+  BTRST                 110.83          117.48      2
+  EVN                   108.65      599,003.98      2
+  BUSD                    0.00            0.00      2
+  KNC                     0.00          361.00      1
+
+════════════════════════════════════════════════════════════
+
+[+] Edge list saved: /home/digitalhub/work/notebooks/py_analysis/0xF7cFFC...019A/trace_0xF7cFFC...019A_backward.csv
+[+] Token flows saved (all): /home/digitalhub/work/notebooks/py_analysis/0xF7cFFC...019A/token_flows_0xF7cFFC...019A_backward.csv
+[+] Token flows saved (signal only): /home/digitalhub/work/notebooks/py_analysis/0xF7cFFC...019A/token_flows_0xF7cFFC...019A_backward_signal.csv

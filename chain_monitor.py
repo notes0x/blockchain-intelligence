@@ -188,7 +188,19 @@ ERC20_MINIMAL_ABI = [
      "stateMutability": "view", "type": "function", "inputs": []},
 ]
 
-# ── Alert CSV ────────────────────────────────────────────────────
+# ── Step 5 defaults ──────────────────────────────────────────────
+TRIAGE_DEFAULT_MAX_CONCURRENT = 3     # max simultaneous triage processes
+TRIAGE_WORKER_SCRIPT          = "auto_triage_worker.py"
+TRIAGE_REAP_INTERVAL_BLOCKS   = 1     # check for completed processes every N blocks
+
+# Confidence thresholds — when to auto-trigger triage
+TRIAGE_CONF_FAN_IN_SENDERS    = 8     # FAN_IN: min unique senders
+TRIAGE_CONF_FAN_IN_ETH        = 1.0   # FAN_IN: min ETH received
+TRIAGE_CONF_VELOCITY_TX_COUNT = 50    # VELOCITY: max on-chain txs (fresh wallet)
+TRIAGE_CONF_VELOCITY_ETH      = 5.0   # VELOCITY: min ETH retained
+TRIAGE_CONF_SPOOF_RECIPIENTS  = 5     # SPOOF: min unique recipients
+
+# ── Alert CSV ────────────────────────────────────────────────────────
 ALERT_LOG_FILENAME = "chain_monitor_alerts.csv"
 
 # Superset of all Step 1 + Step 2 columns.
@@ -683,31 +695,329 @@ class StateManager:
         return self.load().get("last_processed_block")
 
 
+def _safe_float(val) -> float:
+    """Safely coerce a value to float, returning 0.0 on failure."""
+    try:
+        return float(val) if val not in (None, "", "nan") else 0.0
+    except (ValueError, TypeError):
+        return 0.0
+
+
 class TriageDispatcher:
     """
-    Step 5 stub — fire-and-forget subprocess call to wallet_investigator.py.
-    Deduplicates by address: one investigation per address per session.
+    Step 5 — Fire-and-forget auto-triage via subprocess.
+
+    DESIGN
+    ──────
+    The monitoring loop must never block. WalletInvestigator.investigate()
+    takes 20-120 seconds per address (paginated Etherscan calls, graph
+    construction, PDF export). Running it inline would stall block
+    processing, missing real-time alerts.
+
+    Solution: subprocess.Popen with stdout=PIPE. The parent process
+    continues monitoring. A lightweight reap loop (_reap_finished) harvests
+    completed processes on every dispatch() call and after each block.
+
+    PROCESS LIFECYCLE
+    ─────────────────
+        1. dispatch(alert) called by _process_block
+        2. Confidence gate: does this alert meet the threshold?
+           If not → drop silently (no log, no subprocess)
+        3. Dedup gate: has this address been queued this session?
+           If yes → drop (one investigation per address)
+        4. Concurrency gate: is the pool at max_concurrent?
+           If yes → queue in _pending deque, retry on next reap cycle
+        5. Spawn subprocess: auto_triage_worker.py <address> ...
+           stdout=PIPE so we can read the JSON result line
+        6. _reap_finished() polls all active Popens without blocking
+           (poll(), not wait()). Completed processes → read stdout →
+           parse JSON result → log to CSV → notify terminal if HIGH+.
+
+    RESULT CAPTURE
+    ──────────────
+    auto_triage_worker.py prints one JSON line as its last stdout line:
+        {"address": "0x...", "score": 75, "priority": "HIGH", ...}
+    The parent reads this after the process exits. The worker also writes
+    to triage/auto_triage_results.csv and triage/triage_log.csv directly
+    (using file-level locking for safe concurrent writes).
+
+    CONCURRENCY MODEL
+    ─────────────────
+    max_concurrent (default: 3) prevents hammering Etherscan API.
+    Etherscan free tier: 5 req/sec. wallet_investigator.py uses ~1 req/sec
+    per instance. 3 concurrent = ~3 req/sec, safely within free tier limits.
+    Excess alerts go into _pending deque (FIFO). Processed as slots open.
+
+    DEDUPLICATION
+    ─────────────
+    _queued set: address → never investigated twice in a session.
+    This is intentional — if the same address appears in 10 FAN_IN alerts
+    over 6 hours, we investigate it once and the result covers all alerts.
     """
 
-    def __init__(self, script_dir: str, enabled: bool = False):
-        self._script  = os.path.join(script_dir, "wallet_investigator.py")
-        self._enabled = enabled
+    def __init__(
+        self,
+        script_dir:     str,
+        output_dir:     str,
+        enabled:        bool = False,
+        max_concurrent: int  = TRIAGE_DEFAULT_MAX_CONCURRENT,
+        chain:          str  = "ethereum",
+    ):
+        self._worker      = os.path.join(script_dir, TRIAGE_WORKER_SCRIPT)
+        self._output_dir  = output_dir
+        self._enabled     = enabled
+        self._max_conc    = max_concurrent
+        self._chain       = chain
+
+        # Dedup: addresses investigated this session
         self._queued: set = set()
 
-    def dispatch(self, address: str, alert_id: str):
-        if not self._enabled or address in self._queued:
+        # Active subprocesses: list of (Popen, address, alert_id, start_time)
+        self._active: list = []
+
+        # Overflow queue: alerts waiting for a free slot
+        self._pending: deque = deque()
+
+        # Counters
+        self._dispatched  = 0
+        self._completed   = 0
+        self._high_hits   = 0
+        self._dropped     = 0   # didn't meet confidence threshold
+
+        if enabled:
+            if not os.path.exists(self._worker):
+                print(f"  [Step 5] WARNING: worker not found at {self._worker}")
+                print(f"           Auto-triage will be disabled.")
+                self._enabled = False
+            else:
+                print(f"  [Step 5] TriageDispatcher: "
+                      f"max_concurrent={max_concurrent}  chain={chain}  "
+                      f"worker={TRIAGE_WORKER_SCRIPT}")
+
+    # ── Public interface ─────────────────────────────────────────
+
+    def dispatch(self, alert: dict, alert_id: str):
+        """
+        Evaluate confidence gate and enqueue alert for triage if it passes.
+        Called by _process_block for every alert fired by any detector.
+
+        Parameters
+        ----------
+        alert    : full alert dict (keys from ALERT_COLUMNS)
+        alert_id : e.g. "ALERT-000182"
+        """
+        if not self._enabled:
             return
+
+        # Reap any completed processes first (maintain accurate slot count)
+        self._reap_finished()
+
+        address = alert.get("matched_address", "").lower().strip()
+        if not address or not address.startswith("0x"):
+            return
+
+        # ── Dedup gate ────────────────────────────────────────────
+        if address in self._queued:
+            return
+
+        # ── Confidence gate ───────────────────────────────────────
+        if not self._meets_threshold(alert):
+            self._dropped += 1
+            return
+
         self._queued.add(address)
-        print(f"\n  {_C.CYAN}[TRIAGE]{_C.RESET} Dispatching → {address}  ({alert_id})")
+
+        # ── Slot gate ─────────────────────────────────────────────
+        if len(self._active) >= self._max_conc:
+            self._pending.append((alert, alert_id))
+            print(f"  {_C.DIM}[Step 5] Queued (pool full {len(self._active)}/{self._max_conc})"
+                  f": {address[:12]}...  {alert_id}{_C.RESET}")
+            return
+
+        self._spawn(address, alert_id, alert.get("alert_type", ""))
+
+    def reap(self):
+        """
+        Called periodically by ChainMonitor (every TRIAGE_REAP_INTERVAL_BLOCKS).
+        Harvests completed processes and drains the pending queue.
+        """
+        if not self._enabled:
+            return
+        self._reap_finished()
+
+    def stats(self) -> dict:
+        return {
+            "dispatched":  self._dispatched,
+            "active":      len(self._active),
+            "pending":     len(self._pending),
+            "completed":   self._completed,
+            "high_hits":   self._high_hits,
+            "dropped":     self._dropped,
+        }
+
+    # ── Internal helpers ─────────────────────────────────────────
+
+    def _meets_threshold(self, alert: dict) -> bool:
+        """
+        Confidence gate: return True if this alert is high-confidence
+        enough to warrant automatic triage.
+
+        Rules (any one must pass):
+            KNOWN_ADDRESS_TRANSACTION:  always triage
+            FAN_IN_DETECTED:            senders >= 8  AND  eth >= 1.0
+            VELOCITY_ALERT:             on-chain tx count <= 50 (fresh wallet)
+                                        AND eth_in >= 5.0
+            SPOOF_TOKEN_SENDER:         recipient_count >= 5
+            SPOOF_CONTRACT_DEPLOYED:    always triage (rare, always interesting)
+
+        Rationale:
+            Low-confidence alerts (5 senders, 0.1 ETH) are noisy and
+            would exhaust the Etherscan free tier. These thresholds match
+            the analyst workflow: you'd manually investigate addresses
+            with these characteristics.
+        """
+        atype = alert.get("alert_type", "")
+
+        if atype == "KNOWN_ADDRESS_TRANSACTION":
+            return True   # Step 1 alerts are always high-confidence
+
+        if atype == "FAN_IN_DETECTED":
+            senders = int(alert.get("unique_sender_count") or 0)
+            eth     = _safe_float(alert.get("total_eth_received"))
+            return senders >= TRIAGE_CONF_FAN_IN_SENDERS and eth >= TRIAGE_CONF_FAN_IN_ETH
+
+        if atype == "VELOCITY_ALERT":
+            tx_count = int(alert.get("wallet_age_days") or 9999)   # stores onchain tx count
+            eth_in   = _safe_float(alert.get("eth_received_window"))
+            return tx_count <= TRIAGE_CONF_VELOCITY_TX_COUNT and eth_in >= TRIAGE_CONF_VELOCITY_ETH
+
+        if atype == "SPOOF_TOKEN_SENDER":
+            recipients = int(alert.get("recipient_count") or 0)
+            return recipients >= TRIAGE_CONF_SPOOF_RECIPIENTS
+
+        if atype == "SPOOF_CONTRACT_DEPLOYED":
+            return True   # rare events, always worth investigating
+
+        return False
+
+    def _spawn(self, address: str, alert_id: str, alert_type: str):
+        """
+        Launch auto_triage_worker.py as a non-blocking subprocess.
+        stdout=PIPE so we can read the JSON result after the process exits.
+        stderr goes to DEVNULL — worker writes errors there for cleanliness.
+        """
+        cmd = [
+            sys.executable, self._worker,
+            address, alert_id, alert_type,
+            self._output_dir,
+            self._chain,
+        ]
         try:
-            subprocess.Popen(
-                [sys.executable, self._script, address, "ethereum"],
-                stdout=subprocess.DEVNULL,
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 cwd=_SCRIPT_DIR,
             )
+            self._active.append((proc, address, alert_id, time.time()))
+            self._dispatched += 1
+            print(f"  {_C.CYAN}[Step 5]{_C.RESET} "
+                  f"Auto-triage → {address[:16]}...  "
+                  f"{alert_id}  [{alert_type}]  "
+                  f"(active: {len(self._active)}/{self._max_conc})")
         except Exception as e:
-            print(f"  [!!] Triage failed: {e}")
+            print(f"  [!!] Step 5 spawn failed for {address}: {e}")
+            self._queued.discard(address)   # allow retry
+
+    def _reap_finished(self):
+        """
+        Non-blocking harvest of completed subprocesses.
+        Reads result JSON, logs terminal notification for HIGH+ scores,
+        then drains pending queue into freed slots.
+        """
+        still_running = []
+        for proc, address, alert_id, start_ts in self._active:
+            ret = proc.poll()  # None = still running, int = exit code
+            if ret is None:
+                still_running.append((proc, address, alert_id, start_ts))
+                continue
+
+            # Process finished — harvest result
+            self._completed += 1
+            duration = time.time() - start_ts
+
+            result = self._read_result(proc, address, alert_id, duration)
+            if result:
+                self._notify_if_high(result, duration)
+
+        self._active = still_running
+
+        # Drain pending queue into freed slots
+        while self._pending and len(self._active) < self._max_conc:
+            pending_alert, pending_aid = self._pending.popleft()
+            pending_addr = pending_alert.get("matched_address", "").lower()
+            pending_type = pending_alert.get("alert_type", "")
+            self._spawn(pending_addr, pending_aid, pending_type)
+
+    def _read_result(
+        self,
+        proc:     "subprocess.Popen",
+        address:  str,
+        alert_id: str,
+        duration: float,
+    ) -> dict | None:
+        """
+        Read the JSON result line from a completed worker process.
+        The worker prints exactly one JSON line as its last stdout output.
+        Returns the parsed dict or None if parsing fails.
+        """
+        try:
+            raw_out, _ = proc.communicate(timeout=5)
+            if not raw_out:
+                return None
+            # Find the last non-empty line (the JSON result)
+            lines = raw_out.decode("utf-8", errors="replace").strip().splitlines()
+            for line in reversed(lines):
+                line = line.strip()
+                if line.startswith("{"):
+                    return json.loads(line)
+        except Exception:
+            pass
+        return None
+
+    def _notify_if_high(self, result: dict, duration: float):
+        """
+        Print a prominent terminal notification when a completed triage
+        returns a HIGH or CRITICAL score. This is the analyst's cue to
+        immediately investigate the address.
+        """
+        priority = result.get("priority", "LOW")
+        score    = result.get("score",    0)
+        address  = result.get("address",  "")
+        alert_id = result.get("alert_id", "")
+        flags    = result.get("flags",    [])
+
+        if score < 50:   # HIGH threshold from triage_alerts.py
+            return
+
+        self._high_hits += 1
+        c     = _C
+        color = c.RED if priority == "CRITICAL" else c.ORANGE
+        band  = "🔴 CRITICAL" if priority == "CRITICAL" else "🔴 HIGH"
+
+        print(f"\n{color}{c.BOLD}{'╔' + '═'*60 + '╗'}{c.RESET}")
+        print(f"{color}{c.BOLD}  ⚠  AUTO-TRIAGE HIT — {band}  (score={score}){c.RESET}")
+        print(f"{color}{c.BOLD}{'╠' + '═'*60 + '╣'}{c.RESET}")
+        print(f"  {c.BOLD}Alert    :{c.RESET} {alert_id}")
+        print(f"  {c.BOLD}Address  :{c.RESET} {color}{address}{c.RESET}")
+        print(f"  {c.BOLD}Score    :{c.RESET} {color}{c.BOLD}{score}{c.RESET}")
+        print(f"  {c.BOLD}Priority :{c.RESET} {color}{c.BOLD}{priority}{c.RESET}")
+        if flags:
+            print(f"  {c.BOLD}Flags    :{c.RESET} {color}{' | '.join(flags[:5])}{c.RESET}")
+        print(f"  {c.BOLD}Duration :{c.RESET} {duration:.0f}s")
+        print(f"  {c.BOLD}Explore  :{c.RESET} {c.CYAN}https://etherscan.io/address/{address}{c.RESET}")
+        print(f"  {c.BOLD}Command  :{c.RESET} python wallet_investigator.py {address} ethereum")
+        print(f"{color}{c.BOLD}{'╚' + '═'*60 + '╝'}{c.RESET}\n")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -2836,9 +3146,11 @@ class ChainMonitor:
         wss_url:        str,
         output_dir:     str,
         detectors:      list,
-        catchup_blocks: int  = 0,
-        verbose:        bool = False,
-        auto_triage:    bool = False,
+        catchup_blocks:  int  = 0,
+        verbose:         bool = False,
+        auto_triage:     bool = False,
+        max_concurrent:  int  = TRIAGE_DEFAULT_MAX_CONCURRENT,
+        chain:           str  = "ethereum",
     ):
         self.http_url  = http_url
         self.wss_url   = wss_url
@@ -2851,7 +3163,13 @@ class ChainMonitor:
 
         self.logger = AlertLogger(output_dir)
         self.state  = StateManager(output_dir)
-        self.triage = TriageDispatcher(_SCRIPT_DIR, enabled=auto_triage)
+        self.triage = TriageDispatcher(
+            script_dir=_SCRIPT_DIR,
+            output_dir=output_dir,
+            enabled=auto_triage,
+            max_concurrent=max_concurrent,
+            chain=chain,
+        )
 
         self._seen_blocks     = deque(maxlen=500)
         self._catchup_start   = self._resolve_catchup(catchup_blocks)
@@ -2890,7 +3208,15 @@ class ChainMonitor:
         print(f"  Alert log    : {self.logger.csv_path}")
         if self._catchup_start:
             print(f"  Catchup from : block {self._catchup_start:,}")
-        print(f"  Auto-triage  : {'ON' if self.triage._enabled else 'OFF'}")
+        triage_status = (
+            f"ON  (max {self.triage._max_conc} concurrent  "
+            f"thresholds: fan_in>={TRIAGE_CONF_FAN_IN_SENDERS}s/"
+            f"{TRIAGE_CONF_FAN_IN_ETH}ETH  "
+            f"velocity<={TRIAGE_CONF_VELOCITY_TX_COUNT}tx/"
+            f"{TRIAGE_CONF_VELOCITY_ETH}ETH  "
+            f"spoof>={TRIAGE_CONF_SPOOF_RECIPIENTS}r)"
+        ) if self.triage._enabled else "OFF  (use --auto-triage to enable)"
+        print(f"  Auto-triage  : {triage_status}")
         print(f"{c.BOLD}{'═'*62}{c.RESET}\n")
 
     # ── Block normalisation ───────────────────────────────────────
@@ -2985,8 +3311,9 @@ class ChainMonitor:
                 self._alerts_total += 1
                 alert_id           = self.logger.log(alert)
                 self.logger.print_alert(alert, alert_id)
-                self.triage.dispatch(alert.get("matched_address", ""), alert_id)
+                self.triage.dispatch(alert, alert_id)
 
+        self.triage.reap()
         return n_alerts
 
     def _heartbeat(self, block: int):
@@ -3000,6 +3327,8 @@ class ChainMonitor:
         for det in self.detectors:
             if hasattr(det, "stats"):
                 print(f"    {det.name}: {det.stats()}")
+        if self.triage._enabled:
+            print(f"    TRIAGE_DISPATCHER: {self.triage.stats()}")
 
     # ── Catchup ───────────────────────────────────────────────────
 
@@ -3240,7 +3569,19 @@ Examples:
     p.add_argument("--catchup-blocks", type=int, default=0, metavar="N")
     p.add_argument("--poll",           action="store_true")
     p.add_argument("--output",         default="./alerts", metavar="DIR")
-    p.add_argument("--auto-triage",    action="store_true")
+    p.add_argument("--auto-triage",    action="store_true",
+                   help="Enable Step 5: auto-run triage on high-confidence alerts")
+    p.add_argument(
+        "--triage-max-concurrent", type=int,
+        default=TRIAGE_DEFAULT_MAX_CONCURRENT, metavar="N",
+        help=f"Max simultaneous triage processes (default: {TRIAGE_DEFAULT_MAX_CONCURRENT}). "
+             "Controls Etherscan API rate usage.",
+    )
+    p.add_argument(
+        "--triage-threshold", type=int, default=None, metavar="N",
+        help="Override FAN_IN sender threshold for auto-triage trigger "
+             "(e.g. --triage-threshold 6 fires on 6+ senders instead of 8).",
+    )
     p.add_argument("--verbose",        action="store_true")
     p.add_argument("--list-watchset",  action="store_true")
     return p.parse_args()
@@ -3345,6 +3686,13 @@ def main():
         print("[!!] No detectors active. Use --steps 1 2 3 4.")
         sys.exit(1)
 
+    # Apply optional triage threshold override
+    if args.triage_threshold is not None:
+        import chain_monitor as _cm_self
+        _cm_self.TRIAGE_CONF_FAN_IN_SENDERS = args.triage_threshold
+        print(f"  [Step 5] Triage threshold overridden: "
+              f"fan_in senders >= {args.triage_threshold}")
+
     ChainMonitor(
         http_url=http_url, wss_url=wss_url,
         output_dir=args.output,
@@ -3352,6 +3700,7 @@ def main():
         catchup_blocks=args.catchup_blocks,
         verbose=args.verbose,
         auto_triage=args.auto_triage,
+        max_concurrent=args.triage_max_concurrent,
     ).run(use_poll=args.poll)
 
 
