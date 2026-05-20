@@ -90,7 +90,14 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const nodeMap = new Map();
     const links = [];
 
+    const seed = (seedAddress || "").toLowerCase();
     for (const e of edges) {
+      // For forward traces, the graph includes ALL transactions of every visited node —
+      // including historical inbound-to-seed edges (funder→seed) that are irrelevant to
+      // where funds went. Drop any edge whose receiver IS the seed in a forward trace;
+      // those edges belong in a backward trace, not a forward one.
+      if (direction === "forward" && (e.to || "").toLowerCase() === seed) continue;
+
       const w = parseFloat(e.weight) || 0;
       if (!nodeMap.has(e.from)) nodeMap.set(e.from, { id: e.from, totalEth: 0 });
       if (!nodeMap.has(e.to))   nodeMap.set(e.to,   { id: e.to,   totalEth: 0 });
