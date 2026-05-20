@@ -92,12 +92,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     const seed = (seedAddress || "").toLowerCase();
     for (const e of edges) {
-      // For forward traces, the graph includes ALL transactions of every visited node —
-      // including historical inbound-to-seed edges (funder→seed) that are irrelevant to
-      // where funds went. Drop any edge whose receiver IS the seed in a forward trace;
-      // those edges belong in a backward trace, not a forward one.
-      if (direction === "forward" && (e.to || "").toLowerCase() === seed) continue;
-
+      // Backend now properly filters edges by direction, so only forward-relevant
+      // edges (outflows) are included for forward traces, and backward-relevant
+      // edges (inflows) for backward traces.
       const w = parseFloat(e.weight) || 0;
       if (!nodeMap.has(e.from)) nodeMap.set(e.from, { id: e.from, totalEth: 0 });
       if (!nodeMap.has(e.to))   nodeMap.set(e.to,   { id: e.to,   totalEth: 0 });
@@ -109,6 +106,13 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const graphNodes = Array.from(nodeMap.values());
     const maxEth = Math.max(...graphNodes.map((n) => n.totalEth), 1);
     const rScale = d3.scaleSqrt().domain([0, maxEth]).range([6, 28]);
+
+    // FIX: Pin seed node to exact center before simulation starts
+    const seedNode = graphNodes.find((n) => n.id.toLowerCase() === seed);
+    if (seedNode) {
+      seedNode.fx = width / 2;
+      seedNode.fy = height / 2;
+    }
 
     d3.select(svgEl).selectAll("*").remove();
 

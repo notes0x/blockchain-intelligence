@@ -543,7 +543,14 @@ class MultiHopTracer:
                         print(f"         Continue trace on {dest} for: {current_addr}")
 
                 # Add normal tx edges to graph
+                # FIX: Filter edges by direction — forward traces show only outflows,
+                # backward traces show only inflows. This ensures seed stays central.
                 sig = df[(df["value_eth"] >= min_eth) & (df["isError"] == 0)]
+                if direction == "forward":
+                    sig = sig[sig["direction"] == "out"]
+                else:  # backward
+                    sig = sig[sig["direction"] == "in"]
+
                 for _, tx in sig.iterrows():
                     if tx["from"] and tx["to"]:
                         G.add_edge(
@@ -558,6 +565,12 @@ class MultiHopTracer:
             # Tornado Cash withdrawals, multi-sig relays, etc.
             if not internal_df.empty:
                 int_sig = internal_df[internal_df["value_eth"] >= min_eth]
+                # FIX: Filter by direction to match forward/backward trace semantics
+                if direction == "forward":
+                    int_sig = int_sig[int_sig["direction"] == "out"]
+                else:  # backward
+                    int_sig = int_sig[int_sig["direction"] == "in"]
+
                 for _, tx in int_sig.iterrows():
                     if tx["from"] and tx["to"]:
                         G.add_edge(
