@@ -13,48 +13,30 @@ import * as d3 from "d3";
  *   - unknown: grey
  */
 
-const KNOWN_PATTERNS = {
-  mixer: /tornado|railgun|mixer|tumbler|wasabi|coinjoin/i,
-  exchange: /binance|coinbase|kraken|bitfinex|huobi|okx|ftx|bybit|gemini|kucoin|cex/i,
-  defi: /uniswap|aave|compound|curve|sushi|1inch|balancer|maker|dex/i,
-  bridge: /bridge|arbitrum|optimism|polygon|stargate|hop\.exchange/i,
-};
-
-function nodeColor(address, seedAddress, label) {
-  const lbl = (label || "").toLowerCase();
-  const addr = (address || "").toLowerCase();
-  if (addr === seedAddress?.toLowerCase()) return "#22d3ee"; // cyan — seed
-  if (KNOWN_PATTERNS.mixer.test(lbl)) return "#ef4444"; // red — mixer
-  if (KNOWN_PATTERNS.exchange.test(lbl)) return "#3b82f6"; // blue — CEX
-  if (KNOWN_PATTERNS.defi.test(lbl)) return "#8b5cf6"; // purple — DeFi
-  if (KNOWN_PATTERNS.bridge.test(lbl)) return "#f97316"; // orange — bridge
-  return "#64748b"; // grey — unknown
+function nodeColor(address, seedAddress, nodeType) {
+  if ((address || "").toLowerCase() === (seedAddress || "").toLowerCase()) return "#00BCD4";
+  switch (nodeType) {
+    case "mixer":     return "#EF4444";
+    case "cex":       return "#3B82F6";
+    case "defi":      return "#8B5CF6";
+    case "bridge":    return "#F97316";
+    case "high_risk": return "#DC2626";
+    default:          return "#6B7280";
+  }
 }
 
 const LEGEND_ITEMS = [
-  { color: "#22d3ee", label: "Seed address" },
-  { color: "#ef4444", label: "Mixer" },
-  { color: "#3b82f6", label: "Exchange/CEX" },
-  { color: "#8b5cf6", label: "DeFi" },
-  { color: "#f97316", label: "Bridge" },
-  { color: "#64748b", label: "Unknown" },
+  { color: "#00BCD4", label: "Seed address" },
+  { color: "#EF4444", label: "Mixer" },
+  { color: "#3B82F6", label: "Exchange/CEX" },
+  { color: "#8B5CF6", label: "DeFi" },
+  { color: "#F97316", label: "Bridge" },
+  { color: "#DC2626", label: "High risk" },
+  { color: "#6B7280", label: "Unknown" },
 ];
 
-function DirectionBadge({ direction }) {
-  const isForward = direction !== "backward";
-  return (
-    <div className="flex items-center gap-1.5 ml-auto">
-      <span className={`text-xs font-mono px-2 py-0.5 rounded border ${isForward ? "border-cyan-700 text-cyan-400 bg-cyan-950/30" : "border-orange-700 text-orange-400 bg-orange-950/30"}`}>
-        {isForward ? "→ forward" : "← backward"}
-      </span>
-      <span className="text-xs text-slate-500">
-        Arrow tip = {isForward ? "recipient" : "target wallet"}
-      </span>
-    </div>
-  );
-}
-
 function Legend({ direction }) {
+  const isForward = direction !== "backward";
   return (
     <div className="flex gap-4 px-4 py-2 bg-navy-900/60 border-b border-navy-700 text-xs flex-wrap items-center">
       {LEGEND_ITEMS.map(({ color, label }) => (
@@ -63,7 +45,11 @@ function Legend({ direction }) {
           <span className="text-slate-400">{label}</span>
         </div>
       ))}
-      {direction && <DirectionBadge direction={direction} />}
+      {direction && (
+        <span className={`ml-auto text-xs font-mono px-2 py-0.5 rounded border ${isForward ? "border-slate-600 text-slate-400" : "border-slate-600 text-slate-400"}`}>
+          {isForward ? "→ forward" : "← backward"}
+        </span>
+      )}
     </div>
   );
 }
@@ -90,15 +76,16 @@ function CollapseIcon() {
   );
 }
 
-export default function TraceGraph({ edges, seedAddress, onNodeClick, direction = "forward" }) {
+export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, direction = "forward" }) {
   const svgRef = useRef(null);
   const svgExpandRef = useRef(null);
   const [expanded, setExpanded] = useState(false);
 
   function buildGraph(svgEl, width, height) {
-    // Arrow color encodes fund-flow direction: cyan for forward (outbound), orange for backward (inbound)
-    const arrowColor = direction === "backward" ? "#f97316" : "#22d3ee";
     if (!svgEl || !edges || edges.length === 0) return () => {};
+
+    // Fix 2: build address → node_type lookup from backend-supplied nodes array
+    const nodeTypeMap = new Map(nodes.map((n) => [n.id, n.node_type]));
 
     const nodeMap = new Map();
     const links = [];
@@ -112,8 +99,8 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick, direction 
       links.push({ source: e.from, target: e.to, weight: w });
     }
 
-    const nodes = Array.from(nodeMap.values());
-    const maxEth = Math.max(...nodes.map((n) => n.totalEth), 1);
+    const graphNodes = Array.from(nodeMap.values());
+    const maxEth = Math.max(...graphNodes.map((n) => n.totalEth), 1);
     const rScale = d3.scaleSqrt().domain([0, maxEth]).range([6, 28]);
 
     d3.select(svgEl).selectAll("*").remove();
@@ -128,14 +115,14 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick, direction 
     svg.append("defs").append("marker")
       .attr("id", "arrow")
       .attr("viewBox", "0 -5 10 10")
-      .attr("refX", 10)   // tip of triangle is at x=10 — aligns with line endpoint at node boundary
+      .attr("refX", 10)   // tip at x=10 aligns with line endpoint at node boundary
       .attr("refY", 0)
       .attr("markerWidth", 8)
       .attr("markerHeight", 8)
       .attr("orient", "auto")
       .append("path")
       .attr("d", "M0,-5L10,0L0,5")
-      .attr("fill", arrowColor);
+      .attr("fill", "#94a3b8"); // Fix 1: neutral fixed — no direction-based color
 
     const g = svg.append("g");
 
@@ -146,11 +133,11 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick, direction 
     );
 
     const sim = d3
-      .forceSimulation(nodes)
-      .force("link", d3.forceLink(links).id((d) => d.id).distance(120).strength(0.6))
-      .force("charge", d3.forceManyBody().strength(-400))
+      .forceSimulation(graphNodes)
+      .force("link", d3.forceLink(links).id((d) => d.id).distance(160))  // Fix 3: wider spacing
+      .force("charge", d3.forceManyBody().strength(-600))                 // Fix 3: stronger repulsion
       .force("center", d3.forceCenter(width / 2, height / 2))
-      .force("collision", d3.forceCollide().radius((d) => rScale(d.totalEth) + 4));
+      .force("collision", d3.forceCollide().radius((d) => rScale(d.totalEth) + 20)); // Fix 3: no overlap
 
     const maxW = Math.max(...links.map((l) => l.weight), 1);
     const wScale = d3.scaleLinear().domain([0, maxW]).range([1, 5]);
@@ -167,9 +154,9 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick, direction 
       .attr("text-anchor", "middle")
       .text((d) => d.weight.toFixed(3));
 
-    const node = g.append("g").selectAll("circle").data(nodes).join("circle")
+    const node = g.append("g").selectAll("circle").data(graphNodes).join("circle")
       .attr("r", (d) => rScale(d.totalEth))
-      .attr("fill", (d) => nodeColor(d.id, seedAddress, d.label))
+      .attr("fill", (d) => nodeColor(d.id, seedAddress, nodeTypeMap.get(d.id) || "unknown")) // Fix 2
       .attr("fill-opacity", 0.85)
       .attr("stroke", "#0f1524")
       .attr("stroke-width", 1.5)
@@ -184,7 +171,7 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick, direction 
 
     node.append("title").text((d) => `${d.id}\n${d.totalEth.toFixed(4)} ETH flow`);
 
-    const label = g.append("g").selectAll("text").data(nodes).join("text")
+    const label = g.append("g").selectAll("text").data(graphNodes).join("text")
       .attr("fill", "#94a3b8")
       .attr("font-size", 9)
       .attr("font-family", "monospace")

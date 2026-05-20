@@ -29,6 +29,24 @@ AUTO_TRIAGE  = os.path.join(PROJECT_ROOT, "alerts", "triage", "auto_triage_resul
 PROJECT_DIR   = Path(PROJECT_ROOT)
 FRONTEND_DIST = Path(__file__).parent / "frontend" / "dist"
 
+# Fix 2: load KNOWN_LABELS from the toolkit for node-type classification in the graph endpoint
+sys.path.insert(0, PROJECT_ROOT)
+try:
+    from wallet_investigator import KNOWN_LABELS as _KNOWN_LABELS
+except Exception:
+    _KNOWN_LABELS = {}
+
+
+def get_node_type(address: str) -> str:
+    info = _KNOWN_LABELS.get(address.lower(), {})
+    category = info.get("category", "").lower()
+    if category == "mixer":     return "mixer"
+    if category == "cex":       return "cex"
+    if category == "defi":      return "defi"
+    if category == "bridge":    return "bridge"
+    if category == "high_risk": return "high_risk"
+    return "unknown"
+
 app = Flask(__name__, static_folder=str(FRONTEND_DIST), static_url_path="")
 CORS(app, resources={r"/api/*": {"origins": "*"}})
 
@@ -369,7 +387,14 @@ def api_trace_result(job_id: str):
                 edges = read_csv_dicts(candidate)
                 break
 
-    return jsonify({"edges": edges, "status": job["status"], "address": address})
+    # Fix 2: build per-node type info so the frontend can colour nodes from KNOWN_LABELS
+    node_ids: set = set()
+    for e in edges:
+        if e.get("from"): node_ids.add(e["from"])
+        if e.get("to"):   node_ids.add(e["to"])
+    graph_nodes = [{"id": addr, "node_type": get_node_type(addr)} for addr in node_ids]
+
+    return jsonify({"edges": edges, "nodes": graph_nodes, "status": job["status"], "address": address})
 
 
 @app.get("/api/investigate/files/<job_id>")

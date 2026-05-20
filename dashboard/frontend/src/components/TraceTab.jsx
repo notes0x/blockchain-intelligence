@@ -59,6 +59,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   const [error, setError] = useState(null);
 
   const [edges, setEdges] = useState([]);
+  const [traceNodes, setTraceNodes] = useState([]);
   const [edgesLoading, setEdgesLoading] = useState(false);
   const [logLines, setLogLines] = useState([]);
   const [view, setView] = useState("graph"); // "graph" | "logs"
@@ -80,6 +81,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     setStreaming(false);
     setStreamDone(false);
     setEdges([]);
+    setTraceNodes([]);
     setLogLines([]);
     setView("graph");
     onJobStart?.(null);
@@ -118,6 +120,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
         .then((r) => r.json())
         .then((d) => {
           setEdges(d.edges || []);
+          setTraceNodes(d.nodes || []);
           setEdgesLoading(false);
         })
         .catch(() => setEdgesLoading(false));
@@ -129,7 +132,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       setEdgesLoading(true);
       fetch(`/api/trace/result/${jobId}`)
         .then((r) => r.json())
-        .then((d) => { setEdges(d.edges || []); setEdgesLoading(false); })
+        .then((d) => { setEdges(d.edges || []); setTraceNodes(d.nodes || []); setEdgesLoading(false); })
         .catch(() => setEdgesLoading(false));
     }
   }, [streamDone, jobId]);
@@ -330,6 +333,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
               ? <div className="text-slate-500 text-sm animate-pulse">Loading graph data…</div>
               : <TraceGraph
                   edges={edges}
+                  nodes={traceNodes}
                   seedAddress={address.trim()}
                   direction={direction}
                   onNodeClick={(addr) => onInvestigate?.(addr)}
