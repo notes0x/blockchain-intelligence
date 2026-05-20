@@ -331,6 +331,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
               : <TraceGraph
                   edges={edges}
                   seedAddress={address.trim()}
+                  direction={direction}
                   onNodeClick={(addr) => onInvestigate?.(addr)}
                 />
         )}

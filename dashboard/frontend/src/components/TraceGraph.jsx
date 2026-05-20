@@ -40,15 +40,30 @@ const LEGEND_ITEMS = [
   { color: "#64748b", label: "Unknown" },
 ];
 
-function Legend() {
+function DirectionBadge({ direction }) {
+  const isForward = direction !== "backward";
   return (
-    <div className="flex gap-4 px-4 py-2 bg-navy-900/60 border-b border-navy-700 text-xs flex-wrap">
+    <div className="flex items-center gap-1.5 ml-auto">
+      <span className={`text-xs font-mono px-2 py-0.5 rounded border ${isForward ? "border-cyan-700 text-cyan-400 bg-cyan-950/30" : "border-orange-700 text-orange-400 bg-orange-950/30"}`}>
+        {isForward ? "→ forward" : "← backward"}
+      </span>
+      <span className="text-xs text-slate-500">
+        Arrow tip = {isForward ? "recipient" : "target wallet"}
+      </span>
+    </div>
+  );
+}
+
+function Legend({ direction }) {
+  return (
+    <div className="flex gap-4 px-4 py-2 bg-navy-900/60 border-b border-navy-700 text-xs flex-wrap items-center">
       {LEGEND_ITEMS.map(({ color, label }) => (
         <div key={label} className="flex items-center gap-1.5">
           <span className="w-3 h-3 rounded-full inline-block" style={{ background: color }} />
           <span className="text-slate-400">{label}</span>
         </div>
       ))}
+      {direction && <DirectionBadge direction={direction} />}
     </div>
   );
 }
@@ -75,12 +90,14 @@ function CollapseIcon() {
   );
 }
 
-export default function TraceGraph({ edges, seedAddress, onNodeClick }) {
+export default function TraceGraph({ edges, seedAddress, onNodeClick, direction = "forward" }) {
   const svgRef = useRef(null);
   const svgExpandRef = useRef(null);
   const [expanded, setExpanded] = useState(false);
 
   function buildGraph(svgEl, width, height) {
+    // Arrow color encodes fund-flow direction: cyan for forward (outbound), orange for backward (inbound)
+    const arrowColor = direction === "backward" ? "#f97316" : "#22d3ee";
     if (!svgEl || !edges || edges.length === 0) return () => {};
 
     const nodeMap = new Map();
@@ -111,14 +128,14 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick }) {
     svg.append("defs").append("marker")
       .attr("id", "arrow")
       .attr("viewBox", "0 -5 10 10")
-      .attr("refX", 18)
+      .attr("refX", 10)   // tip of triangle is at x=10 — aligns with line endpoint at node boundary
       .attr("refY", 0)
-      .attr("markerWidth", 6)
-      .attr("markerHeight", 6)
+      .attr("markerWidth", 8)
+      .attr("markerHeight", 8)
       .attr("orient", "auto")
       .append("path")
       .attr("d", "M0,-5L10,0L0,5")
-      .attr("fill", "#475569");
+      .attr("fill", arrowColor);
 
     const g = svg.append("g");
 
@@ -176,9 +193,32 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick }) {
       .text((d) => `${d.id.slice(0, 6)}…${d.id.slice(-4)}`);
 
     sim.on("tick", () => {
+      // Clip line endpoints to node boundaries so arrowhead tip lands exactly at the node edge
       link
-        .attr("x1", (d) => d.source.x).attr("y1", (d) => d.source.y)
-        .attr("x2", (d) => d.target.x).attr("y2", (d) => d.target.y);
+        .attr("x1", (d) => {
+          const r = rScale(d.source.totalEth) + 2;
+          const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
+          const len = Math.sqrt(dx * dx + dy * dy) || 1;
+          return d.source.x + (dx / len) * r;
+        })
+        .attr("y1", (d) => {
+          const r = rScale(d.source.totalEth) + 2;
+          const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
+          const len = Math.sqrt(dx * dx + dy * dy) || 1;
+          return d.source.y + (dy / len) * r;
+        })
+        .attr("x2", (d) => {
+          const r = rScale(d.target.totalEth) + 2;
+          const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
+          const len = Math.sqrt(dx * dx + dy * dy) || 1;
+          return d.target.x - (dx / len) * r;
+        })
+        .attr("y2", (d) => {
+          const r = rScale(d.target.totalEth) + 2;
+          const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
+          const len = Math.sqrt(dx * dx + dy * dy) || 1;
+          return d.target.y - (dy / len) * r;
+        });
       edgeLabel
         .attr("x", (d) => (d.source.x + d.target.x) / 2)
         .attr("y", (d) => (d.source.y + d.target.y) / 2);
@@ -196,7 +236,7 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick }) {
     const width = svgRef.current?.clientWidth || 800;
     const cleanup = buildGraph(svgRef.current, width, 500);
     return cleanup;
-  }, [edges, seedAddress, expanded]);
+  }, [edges, seedAddress, expanded, direction]);
 
   // Draw on the expanded SVG (runs when overlay mounts)
   useEffect(() => {
@@ -209,7 +249,7 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick }) {
       buildGraph(svgExpandRef.current, width, height);
     });
     return () => cancelAnimationFrame(frame);
-  }, [edges, seedAddress, expanded]);
+  }, [edges, seedAddress, expanded, direction]);
 
   // Prevent body scroll while overlay is open
   useEffect(() => {
@@ -237,7 +277,7 @@ export default function TraceGraph({ edges, seedAddress, onNodeClick }) {
               Close
             </button>
           </div>
-          <Legend />
+          <Legend direction={direction} />
           <div className="flex-1 overflow-hidden">
             <svg
               ref={svgExpandRef}
