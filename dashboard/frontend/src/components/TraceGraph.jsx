@@ -93,6 +93,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const links = [];
 
     const seed = (seedAddress || "").toLowerCase();
+    const isBackward = direction === "backward";
+
     for (const e of edges) {
       // Backend now properly filters edges by direction, so only forward-relevant
       // edges (outflows) are included for forward traces, and backward-relevant
@@ -102,7 +104,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       if (!nodeMap.has(e.to))   nodeMap.set(e.to,   { id: e.to,   totalEth: 0 });
       nodeMap.get(e.from).totalEth += w;
       nodeMap.get(e.to).totalEth  += w;
-      links.push({ source: e.from, target: e.to, weight: w });
+      // For backward traces, reverse the visual direction so arrows point toward seed
+      const source = isBackward ? e.to : e.from;
+      const target = isBackward ? e.from : e.to;
+      links.push({ source, target, weight: w });
     }
 
     const graphNodes = Array.from(nodeMap.values());
