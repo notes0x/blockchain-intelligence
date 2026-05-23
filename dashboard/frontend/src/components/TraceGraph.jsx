@@ -93,7 +93,6 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const links = [];
 
     const seed = (seedAddress || "").toLowerCase();
-    const isBackward = direction === "backward";
 
     for (const e of edges) {
       // Backend now properly filters edges by direction, so only forward-relevant
@@ -104,10 +103,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       if (!nodeMap.has(e.to))   nodeMap.set(e.to,   { id: e.to,   totalEth: 0 });
       nodeMap.get(e.from).totalEth += w;
       nodeMap.get(e.to).totalEth  += w;
-      // For backward traces, reverse the visual direction so arrows point toward seed
-      const source = isBackward ? e.to : e.from;
-      const target = isBackward ? e.from : e.to;
-      links.push({ source, target, weight: w });
+      links.push({ source: e.from, target: e.to, weight: w });
     }
 
     const graphNodes = Array.from(nodeMap.values());
@@ -140,7 +136,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     });
 
     svg.append("defs").append("marker")
-      .attr("id", "arrow")
+      .attr("id", "arrow-forward")
       .attr("viewBox", "0 -5 10 10")
       .attr("refX", 10)   // tip at x=10 aligns with line endpoint at node boundary
       .attr("refY", 0)
@@ -149,7 +145,20 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .attr("orient", "auto")
       .append("path")
       .attr("d", "M0,-5L10,0L0,5")
-      .attr("fill", "#94a3b8"); // Fix 1: neutral fixed — no direction-based color
+      .attr("fill", "#94a3b8");
+
+    // For backward traces, arrow points in opposite direction (at line start)
+    svg.append("defs").append("marker")
+      .attr("id", "arrow-backward")
+      .attr("viewBox", "0 -5 10 10")
+      .attr("refX", 0)    // tip at x=0 aligns with line start at node boundary
+      .attr("refY", 0)
+      .attr("markerWidth", 8)
+      .attr("markerHeight", 8)
+      .attr("orient", "auto")
+      .append("path")
+      .attr("d", "M10,-5L0,0L10,5")  // flipped triangle for backward
+      .attr("fill", "#94a3b8");
 
     const g = svg.append("g");
 
@@ -169,10 +178,17 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const maxW = Math.max(...links.map((l) => l.weight), 1);
     const wScale = d3.scaleLinear().domain([0, maxW]).range([1, 5]);
 
+    const isBackward = direction === "backward";
     const link = g.append("g").selectAll("line").data(links).join("line")
       .attr("stroke", "#334155")
-      .attr("stroke-width", (d) => wScale(d.weight))
-      .attr("marker-end", "url(#arrow)");
+      .attr("stroke-width", (d) => wScale(d.weight));
+
+    // Apply correct arrow marker based on direction
+    if (isBackward) {
+      link.attr("marker-start", "url(#arrow-backward)");
+    } else {
+      link.attr("marker-end", "url(#arrow-forward)");
+    }
 
     const edgeLabel = g.append("g").selectAll("text").data(links).join("text")
       .attr("fill", "#64748b")
