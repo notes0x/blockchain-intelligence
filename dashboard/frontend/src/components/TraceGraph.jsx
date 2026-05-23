@@ -84,6 +84,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   function buildGraph(svgEl, width, height) {
     if (!svgEl || !edges || edges.length === 0) return () => {};
 
+    console.log("[TraceGraph] buildGraph called with", { width, height, edgesCount: edges.length, nodesCount: nodes.length });
+
     // Fix 2: build address → node_type lookup from backend-supplied nodes array
     const nodeTypeMap = new Map(nodes.map((n) => [n.id, n.node_type]));
 
@@ -122,6 +124,15 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .attr("height", height)
       .attr("viewBox", [0, 0, width, height])
       .style("background", "#060a14");
+
+    console.log("[TraceGraph] SVG setup complete", {
+      width, height,
+      computedStyle: {
+        display: window.getComputedStyle(svgEl).display,
+        width: window.getComputedStyle(svgEl).width,
+        height: window.getComputedStyle(svgEl).height
+      }
+    });
 
     svg.append("defs").append("marker")
       .attr("id", "arrow")
@@ -190,7 +201,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .attr("dy", (d) => rScale(d.totalEth) + 12)
       .text((d) => `${d.id.slice(0, 6)}…${d.id.slice(-4)}`);
 
+    let tickCount = 0;
     sim.on("tick", () => {
+      if (tickCount === 0) console.log("[TraceGraph] First tick event fired - simulation running");
+      tickCount++;
       // Clip line endpoints to node boundaries so arrowhead tip lands exactly at the node edge
       link
         .attr("x1", (d) => {
@@ -229,9 +243,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
   // Draw on the normal SVG
   useEffect(() => {
+    console.log("[TraceGraph] Normal view useEffect triggered", { edgesCount: edges?.length, expanded, clientWidth: svgRef.current?.clientWidth });
     if (expanded) return; // expanded view has its own effect
     if (!edges || edges.length === 0) return;
     const width = svgRef.current?.clientWidth || 800;
+    console.log("[TraceGraph] Building normal graph with width", width);
     const cleanup = buildGraph(svgRef.current, width, 500);
     return cleanup;
   }, [edges, seedAddress, expanded, direction]);
