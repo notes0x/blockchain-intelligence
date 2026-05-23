@@ -88,6 +88,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     // Fix 2: build address → node_type lookup from backend-supplied nodes array
     const nodeTypeMap = new Map(nodes.map((n) => [n.id, n.node_type]));
+    // Build address → label lookup for wallet identification
+    const labelMap = new Map(nodes.map((n) => [n.id, n.label || ""]));
 
     const nodeMap = new Map();
     const links = [];
@@ -206,7 +208,15 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .attr("font-family", "monospace")
       .attr("text-anchor", "middle")
       .attr("dy", (d) => rScale(d.totalEth) + 12)
-      .text((d) => `${d.id.slice(0, 6)}…${d.id.slice(-4)}`);
+      .text((d) => {
+        // Show known label if available, otherwise show truncated address
+        const label = labelMap.get(d.id);
+        if (label) {
+          // For long labels, truncate to fit
+          return label.length > 20 ? label.slice(0, 17) + "…" : label;
+        }
+        return `${d.id.slice(0, 6)}…${d.id.slice(-4)}`;
+      });
 
     let tickCount = 0;
     sim.on("tick", () => {

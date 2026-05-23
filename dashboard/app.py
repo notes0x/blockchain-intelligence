@@ -47,6 +47,12 @@ def get_node_type(address: str) -> str:
     if category == "high_risk": return "high_risk"
     return "unknown"
 
+
+def get_node_label(address: str) -> str:
+    """Get human-readable label for an address, if known."""
+    info = _KNOWN_LABELS.get(address.lower(), {})
+    return info.get("label", "")
+
 app = Flask(__name__, static_folder=str(FRONTEND_DIST), static_url_path="")
 CORS(app, resources={r"/api/*": {"origins": "*"}})
 
@@ -392,7 +398,14 @@ def api_trace_result(job_id: str):
     for e in edges:
         if e.get("from"): node_ids.add(e["from"])
         if e.get("to"):   node_ids.add(e["to"])
-    graph_nodes = [{"id": addr, "node_type": get_node_type(addr)} for addr in node_ids]
+    graph_nodes = [
+        {
+            "id": addr,
+            "node_type": get_node_type(addr),
+            "label": get_node_label(addr)
+        }
+        for addr in node_ids
+    ]
 
     return jsonify({"edges": edges, "nodes": graph_nodes, "status": job["status"], "address": address})
 
