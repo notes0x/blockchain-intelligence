@@ -202,19 +202,51 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     node.append("title").text((d) => `${d.id}\n${d.totalEth.toFixed(4)} ETH flow`);
 
+    // Store custom labels in a map (can be edited by user)
+    const customLabels = new Map();
+
+    // Invisible rects for label event handling (placed before text so text is on top)
+    const labelRect = g.append("g").selectAll("rect").data(graphNodes).join("rect")
+      .attr("x", (d) => d.x - 35)
+      .attr("y", (d) => d.y + rScale(d.totalEth) - 5)
+      .attr("width", 70)
+      .attr("height", 14)
+      .attr("fill", "transparent")
+      .style("cursor", "pointer")
+      .on("dblclick", (event, d) => {
+        event.stopPropagation();
+        const currentLabel = customLabels.get(d.id) || labelMap.get(d.id) || `${d.id.slice(0, 6)}…${d.id.slice(-4)}`;
+        const newLabel = prompt(`Edit label for ${d.id.slice(0, 10)}...:\n(Leave empty to use default)`, currentLabel);
+        if (newLabel !== null) {
+          if (newLabel.trim()) {
+            customLabels.set(d.id, newLabel.trim());
+          } else {
+            customLabels.delete(d.id);
+          }
+          label.text((node) => {
+            const custom = customLabels.get(node.id);
+            if (custom) return custom;
+            const known = labelMap.get(node.id);
+            if (known) return known;
+            return `${node.id.slice(0, 6)}…${node.id.slice(-4)}`;
+          });
+        }
+      });
+
     const label = g.append("g").selectAll("text").data(graphNodes).join("text")
       .attr("fill", "#94a3b8")
       .attr("font-size", 9)
       .attr("font-family", "monospace")
       .attr("text-anchor", "middle")
       .attr("dy", (d) => rScale(d.totalEth) + 12)
+      .style("cursor", "pointer")
+      .style("user-select", "none")
       .text((d) => {
-        // Show known label if available, otherwise show truncated address
-        const label = labelMap.get(d.id);
-        if (label) {
-          // For long labels, truncate to fit
-          return label.length > 20 ? label.slice(0, 17) + "…" : label;
-        }
+        // Show custom label if set, otherwise known label, otherwise truncated address
+        const custom = customLabels.get(d.id);
+        if (custom) return custom;
+        const known = labelMap.get(d.id);
+        if (known) return known;
         return `${d.id.slice(0, 6)}…${d.id.slice(-4)}`;
       });
 
@@ -252,6 +284,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         .attr("x", (d) => (d.source.x + d.target.x) / 2)
         .attr("y", (d) => (d.source.y + d.target.y) / 2);
       node.attr("cx", (d) => d.x).attr("cy", (d) => d.y);
+      labelRect
+        .attr("x", (d) => d.x - 35)
+        .attr("y", (d) => d.y + rScale(d.totalEth) - 5);
       label.attr("x", (d) => d.x).attr("y", (d) => d.y);
     });
 
