@@ -155,12 +155,17 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         .on("zoom", (event) => g.attr("transform", event.transform))
     );
 
+    // Professional fund-flow layout: stable hierarchical arrangement
+    // - Seed pinned to center
+    // - Strong link forces keep related nodes together
+    // - Reduced charge prevents excessive spreading
+    // - No center force (seed pin is sufficient)
     const sim = d3
       .forceSimulation(graphNodes)
-      .force("link", d3.forceLink(links).id((d) => d.id).distance(160))  // Fix 3: wider spacing
-      .force("charge", d3.forceManyBody().strength(-600))                 // Fix 3: stronger repulsion
-      .force("center", d3.forceCenter(width / 2, height / 2))
-      .force("collision", d3.forceCollide().radius((d) => rScale(d.totalEth) + 20)); // Fix 3: no overlap
+      .force("link", d3.forceLink(links).id((d) => d.id).distance(200).strength(0.8))
+      .force("charge", d3.forceManyBody().strength(-300).distanceMax(500))
+      .force("collision", d3.forceCollide().radius((d) => rScale(d.totalEth) + 15).iterations(2));
+    // Note: no center force — seed node is pinned, other nodes arrange radially around it
 
     const maxW = Math.max(...links.map((l) => l.weight), 1);
     const wScale = d3.scaleLinear().domain([0, maxW]).range([1, 5]);
@@ -189,7 +194,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         d3.drag()
           .on("start", (event, d) => { if (!event.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
           .on("drag",  (event, d) => { d.fx = event.x; d.fy = event.y; })
-          .on("end",   (event, d) => { if (!event.active) sim.alphaTarget(0); d.fx = null; d.fy = null; })
+          // Professional behavior: keep node fixed after dragging (don't snap back)
+          .on("end",   (event, d) => { if (!event.active) sim.alphaTarget(0); /* keep d.fx/d.fy fixed */ })
       );
 
     node.append("title").text((d) => `${d.id}\n${d.totalEth.toFixed(4)} ETH flow`);
