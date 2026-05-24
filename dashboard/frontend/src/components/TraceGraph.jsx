@@ -212,6 +212,53 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     let draggedNodeId = null;
     let lastAlpha = null;
 
+    // Helper: update link positions and edge labels for a dragged node
+    function updateConnectedEdges(draggedNode) {
+      link.each(function(linkData) {
+        const src = linkData.source;
+        const tgt = linkData.target;
+        const srcId = typeof src === "object" ? src.id : src;
+        const tgtId = typeof tgt === "object" ? tgt.id : tgt;
+
+        if (srcId === draggedNode.id || tgtId === draggedNode.id) {
+          const sourceNode = typeof src === "object" ? src : graphNodes.find(n => n.id === srcId);
+          const targetNode = typeof tgt === "object" ? tgt : graphNodes.find(n => n.id === tgtId);
+
+          // Compute clipped endpoints (same logic as tick handler)
+          const rSrc = rScale(sourceNode.totalEth) + 2;
+          const rTgt = rScale(targetNode.totalEth) + 2;
+          const dx = targetNode.x - sourceNode.x;
+          const dy = targetNode.y - sourceNode.y;
+          const len = Math.sqrt(dx * dx + dy * dy) || 1;
+
+          const x1 = sourceNode.x + (dx / len) * rSrc;
+          const y1 = sourceNode.y + (dy / len) * rSrc;
+          const x2 = targetNode.x - (dx / len) * rTgt;
+          const y2 = targetNode.y - (dy / len) * rTgt;
+
+          d3.select(this)
+            .attr("x1", x1)
+            .attr("y1", y1)
+            .attr("x2", x2)
+            .attr("y2", y2);
+        }
+      });
+
+      // Update edge weight labels
+      edgeLabel.each(function(linkData) {
+        const src = linkData.source;
+        const tgt = linkData.target;
+        const srcId = typeof src === "object" ? src.id : src;
+        const tgtId = typeof tgt === "object" ? tgt.id : tgt;
+
+        if (srcId === draggedNode.id || tgtId === draggedNode.id) {
+          d3.select(this)
+            .attr("x", (src.x + tgt.x) / 2)
+            .attr("y", (src.y + tgt.y) / 2);
+        }
+      });
+    }
+
     const node = g.append("g").selectAll("circle").data(graphNodes).join("circle")
       .attr("r", (d) => rScale(d.totalEth))
       .attr("fill", (d) => nodeColor(d.id, seedAddress, nodeTypeMap.get(d.id) || "unknown")) // Fix 2
@@ -239,6 +286,27 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             const coords = d3.pointer(event.sourceEvent, svg.node());
             d.fx = coords[0];
             d.fy = coords[1];
+            // Also update x/y directly so edge rendering picks up the position immediately
+            d.x = coords[0];
+            d.y = coords[1];
+
+            // Update connected edges and their labels in real time (simulation is stopped)
+            updateConnectedEdges(d);
+
+            // Update node circle position immediately
+            node.filter(n => n.id === d.id)
+              .attr("cx", d.x)
+              .attr("cy", d.y);
+
+            // Update node label position immediately
+            label.filter(n => n.id === d.id)
+              .attr("x", d.x)
+              .attr("y", d.y);
+
+            // Update label rect position immediately
+            labelRect.filter(n => n.id === d.id)
+              .attr("x", d.x - 35)
+              .attr("y", d.y + rScale(d.totalEth) - 5);
 
             // Log every 10th drag event to avoid spam
             if (!window.__dragCounter) window.__dragCounter = 0;
