@@ -361,6 +361,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   const CustomLabel = ({ id, label }) => {
     const [inputValue, setInputValue] = useState(label.text);
 
+    // Sync input value when label changes or enters edit mode
+    useEffect(() => {
+      setInputValue(label.text);
+    }, [label.text, label.isEditing]);
+
     const handleDragStop = (e, d) => {
       setLabels(prev => ({
         ...prev,
