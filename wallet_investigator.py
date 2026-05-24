@@ -2181,32 +2181,45 @@ class WalletInvestigator:
 
     # ── IDENTITY LAYER ───────────────────────────────────────────
 
+    def _retry_rpc_call(self, fn, fallback, max_retries=3, name="RPC call"):
+        """Retry an RPC call with exponential backoff (1s, 2s). After max retries, use fallback."""
+        retry_waits = [1, 2]  # Wait 1s after 1st attempt, 2s after 2nd attempt
+
+        for attempt in range(max_retries):
+            try:
+                return fn()
+            except Exception as e:
+                if attempt < max_retries - 1:
+                    wait_time = retry_waits[attempt]
+                    print(f"    [!] {name} failed (attempt {attempt+1}/{max_retries}), retrying in {wait_time}s...")
+                    time.sleep(wait_time)
+                else:
+                    print(f"    [!!] {name} failed after {max_retries} attempts — using fallback")
+                    return fallback
+
     def get_identity(self, address: str) -> dict:
         checksummed = Web3.to_checksum_address(address)
 
-        # Fetch balance with fallback on RPC error
-        balance = None
-        try:
-            balance = float(self.w3.from_wei(self.w3.eth.get_balance(checksummed), "ether"))
-        except Exception as e:
-            print(f"    [!!] Balance fetch failed: {e.__class__.__name__}: {str(e)[:80]} — using 0.0")
-            balance = 0.0
+        # Fetch balance with retry logic (3 attempts, 1s/2s backoff)
+        balance = self._retry_rpc_call(
+            lambda: float(self.w3.from_wei(self.w3.eth.get_balance(checksummed), "ether")),
+            fallback=0.0,
+            name="get_balance"
+        )
 
-        # Fetch nonce with fallback
-        nonce = None
-        try:
-            nonce = self.w3.eth.get_transaction_count(checksummed)
-        except Exception as e:
-            print(f"    [!!] Nonce fetch failed: {e.__class__.__name__}: {str(e)[:80]} — using 0")
-            nonce = 0
+        # Fetch nonce with retry logic
+        nonce = self._retry_rpc_call(
+            lambda: self.w3.eth.get_transaction_count(checksummed),
+            fallback=0,
+            name="get_transaction_count"
+        )
 
-        # Fetch code with fallback
-        code = b''
-        try:
-            code = self.w3.eth.get_code(checksummed)
-        except Exception as e:
-            print(f"    [!!] Code fetch failed: {e.__class__.__name__}: {str(e)[:80]} — assuming EOA")
-            code = b''
+        # Fetch code with retry logic
+        code = self._retry_rpc_call(
+            lambda: self.w3.eth.get_code(checksummed),
+            fallback=b'',
+            name="get_code"
+        )
 
         is_contract = code != b'' and len(code) > 2
         label_info  = self.enricher.lookup(address)
