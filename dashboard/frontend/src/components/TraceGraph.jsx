@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as d3 from "d3";
+import { Rnd } from "react-rnd";
 
 /**
  * TraceGraph — D3 force-directed graph of the hop trace.
@@ -79,7 +80,31 @@ function CollapseIcon() {
 export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, direction = "forward" }) {
   const svgRef = useRef(null);
   const svgExpandRef = useRef(null);
+  const containerRef = useRef(null);
+  const containerExpandRef = useRef(null);
   const [expanded, setExpanded] = useState(false);
+  const [labels, setLabels] = useState({}); // {labelId: {x, y, text}, ...}
+  const labelIdRef = useRef(0);
+
+  // Load labels from localStorage on mount
+  useEffect(() => {
+    const key = `trace_labels_${(seedAddress || "").toLowerCase()}`;
+    const stored = localStorage.getItem(key);
+    if (stored) {
+      try {
+        setLabels(JSON.parse(stored));
+      } catch (e) {
+        console.error("Failed to load labels:", e);
+      }
+    }
+  }, [seedAddress]);
+
+  // Save labels to localStorage whenever they change
+  useEffect(() => {
+    const key = `trace_labels_${(seedAddress || "").toLowerCase()}`;
+    localStorage.setItem(key, JSON.stringify(labels));
+    console.log("[TraceGraph] Labels state:", labels);
+  }, [labels, seedAddress]);
 
   function buildGraph(svgEl, width, height) {
     if (!svgEl || !edges || edges.length === 0) return () => {};
@@ -205,34 +230,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     // Store custom labels in a map (can be edited by user)
     const customLabels = new Map();
 
-    // Invisible rects for label event handling (placed before text so text is on top)
-    const labelRect = g.append("g").selectAll("rect").data(graphNodes).join("rect")
-      .attr("x", (d) => d.x - 35)
-      .attr("y", (d) => d.y + rScale(d.totalEth) - 5)
-      .attr("width", 70)
-      .attr("height", 14)
-      .attr("fill", "transparent")
-      .style("cursor", "pointer")
-      .on("dblclick", (event, d) => {
-        event.stopPropagation();
-        const currentLabel = customLabels.get(d.id) || labelMap.get(d.id) || `${d.id.slice(0, 6)}…${d.id.slice(-4)}`;
-        const newLabel = prompt(`Edit label for ${d.id.slice(0, 10)}...:\n(Leave empty to use default)`, currentLabel);
-        if (newLabel !== null) {
-          if (newLabel.trim()) {
-            customLabels.set(d.id, newLabel.trim());
-          } else {
-            customLabels.delete(d.id);
-          }
-          label.text((node) => {
-            const custom = customLabels.get(node.id);
-            if (custom) return custom;
-            const known = labelMap.get(node.id);
-            if (known) return known;
-            return `${node.id.slice(0, 6)}…${node.id.slice(-4)}`;
-          });
-        }
-      });
-
+    // Create label text elements first (before rect handlers reference them)
     const label = g.append("g").selectAll("text").data(graphNodes).join("text")
       .attr("fill", "#94a3b8")
       .attr("font-size", 9)
@@ -248,6 +246,40 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         const known = labelMap.get(d.id);
         if (known) return known;
         return `${d.id.slice(0, 6)}…${d.id.slice(-4)}`;
+      });
+
+    // Invisible rects for label event handling (created after label so handler can reference it)
+    const labelRect = g.append("g").selectAll("rect").data(graphNodes).join("rect")
+      .attr("x", (d) => d.x - 35)
+      .attr("y", (d) => d.y + rScale(d.totalEth) - 5)
+      .attr("width", 70)
+      .attr("height", 14)
+      .attr("fill", "transparent")
+      .style("cursor", "pointer")
+      .on("dblclick", (event, d) => {
+        console.log("[TraceGraph] dblclick fired on label for", d.id);
+        event.stopPropagation();
+        const currentLabel = customLabels.get(d.id) || labelMap.get(d.id) || `${d.id.slice(0, 6)}…${d.id.slice(-4)}`;
+        console.log("[TraceGraph] Showing prompt with current label:", currentLabel);
+        const newLabel = prompt(`Edit label for ${d.id.slice(0, 10)}...:\n(Leave empty to use default)`, currentLabel);
+        console.log("[TraceGraph] Prompt result:", newLabel);
+        if (newLabel !== null) {
+          if (newLabel.trim()) {
+            customLabels.set(d.id, newLabel.trim());
+            console.log("[TraceGraph] Set custom label:", d.id, newLabel.trim());
+          } else {
+            customLabels.delete(d.id);
+            console.log("[TraceGraph] Deleted custom label for:", d.id);
+          }
+          label.text((node) => {
+            const custom = customLabels.get(node.id);
+            if (custom) return custom;
+            const known = labelMap.get(node.id);
+            if (known) return known;
+            return `${node.id.slice(0, 6)}…${node.id.slice(-4)}`;
+          });
+          console.log("[TraceGraph] Updated label text");
+        }
       });
 
     let tickCount = 0;
@@ -325,6 +357,92 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     }
   }, [expanded]);
 
+  // Draggable label component using react-rnd
+  const CustomLabel = ({ id, label }) => {
+    const [inputValue, setInputValue] = useState(label.text);
+
+    const handleDragStop = (e, d) => {
+      setLabels(prev => ({
+        ...prev,
+        [id]: { ...prev[id], x: d.x, y: d.y }
+      }));
+    };
+
+    const saveLabel = () => {
+      setLabels(prev => ({
+        ...prev,
+        [id]: { ...prev[id], text: inputValue, isEditing: false }
+      }));
+    };
+
+    const handleKeyDown = (e) => {
+      if (e.key === "Enter" || e.key === "Escape") {
+        e.preventDefault();
+        saveLabel();
+      }
+    };
+
+    return (
+      <Rnd
+        default={{
+          x: label.x,
+          y: label.y,
+          width: 180,
+          height: "auto"
+        }}
+        minWidth={80}
+        minHeight={32}
+        bounds="parent"
+        onDragStop={handleDragStop}
+        disableDragging={label.isEditing}
+        style={{ zIndex: 1000 }}
+      >
+        <div
+          className="px-2 py-1 text-xs bg-slate-900 text-slate-200 border border-slate-600 rounded font-mono"
+          style={{
+            width: "100%",
+            height: "100%",
+            cursor: label.isEditing ? "text" : "grab",
+            userSelect: label.isEditing ? "text" : "none",
+            display: "flex",
+            alignItems: "center"
+          }}
+        >
+          {label.isEditing ? (
+            <input
+              autoFocus
+              value={inputValue}
+              onChange={(e) => setInputValue(e.target.value)}
+              onBlur={saveLabel}
+              onKeyDown={handleKeyDown}
+              onClick={(e) => e.stopPropagation()}
+              className="px-1 py-0.5 text-xs bg-slate-800 text-slate-100 border border-slate-500 rounded font-mono focus:outline-none focus:border-slate-400"
+              style={{
+                width: "100%",
+                boxSizing: "border-box"
+              }}
+              placeholder="Label..."
+            />
+          ) : (
+            <span
+              onClick={(e) => {
+                e.stopPropagation();
+                setLabels(prev => ({
+                  ...prev,
+                  [id]: { ...prev[id], isEditing: true }
+                }));
+              }}
+              className="cursor-pointer flex-1 truncate hover:bg-slate-800 px-1 py-0.5 rounded"
+              title={label.text || "Click to edit"}
+            >
+              {label.text || "(empty)"}
+            </span>
+          )}
+        </div>
+      </Rnd>
+    );
+  };
+
   return (
     <>
       {/* ── Full-screen overlay ──────────────────────────────────── */}
@@ -335,20 +453,42 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               <span className="text-sm text-slate-200 font-mono">Fund Flow Graph</span>
               <span className="text-xs text-slate-500">Drag · Scroll to zoom · Click node to investigate</span>
             </div>
-            <button
-              onClick={() => setExpanded(false)}
-              className="flex items-center gap-1.5 text-xs font-mono text-slate-400 hover:text-white px-3 py-1.5 rounded border border-navy-600 hover:border-slate-400 transition-colors"
-            >
-              <CollapseIcon />
-              Close
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => {
+                  const newId = `label_${labelIdRef.current++}`;
+                  setLabels(prev => ({
+                    ...prev,
+                    [newId]: { x: 400, y: 250, text: "", isEditing: true }
+                  }));
+                }}
+                className="flex items-center gap-1.5 text-xs font-mono text-slate-400 hover:text-white px-3 py-1.5 rounded border border-navy-600 hover:border-slate-400 transition-colors"
+                title="Add custom label to graph"
+              >
+                + Label
+              </button>
+              <button
+                onClick={() => setExpanded(false)}
+                className="flex items-center gap-1.5 text-xs font-mono text-slate-400 hover:text-white px-3 py-1.5 rounded border border-navy-600 hover:border-slate-400 transition-colors"
+              >
+                <CollapseIcon />
+                Close
+              </button>
+            </div>
           </div>
           <Legend direction={direction} />
-          <div className="flex-1 overflow-hidden">
+          <div className="flex-1 overflow-hidden relative" ref={containerExpandRef}>
             <svg
               ref={svgExpandRef}
-              style={{ width: "100%", height: Math.max(window.innerHeight - 100, 600), display: "block" }}
+              style={{ width: "100%", height: "100%", display: "block", position: "absolute", top: 0, left: 0 }}
             />
+            {Object.entries(labels).map(([labelId, label]) => (
+              <CustomLabel
+                key={labelId}
+                id={labelId}
+                label={label}
+              />
+            ))}
           </div>
         </div>
       )}
@@ -359,6 +499,19 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           <span>Fund Flow Graph</span>
           <div className="flex items-center gap-3">
             <span className="text-slate-600">Drag nodes · Scroll to zoom · Click to investigate</span>
+            <button
+              onClick={() => {
+                const newId = `label_${labelIdRef.current++}`;
+                setLabels(prev => ({
+                  ...prev,
+                  [newId]: { x: 400, y: 250, text: "", isEditing: true }
+                }));
+              }}
+              className="text-xs font-mono text-slate-400 hover:text-slate-100 transition-colors"
+              title="Add custom label to graph"
+            >
+              + Label
+            </button>
             {edges && edges.length > 0 && (
               <button
                 onClick={() => setExpanded(true)}
@@ -374,7 +527,19 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
         <Legend />
 
-        <svg ref={svgRef} style={{ width: "100%", height: 500, display: "block" }} />
+        <div
+          ref={containerRef}
+          style={{ width: "100%", height: 500, position: "relative" }}
+        >
+          <svg ref={svgRef} style={{ width: "100%", height: "100%", display: "block" }} />
+          {Object.entries(labels).map(([labelId, label]) => (
+            <CustomLabel
+              key={labelId}
+              id={labelId}
+              label={label}
+            />
+          ))}
+        </div>
 
         {(!edges || edges.length === 0) && (
           <div className="text-center py-16 text-slate-600 text-sm">No graph data yet</div>
