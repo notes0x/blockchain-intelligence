@@ -2183,9 +2183,31 @@ class WalletInvestigator:
 
     def get_identity(self, address: str) -> dict:
         checksummed = Web3.to_checksum_address(address)
-        balance     = float(self.w3.from_wei(self.w3.eth.get_balance(checksummed), "ether"))
-        nonce       = self.w3.eth.get_transaction_count(checksummed)
-        code        = self.w3.eth.get_code(checksummed)
+
+        # Fetch balance with fallback on RPC error
+        balance = None
+        try:
+            balance = float(self.w3.from_wei(self.w3.eth.get_balance(checksummed), "ether"))
+        except Exception as e:
+            print(f"    [!!] Balance fetch failed: {e.__class__.__name__}: {str(e)[:80]} — using 0.0")
+            balance = 0.0
+
+        # Fetch nonce with fallback
+        nonce = None
+        try:
+            nonce = self.w3.eth.get_transaction_count(checksummed)
+        except Exception as e:
+            print(f"    [!!] Nonce fetch failed: {e.__class__.__name__}: {str(e)[:80]} — using 0")
+            nonce = 0
+
+        # Fetch code with fallback
+        code = b''
+        try:
+            code = self.w3.eth.get_code(checksummed)
+        except Exception as e:
+            print(f"    [!!] Code fetch failed: {e.__class__.__name__}: {str(e)[:80]} — assuming EOA")
+            code = b''
+
         is_contract = code != b'' and len(code) > 2
         label_info  = self.enricher.lookup(address)
 
@@ -2554,7 +2576,22 @@ class WalletInvestigator:
                 oracle = None  # NEW: Feature3
 
         print("\n[+] Building identity profile...")
-        identity       = self.get_identity(address)
+        try:
+            identity = self.get_identity(address)
+        except Exception as e:
+            print(f"  [!!] Identity profile build failed: {e} — using defaults")
+            identity = {
+                "address":     address.lower(),
+                "balance_eth": 0.0,
+                "nonce":       0,
+                "is_contract": False,
+                "label":       None,
+                "ens":         None,
+                "category":    None,
+                "is_cex":      False,
+                "is_mixer":    False,
+            }
+
         print("[+] Computing volume metrics...")
         volume         = self.get_volume(address, data, oracle=oracle)  # NEW: Feature3
         print("[+] Extracting counterparties...")
