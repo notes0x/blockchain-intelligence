@@ -357,14 +357,43 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     }
   }, [expanded]);
 
-  // Draggable label component using react-rnd
+  // Draggable label component using react-rnd — Chainalysis/TRM Labs style
   const CustomLabel = ({ id, label }) => {
-    const [inputValue, setInputValue] = useState(label.text);
+    const [text, setText] = useState(label.text || "");
+    const [prevText, setPrevText] = useState(label.text || "");
+    const inputRef = useRef(null);
 
-    // Sync input value when label changes or enters edit mode
+    // Sync text when label changes
     useEffect(() => {
-      setInputValue(label.text);
-    }, [label.text, label.isEditing]);
+      setText(label.text || "");
+      setPrevText(label.text || "");
+    }, [label.text]);
+
+    // Focus and select input when entering edit mode
+    useEffect(() => {
+      if (label.isEditing && inputRef.current) {
+        setTimeout(() => {
+          inputRef.current?.focus();
+          inputRef.current?.select();
+        }, 0);
+      }
+    }, [label.isEditing]);
+
+    const save = () => {
+      setPrevText(text);
+      setLabels(prev => ({
+        ...prev,
+        [id]: { ...prev[id], text, isEditing: false }
+      }));
+    };
+
+    const cancel = () => {
+      setText(prevText);
+      setLabels(prev => ({
+        ...prev,
+        [id]: { ...prev[id], isEditing: false }
+      }));
+    };
 
     const handleDragStop = (e, d) => {
       setLabels(prev => ({
@@ -373,75 +402,139 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       }));
     };
 
-    const saveLabel = () => {
+    const handleDelete = (e) => {
+      e.stopPropagation();
+      setLabels(prev => {
+        const newLabels = { ...prev };
+        delete newLabels[id];
+        return newLabels;
+      });
+    };
+
+    const handleEditClick = (e) => {
+      e.stopPropagation();
+      setPrevText(text);
       setLabels(prev => ({
         ...prev,
-        [id]: { ...prev[id], text: inputValue, isEditing: false }
+        [id]: { ...prev[id], isEditing: true }
       }));
     };
 
     const handleKeyDown = (e) => {
-      if (e.key === "Enter" || e.key === "Escape") {
+      if (e.key === "Enter") {
         e.preventDefault();
-        saveLabel();
+        save();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        cancel();
       }
+    };
+
+    const handleBlur = () => {
+      save();
     };
 
     return (
       <Rnd
-        default={{
-          x: label.x,
-          y: label.y,
-          width: 180,
-          height: "auto"
-        }}
-        minWidth={80}
-        minHeight={32}
+        default={{ x: label.x, y: label.y }}
         bounds="parent"
         onDragStop={handleDragStop}
         disableDragging={label.isEditing}
+        enableResizing={false}
         style={{ zIndex: 1000 }}
       >
         <div
-          className="px-2 py-1 text-xs bg-slate-900 text-slate-200 border border-slate-600 rounded font-mono"
+          className="graph-label-box"
           style={{
-            width: "100%",
-            height: "100%",
-            cursor: label.isEditing ? "text" : "grab",
-            userSelect: label.isEditing ? "text" : "none",
-            display: "flex",
-            alignItems: "center"
+            position: "relative",
+            background: label.isEditing ? "rgba(15,23,42,0.95)" : "rgba(15,23,42,0.80)",
+            border: label.isEditing ? "1px solid #3B82F6" : "1px solid rgba(51,65,85,0.8)",
+            boxShadow: label.isEditing ? "0 0 0 2px rgba(59,130,246,0.25)" : "none",
+            borderRadius: "3px",
+            borderLeft: "2px solid #3B82F6",
+            padding: "4px 20px 4px 8px",
+            cursor: label.isEditing ? "text" : "move",
+            minWidth: "80px",
+            userSelect: "none",
+            display: "inline-block",
+            whiteSpace: "nowrap",
+            transition: "border-color 0.15s, box-shadow 0.15s, background 0.15s"
           }}
         >
           {label.isEditing ? (
-            <input
-              autoFocus
-              value={inputValue}
-              onChange={(e) => setInputValue(e.target.value)}
-              onBlur={saveLabel}
-              onKeyDown={handleKeyDown}
-              onClick={(e) => e.stopPropagation()}
-              className="px-1 py-0.5 text-xs bg-slate-800 text-slate-100 border border-slate-500 rounded font-mono focus:outline-none focus:border-slate-400"
-              style={{
-                width: "100%",
-                boxSizing: "border-box"
-              }}
-              placeholder="Label..."
-            />
+            <div style={{ position: "relative", display: "inline-block", minWidth: "60px" }}>
+              {/* Hidden mirror span that drives input width */}
+              <span
+                style={{
+                  font: "11px monospace",
+                  visibility: "hidden",
+                  whiteSpace: "pre",
+                  position: "absolute",
+                  padding: "0 2px"
+                }}
+              >
+                {text || " "}
+              </span>
+              {/* Input matches mirror width */}
+              <input
+                ref={inputRef}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onBlur={handleBlur}
+                onKeyDown={handleKeyDown}
+                onMouseDown={(e) => e.stopPropagation()}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  outline: "none",
+                  color: "#E2E8F0",
+                  font: "11px monospace",
+                  width: "100%",
+                  cursor: "text",
+                  userSelect: "text",
+                  padding: "0 2px"
+                }}
+                placeholder="Label"
+              />
+            </div>
           ) : (
             <span
-              onClick={(e) => {
-                e.stopPropagation();
-                setLabels(prev => ({
-                  ...prev,
-                  [id]: { ...prev[id], isEditing: true }
-                }));
+              onClick={handleEditClick}
+              style={{
+                color: "#94A3B8",
+                fontSize: "11px",
+                fontFamily: "monospace",
+                display: "inline-block",
+                cursor: "text",
+                whiteSpace: "nowrap"
               }}
-              className="cursor-pointer flex-1 truncate hover:bg-slate-800 px-1 py-0.5 rounded"
-              title={label.text || "Click to edit"}
             >
-              {label.text || "(empty)"}
+              {text || "Label"}
             </span>
+          )}
+
+          {/* Delete button — hidden by default, visible on hover */}
+          {!label.isEditing && (
+            <button
+              onClick={handleDelete}
+              className="label-delete-btn"
+              style={{
+                position: "absolute",
+                top: "2px",
+                right: "4px",
+                background: "none",
+                border: "none",
+                color: "#64748B",
+                cursor: "pointer",
+                fontSize: "12px",
+                lineHeight: 1,
+                padding: 0,
+                opacity: 0,
+                transition: "opacity 0.15s, color 0.15s"
+              }}
+            >
+              ×
+            </button>
           )}
         </div>
       </Rnd>
