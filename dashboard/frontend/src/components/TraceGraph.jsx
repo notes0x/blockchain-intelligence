@@ -210,6 +210,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .text((d) => d.weight.toFixed(3));
 
     let draggedNodeId = null;
+    let lastAlpha = null;
 
     const node = g.append("g").selectAll("circle").data(graphNodes).join("circle")
       .attr("r", (d) => rScale(d.totalEth))
@@ -223,29 +224,35 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         d3.drag()
           .on("start", (event, d) => {
             draggedNodeId = d.id;
-            if (!event.active) sim.alphaTarget(0.3).restart();
+            // Store current alpha to restore it on drag end
+            lastAlpha = sim.alpha();
+            // On drag start: pause the simulation completely so we have full control
+            if (!event.active) sim.alphaTarget(0).stop();
             d.fx = d.x;
             d.fy = d.y;
             console.log(`[D3 Drag] START node ${d.id.slice(0,6)}: pinned at (${d.x.toFixed(1)}, ${d.y.toFixed(1)})`);
           })
           .on("drag",  (event, d) => {
-            // FIX: Use d3.pointer(event.sourceEvent, g.node()) for CORRECT coordinate space
-            // g.node() has the zoom/pan transform, so we get coords in g's local space
-            // svg.node() returns SVG space coords, which doesn't account for the transform
-            const coords = d3.pointer(event.sourceEvent, g.node());
+            // FIX: Use svg.node() NOT g.node() for coordinate space
+            // svg.node() returns coords in SVG space (where simulation operates)
+            // g.node() has zoom/pan transform applied, giving transformed coords (WRONG for setting fx/fy)
+            const coords = d3.pointer(event.sourceEvent, svg.node());
             d.fx = coords[0];
             d.fy = coords[1];
 
             // Log every 10th drag event to avoid spam
             if (!window.__dragCounter) window.__dragCounter = 0;
             if (window.__dragCounter++ % 10 === 0) {
-              console.log(`[D3 Drag] DRAG node ${d.id.slice(0,6)}: moved to (${coords[0].toFixed(1)}, ${coords[1].toFixed(1)})`);
+              console.log(`[D3 Drag] DRAG node ${d.id.slice(0,6)}: moved to (${coords[0].toFixed(1)}, ${coords[1].toFixed(1)}), fx=${d.fx.toFixed(1)}, fy=${d.fy.toFixed(1)}`);
             }
           })
           // Professional behavior: keep node fixed after dragging (don't snap back)
           .on("end",   (event, d) => {
-            console.log(`[D3 Drag] END node ${d.id.slice(0,6)}: final pos (${d.fx.toFixed(1)}, ${d.fy.toFixed(1)}), alpha=${sim.alpha().toFixed(3)}`);
-            if (!event.active) sim.alphaTarget(0);
+            console.log(`[D3 Drag] END node ${d.id.slice(0,6)}: final pos (${d.fx.toFixed(1)}, ${d.fy.toFixed(1)})`);
+            if (!event.active) {
+              // Restart simulation with low energy to settle surrounding nodes gently
+              sim.alphaTarget(0.1).restart();
+            }
             draggedNodeId = null;
           })
       );
