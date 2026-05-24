@@ -219,8 +219,17 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .on("click", (_, d) => onNodeClick?.(d.id))
       .call(
         d3.drag()
-          .on("start", (event, d) => { if (!event.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
-          .on("drag",  (event, d) => { d.fx = event.x; d.fy = event.y; })
+          .on("start", (event, d) => {
+            if (!event.active) sim.alphaTarget(0.3).restart();
+            d.fx = d.x;
+            d.fy = d.y;
+          })
+          .on("drag",  (event, d) => {
+            // Use d3.pointer() to get coordinates in SVG space, accounting for zoom/pan transforms
+            const coords = d3.pointer(event.sourceEvent, svg.node());
+            d.fx = coords[0];
+            d.fy = coords[1];
+          })
           // Professional behavior: keep node fixed after dragging (don't snap back)
           .on("end",   (event, d) => { if (!event.active) sim.alphaTarget(0); /* keep d.fx/d.fy fixed */ })
       );
@@ -371,13 +380,16 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     // Focus and select input when entering edit mode
     useEffect(() => {
+      console.log(`[CustomLabel ${id}] useEffect focus: isEditing=${label.isEditing}, inputRef.current=${!!inputRef.current}`);
       if (label.isEditing && inputRef.current) {
         setTimeout(() => {
+          console.log(`[CustomLabel ${id}] Focusing input...`);
           inputRef.current?.focus();
           inputRef.current?.select();
+          console.log(`[CustomLabel ${id}] Input focused. activeElement:`, document.activeElement === inputRef.current);
         }, 0);
       }
-    }, [label.isEditing]);
+    }, [label.isEditing, id]);
 
     const save = () => {
       setPrevText(text);
@@ -403,15 +415,18 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     };
 
     const handleDelete = (e) => {
+      console.log(`[CustomLabel ${id}] DELETE button clicked`);
       e.stopPropagation();
       setLabels(prev => {
         const newLabels = { ...prev };
         delete newLabels[id];
+        console.log(`[CustomLabel ${id}] Deleted label, remaining labels:`, Object.keys(newLabels));
         return newLabels;
       });
     };
 
     const handleEditClick = (e) => {
+      console.log(`[CustomLabel ${id}] EDIT clicked, isEditing=${label.isEditing}`);
       e.stopPropagation();
       setPrevText(text);
       setLabels(prev => ({
@@ -499,14 +514,24 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             </div>
           ) : (
             <span
-              onClick={handleEditClick}
+              onMouseDown={(e) => {
+                console.log(`[CustomLabel ${id}] SPAN mouseDown - triggering edit mode`);
+                e.preventDefault();
+                e.stopPropagation();
+                setPrevText(text);
+                setLabels(prev => ({
+                  ...prev,
+                  [id]: { ...prev[id], isEditing: true }
+                }));
+              }}
               style={{
                 color: "#94A3B8",
                 fontSize: "11px",
                 fontFamily: "monospace",
                 display: "inline-block",
                 cursor: "text",
-                whiteSpace: "nowrap"
+                whiteSpace: "nowrap",
+                userSelect: "none"
               }}
             >
               {text || "Label"}
@@ -516,7 +541,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           {/* Delete button — hidden by default, visible on hover */}
           {!label.isEditing && (
             <button
-              onClick={handleDelete}
+              onMouseDown={(e) => {
+                console.log(`[CustomLabel ${id}] DELETE button mouseDown`);
+                e.preventDefault();
+                e.stopPropagation();
+                handleDelete(e);
+              }}
               className="label-delete-btn"
               style={{
                 position: "absolute",

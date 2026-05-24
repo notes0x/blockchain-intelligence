@@ -1431,6 +1431,14 @@
     "0x04c079bb31deed8391015eed8d6b625a40957058": {
       "reason": "auto_suppress:old_wallet:2420d_old",
       "added": "2026-05-24T09:09:38.659924+00:00"
+    },
+    "0xb21affcf81003f060e51ffcb18ed4cc3f5765d88": {
+      "reason": "auto_suppress:old_wallet:402d_old",
+      "added": "2026-05-24T12:21:15.864155+00:00"
+    },
+    "0xaf507437c26a0b63286996ed3892160ea4b20f43": {
+      "reason": "auto_suppress:old_wallet:1275d_old",
+      "added": "2026-05-24T12:24:53.052910+00:00"
     }
   }
 }
