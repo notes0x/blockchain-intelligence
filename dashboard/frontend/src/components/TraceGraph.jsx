@@ -209,6 +209,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .attr("text-anchor", "middle")
       .text((d) => d.weight.toFixed(3));
 
+    let draggedNodeId = null;
+
     const node = g.append("g").selectAll("circle").data(graphNodes).join("circle")
       .attr("r", (d) => rScale(d.totalEth))
       .attr("fill", (d) => nodeColor(d.id, seedAddress, nodeTypeMap.get(d.id) || "unknown")) // Fix 2
@@ -220,18 +222,32 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .call(
         d3.drag()
           .on("start", (event, d) => {
+            draggedNodeId = d.id;
             if (!event.active) sim.alphaTarget(0.3).restart();
             d.fx = d.x;
             d.fy = d.y;
+            console.log(`[D3 Drag] START node ${d.id.slice(0,6)}: pinned at (${d.x.toFixed(1)}, ${d.y.toFixed(1)})`);
           })
           .on("drag",  (event, d) => {
-            // Use d3.pointer() to get coordinates in SVG space, accounting for zoom/pan transforms
-            const coords = d3.pointer(event.sourceEvent, svg.node());
+            // FIX: Use d3.pointer(event.sourceEvent, g.node()) for CORRECT coordinate space
+            // g.node() has the zoom/pan transform, so we get coords in g's local space
+            // svg.node() returns SVG space coords, which doesn't account for the transform
+            const coords = d3.pointer(event.sourceEvent, g.node());
             d.fx = coords[0];
             d.fy = coords[1];
+
+            // Log every 10th drag event to avoid spam
+            if (!window.__dragCounter) window.__dragCounter = 0;
+            if (window.__dragCounter++ % 10 === 0) {
+              console.log(`[D3 Drag] DRAG node ${d.id.slice(0,6)}: moved to (${coords[0].toFixed(1)}, ${coords[1].toFixed(1)})`);
+            }
           })
           // Professional behavior: keep node fixed after dragging (don't snap back)
-          .on("end",   (event, d) => { if (!event.active) sim.alphaTarget(0); /* keep d.fx/d.fy fixed */ })
+          .on("end",   (event, d) => {
+            console.log(`[D3 Drag] END node ${d.id.slice(0,6)}: final pos (${d.fx.toFixed(1)}, ${d.fy.toFixed(1)}), alpha=${sim.alpha().toFixed(3)}`);
+            if (!event.active) sim.alphaTarget(0);
+            draggedNodeId = null;
+          })
       );
 
     node.append("title").text((d) => `${d.id}\n${d.totalEth.toFixed(4)} ETH flow`);
@@ -293,7 +309,15 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     let tickCount = 0;
     sim.on("tick", () => {
-      if (tickCount === 0) console.log("[TraceGraph] First tick event fired - simulation running");
+      if (tickCount === 0) {
+        console.log("[D3 Sim] Simulation started", { alpha: sim.alpha() });
+      }
+      if (tickCount % 20 === 0 && draggedNodeId) {
+        const draggedNode = graphNodes.find(n => n.id === draggedNodeId);
+        if (draggedNode) {
+          console.log(`[D3 Sim] TICK ${tickCount}: dragged node ${draggedNodeId.slice(0,6)} at (${draggedNode.x.toFixed(1)}, ${draggedNode.y.toFixed(1)}), fx=${draggedNode.fx?.toFixed(1)}, fy=${draggedNode.fy?.toFixed(1)}`);
+        }
+      }
       tickCount++;
       // Clip line endpoints to node boundaries so arrowhead tip lands exactly at the node edge
       link
