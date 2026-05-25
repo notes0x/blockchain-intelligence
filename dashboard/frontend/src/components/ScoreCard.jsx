@@ -4,6 +4,7 @@
  * All parsing is regex-based on the known print_report() format.
  */
 import { useEffect } from "react";
+import { ShieldCheckIcon, ShieldSlashIcon } from "./Icons.jsx";
 
 function priorityFromFlags(flags) {
   if (flags.some((f) => f.severity === "critical")) return "CRITICAL";
@@ -258,8 +259,9 @@ export default function ScoreCard({ lines, jobId, onPriority }) {
 
       {/* Sanctions */}
       {data.sanctioned !== null && (
-        <div className={`rounded-lg border px-4 py-3 text-sm ${data.sanctioned ? "border-red-600 bg-red-950/40 text-red-300" : "border-green-800 bg-green-950/20 text-green-400"}`}>
-          {data.sanctioned ? "⛔ OFAC SDN match detected" : "✅ No OFAC SDN hits"}
+        <div className={`rounded-lg border px-4 py-3 text-sm flex items-center gap-2 ${data.sanctioned ? "border-red-600 bg-red-950/40 text-red-300" : "border-green-800 bg-green-950/20 text-green-400"}`}>
+          {data.sanctioned ? <ShieldSlashIcon size={14} /> : <ShieldCheckIcon size={14} />}
+          {data.sanctioned ? "OFAC SDN match detected" : "No OFAC SDN hits"}
         </div>
       )}
     </div>

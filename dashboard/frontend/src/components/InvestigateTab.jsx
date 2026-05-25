@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import LiveStream from "./LiveStream.jsx";
 import ScoreCard from "./ScoreCard.jsx";
+import { SearchIcon } from "./Icons.jsx";
 
 const CHAINS = ["ethereum", "arbitrum", "polygon", "base", "optimism", "bsc", "avalanche"];
 
@@ -273,7 +274,7 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
       <div className="flex-1 overflow-y-auto p-6">
         {!streaming && !streamDone && !jobId && (
           <div className="flex flex-col items-center justify-center h-full text-slate-600">
-            <div className="text-5xl mb-4">🔍</div>
+            <div className="w-16 h-16 mb-4 text-slate-500"><SearchIcon size={64} /></div>
             <div className="text-sm">Enter an address and run an investigation.</div>
             <div className="text-xs mt-2">Results stream live as the script runs.</div>
           </div>
@@ -328,7 +329,28 @@ function SSECapture({ url, active, onDone, onLines }) {
   const [lines, setLines] = useState([]);
   const [done, setDone] = useState(false);
   const [status, setStatus] = useState(null);
+  const [copied, setCopied] = useState(false);
   const bottomRef = useRef(null);
+
+  const handleCopy = async () => {
+    const fullText = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(fullText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      const textarea = document.createElement('textarea');
+      textarea.value = fullText;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
 
   useEffect(() => {
     if (!active || !url) return;
@@ -410,8 +432,40 @@ function SSECapture({ url, active, onDone, onLines }) {
           <span className="w-3 h-3 rounded-full bg-yellow-500/60" />
           <span className="w-3 h-3 rounded-full bg-green-500/60" />
         </div>
-        <div className="text-xs text-slate-500 flex items-center gap-2">
-          {headerStatus()}
+        <div className="flex items-center gap-2">
+          <div className="text-xs text-slate-500 flex items-center gap-2">
+            {headerStatus()}
+          </div>
+          {lines.length > 0 && (
+            <button
+              onClick={handleCopy}
+              style={{
+                fontSize:     '11px',
+                fontFamily:   'monospace',
+                padding:      '1px 8px',
+                border:       `1px solid ${copied ? '#166534' : '#475569'}`,
+                borderRadius: '3px',
+                background:   copied ? 'rgba(20,83,45,0.3)' : 'transparent',
+                color:        copied ? '#22C55E' : '#64748B',
+                cursor:       'pointer',
+                transition:   'all 0.15s',
+              }}
+              onMouseEnter={e => {
+                if (!copied) {
+                  e.target.style.borderColor = '#94A3B8';
+                  e.target.style.color = '#CBD5E1';
+                }
+              }}
+              onMouseLeave={e => {
+                if (!copied) {
+                  e.target.style.borderColor = '#475569';
+                  e.target.style.color = '#64748B';
+                }
+              }}
+            >
+              {copied ? 'Copied!' : 'Copy'}
+            </button>
+          )}
         </div>
       </div>
       <div className="overflow-y-auto p-4 font-mono text-xs space-y-0.5" style={{ height: 400, background: "#060a14" }}>

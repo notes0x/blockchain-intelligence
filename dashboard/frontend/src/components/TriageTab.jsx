@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import CopyAddress from "./CopyAddress.jsx";
+import { ChecklistIcon, ChevronDownIcon, ChevronUpIcon, LinkIcon } from "./Icons.jsx";
 
 const PRIORITY_BANDS = ["ALL", "CRITICAL", "HIGH", "ELEVATED", "REVIEW", "LOW"];
 const SOURCES = ["ALL", "manual", "auto", "both"];
@@ -231,8 +232,8 @@ export default function TriageTab({ onInvestigate }) {
   }
 
   function SortIcon({ col }) {
-    if (sortKey !== col) return <span className="text-slate-700 ml-1">↕</span>;
-    return <span className="text-cyan-400 ml-1">{sortDir === -1 ? "↓" : "↑"}</span>;
+    if (sortKey !== col) return <ChevronUpIcon size={14} className="ml-1 text-slate-700 inline" />;
+    return sortDir === -1 ? <ChevronDownIcon size={14} className="ml-1 text-cyan-400 inline" /> : <ChevronUpIcon size={14} className="ml-1 text-cyan-400 inline" />;
   }
 
   const Th = ({ col, label, cls = "" }) => (
@@ -297,8 +298,8 @@ export default function TriageTab({ onInvestigate }) {
 
         {!loading && !error && rows.length === 0 && (
           <div className="flex flex-col items-center justify-center py-24 text-slate-600">
-            <div className="text-4xl mb-4">📋</div>
-            <div className="text-sm">No triage data yet — run triage_alerts.py first.</div>
+            <ChecklistIcon size={64} />
+            <div className="text-sm mt-4">No triage data yet — run triage_alerts.py first.</div>
           </div>
         )}
 
@@ -388,7 +389,7 @@ export default function TriageTab({ onInvestigate }) {
                         {row.triaged_at ? row.triaged_at.slice(0, 16) : "—"}
                       </td>
                       <td className="px-3 py-2">
-                        <div className="flex gap-2">
+                        <div className="flex gap-2 items-center">
                           {row.etherscan_url && (
                             <a
                               href={row.etherscan_url}
@@ -397,7 +398,7 @@ export default function TriageTab({ onInvestigate }) {
                               className="text-xs text-slate-500 hover:text-slate-300"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              ↗
+                              <LinkIcon size={12} />
                             </a>
                           )}
                           <button
@@ -406,7 +407,9 @@ export default function TriageTab({ onInvestigate }) {
                           >
                             Inv
                           </button>
-                          <span className="text-xs text-slate-600">{isExpanded ? "▲" : "▼"}</span>
+                          <span className="text-xs text-slate-600">
+                            {isExpanded ? <ChevronUpIcon size={12} /> : <ChevronDownIcon size={12} />}
+                          </span>
                         </div>
                       </td>
                     </tr>

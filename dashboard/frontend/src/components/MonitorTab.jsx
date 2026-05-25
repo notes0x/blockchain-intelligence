@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import AlertCard, { alertColor } from "./AlertCard.jsx";
+import { PauseIcon, PlayIcon, AlertIcon } from "./Icons.jsx";
 
 const ALERT_TYPES = [
   "ALL",
@@ -116,9 +117,19 @@ export default function MonitorTab({ onInvestigate }) {
             </span>
             <button
               onClick={togglePause}
-              className="text-xs px-2.5 py-1 rounded border border-navy-500 bg-navy-700 hover:bg-navy-600 text-slate-300 font-mono transition-colors"
+              className="text-xs px-2.5 py-1 rounded border border-navy-500 bg-navy-700 hover:bg-navy-600 text-slate-300 font-mono transition-colors flex items-center gap-1.5"
             >
-              {paused ? "▶ Resume" : "⏸ Pause"}
+              {paused ? (
+                <>
+                  <PlayIcon size={10} />
+                  Resume
+                </>
+              ) : (
+                <>
+                  <PauseIcon size={10} />
+                  Pause
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -217,8 +228,8 @@ export default function MonitorTab({ onInvestigate }) {
 function EmptyState({ message }) {
   return (
     <div className="flex flex-col items-center justify-center py-24 text-slate-600">
-      <div className="text-4xl mb-4">⚡</div>
-      <div className="text-sm">{message}</div>
+      <AlertIcon size={64} />
+      <div className="text-sm mt-4">{message}</div>
     </div>
   );
 }

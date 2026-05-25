@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import TraceGraph from "./TraceGraph.jsx";
 import CopyAddress from "./CopyAddress.jsx";
+import { NetworkIcon, ChevronDownIcon, ChevronUpIcon } from "./Icons.jsx";
 
 const CHAINS = ["ethereum", "arbitrum", "polygon", "base", "optimism", "bsc", "avalanche"];
 const DEPTHS = [1, 2, 3];
@@ -280,7 +281,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       <div className="flex-1 overflow-y-auto p-6 space-y-4">
         {!streaming && !streamDone && !jobId && (
           <div className="flex flex-col items-center justify-center h-full text-slate-600">
-            <div className="text-5xl mb-4">🕸</div>
+            <div className="w-16 h-16 mb-4 text-slate-500"><NetworkIcon size={64} /></div>
             <div className="text-sm">Configure parameters and run a trace.</div>
           </div>
         )}
@@ -356,8 +357,29 @@ function TraceTerminal({ url, active, onDone, onLines }) {
   const [lines, setLines] = useState([]);
   const [done, setDone] = useState(false);
   const [status, setStatus] = useState(null);
+  const [copied, setCopied] = useState(false);
   const bottomRef = useRef(null);
   const linesRef = useRef([]); // kept in sync with lines state; avoids stale closures
+
+  const handleCopy = async () => {
+    const fullText = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(fullText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      const textarea = document.createElement('textarea');
+      textarea.value = fullText;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
 
   useEffect(() => {
     if (!active || !url) return;
@@ -409,14 +431,46 @@ function TraceTerminal({ url, active, onDone, onLines }) {
           <span className="w-3 h-3 rounded-full bg-yellow-500/60" />
           <span className="w-3 h-3 rounded-full bg-green-500/60" />
         </div>
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          {!done && <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />}
-          {!done ? "Running…" : (
-            status === "cancelled"
-              ? <span className="text-slate-400">Cancelled</span>
-              : <span className={status === "done" ? "text-green-400" : "text-red-400"}>
-                  {status === "done" ? "Completed" : "Error"}
-                </span>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            {!done && <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />}
+            {!done ? "Running…" : (
+              status === "cancelled"
+                ? <span className="text-slate-400">Cancelled</span>
+                : <span className={status === "done" ? "text-green-400" : "text-red-400"}>
+                    {status === "done" ? "Completed" : "Error"}
+                  </span>
+            )}
+          </div>
+          {lines.length > 0 && (
+            <button
+              onClick={handleCopy}
+              style={{
+                fontSize:     '11px',
+                fontFamily:   'monospace',
+                padding:      '1px 8px',
+                border:       `1px solid ${copied ? '#166534' : '#475569'}`,
+                borderRadius: '3px',
+                background:   copied ? 'rgba(20,83,45,0.3)' : 'transparent',
+                color:        copied ? '#22C55E' : '#64748B',
+                cursor:       'pointer',
+                transition:   'all 0.15s',
+              }}
+              onMouseEnter={e => {
+                if (!copied) {
+                  e.target.style.borderColor = '#94A3B8';
+                  e.target.style.color = '#CBD5E1';
+                }
+              }}
+              onMouseLeave={e => {
+                if (!copied) {
+                  e.target.style.borderColor = '#475569';
+                  e.target.style.color = '#64748B';
+                }
+              }}
+            >
+              {copied ? 'Copied!' : 'Copy'}
+            </button>
           )}
         </div>
       </div>
@@ -450,7 +504,28 @@ function TraceTerminal({ url, active, onDone, onLines }) {
 // Static scrollable terminal showing the full captured trace log.
 // Height is sized to approximately match TraceGraph so layout does not shift.
 function LogPanel({ lines }) {
+  const [copied, setCopied] = useState(false);
   const bottomRef = useRef(null);
+
+  const handleCopy = async () => {
+    const fullText = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(fullText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      const textarea = document.createElement('textarea');
+      textarea.value = fullText;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "instant" });
@@ -464,7 +539,39 @@ function LogPanel({ lines }) {
           <span className="w-3 h-3 rounded-full bg-yellow-500/60" />
           <span className="w-3 h-3 rounded-full bg-green-500/60" />
         </div>
-        <div className="text-xs text-slate-500">Trace log</div>
+        <div className="flex items-center gap-2">
+          <div className="text-xs text-slate-500">Trace log</div>
+          {lines.length > 0 && (
+            <button
+              onClick={handleCopy}
+              style={{
+                fontSize:     '11px',
+                fontFamily:   'monospace',
+                padding:      '1px 8px',
+                border:       `1px solid ${copied ? '#166534' : '#475569'}`,
+                borderRadius: '3px',
+                background:   copied ? 'rgba(20,83,45,0.3)' : 'transparent',
+                color:        copied ? '#22C55E' : '#64748B',
+                cursor:       'pointer',
+                transition:   'all 0.15s',
+              }}
+              onMouseEnter={e => {
+                if (!copied) {
+                  e.target.style.borderColor = '#94A3B8';
+                  e.target.style.color = '#CBD5E1';
+                }
+              }}
+              onMouseLeave={e => {
+                if (!copied) {
+                  e.target.style.borderColor = '#475569';
+                  e.target.style.color = '#64748B';
+                }
+              }}
+            >
+              {copied ? 'Copied!' : 'Copy'}
+            </button>
+          )}
+        </div>
       </div>
       <div
         className="overflow-y-auto p-4 space-y-0.5 font-mono text-xs"
@@ -504,9 +611,14 @@ function EdgeTable({ edges, onInvestigate }) {
   const Th = ({ col, label }) => (
     <th
       onClick={() => toggleSort(col)}
-      className="px-3 py-2 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider cursor-pointer hover:text-slate-200 select-none"
+      className="px-3 py-2 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider cursor-pointer hover:text-slate-200 select-none flex items-center gap-1"
     >
-      {label} {sortKey === col ? (sortDir === -1 ? "↓" : "↑") : <span className="text-slate-700">↕</span>}
+      {label}
+      {sortKey === col ? (
+        sortDir === -1 ? <ChevronDownIcon size={14} className="inline text-cyan-400" /> : <ChevronUpIcon size={14} className="inline text-cyan-400" />
+      ) : (
+        <ChevronUpIcon size={14} className="inline text-slate-700" />
+      )}
     </th>
   );
 

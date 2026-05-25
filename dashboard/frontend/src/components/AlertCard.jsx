@@ -1,5 +1,6 @@
 import { useState } from "react";
 import CopyAddress from "./CopyAddress.jsx";
+import { ChevronDownIcon, ChevronUpIcon, LinkIcon } from "./Icons.jsx";
 
 export function alertColor(alertType) {
   switch (alertType) {
@@ -115,9 +116,10 @@ export default function AlertCard({ alert, onInvestigate }) {
           <div className="mt-1">
             <button
               onClick={() => setShowNotes((v) => !v)}
-              className="text-xs text-slate-600 hover:text-slate-400 select-none"
+              className="text-xs text-slate-600 hover:text-slate-400 select-none flex items-center gap-1"
             >
-              {showNotes ? "▾ Hide details" : "▸ Show details"}
+              {showNotes ? <ChevronDownIcon size={12} /> : <ChevronUpIcon size={12} />}
+              {showNotes ? "Hide details" : "Show details"}
             </button>
             {showNotes && (
               <div className="mt-1.5 text-xs text-slate-400 font-mono break-all bg-navy-900/60 rounded px-2 py-1.5">
@@ -135,9 +137,10 @@ export default function AlertCard({ alert, onInvestigate }) {
             href={alert.explorer_url}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-xs text-slate-500 hover:text-slate-300 font-mono"
+            className="text-xs text-slate-500 hover:text-slate-300 font-mono flex items-center gap-1"
           >
-            ↗ Etherscan
+            <LinkIcon size={12} />
+            Etherscan
           </a>
           <button
             onClick={() => onInvestigate?.(alert.matched_address)}
