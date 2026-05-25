@@ -12,7 +12,7 @@ function ClipIcon() {
 /**
  * CopyAddress — wraps children in a flex span with hover tracking.
  * On hover, shows a small clipboard button to the right of children.
- * Clicking copies `address` to clipboard. Shows "✓" for 1.5s.
+ * Clicking copies `address` to clipboard. Shows "Copied!" tooltip for 1.5s.
  */
 export default function CopyAddress({ address, children }) {
   const [hovered, setHovered] = useState(false);
@@ -29,7 +29,7 @@ export default function CopyAddress({ address, children }) {
 
   return (
     <span
-      className="inline-flex items-center gap-1"
+      className="inline-flex items-center gap-1 relative"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
@@ -38,11 +38,17 @@ export default function CopyAddress({ address, children }) {
         <button
           onClick={handleCopy}
           title="Copy address"
-          className="text-slate-500 hover:text-slate-200 transition-colors shrink-0"
+          className="text-slate-500 hover:text-slate-200 transition-colors shrink-0 relative"
           tabIndex={-1}
         >
           {copied ? (
-            <span className="text-green-400 text-xs leading-none">✓</span>
+            <>
+              <span className="text-green-400 text-xs leading-none">✓</span>
+              {/* FIX AREA 2: Show "Copied!" tooltip below the checkmark */}
+              <span className="absolute top-full left-1/2 -translate-x-1/2 mt-1 px-2 py-0.5 bg-green-900/90 text-green-300 text-xs rounded whitespace-nowrap pointer-events-none">
+                Copied!
+              </span>
+            </>
           ) : (
             <ClipIcon />
           )}
