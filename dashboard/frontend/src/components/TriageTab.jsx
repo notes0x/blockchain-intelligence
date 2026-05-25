@@ -47,18 +47,26 @@ function EthBar({ ethIn, ethRetained }) {
   const total = parseFloat(ethIn) || 0;
   const retained = parseFloat(ethRetained) || 0;
   const out = Math.max(0, total - retained);
-  const pct = total > 0 ? Math.min(100, (retained / total) * 100) : 0;
+  // FIX AREA 2: Handle negative retained values (net outflow) — show percentage only if total > 0
+  const pct = total > 0 ? Math.min(100, Math.max(0, (retained / total) * 100)) : 0;
+  const isNetOutflow = retained < 0;
 
   return (
     <div className="space-y-1.5">
       <div className="w-full h-2 bg-navy-700 rounded-full overflow-hidden">
-        <div
-          className="h-full bg-cyan-600 rounded-full"
-          style={{ width: `${pct.toFixed(1)}%` }}
-        />
+        {isNetOutflow ? (
+          <div className="w-full h-full bg-amber-600/70 rounded-full" title="Net outflow (retained is negative)" />
+        ) : (
+          <div
+            className="h-full bg-cyan-600 rounded-full"
+            style={{ width: `${pct.toFixed(1)}%` }}
+          />
+        )}
       </div>
       <div className="flex justify-between text-xs font-mono text-slate-400">
-        <span className="text-cyan-400">{fmt(retained, 4)} retained</span>
+        <span className={isNetOutflow ? "text-amber-400" : "text-cyan-400"}>
+          {fmt(retained, 4)} {isNetOutflow ? "outflow" : "retained"}
+        </span>
         <span className="text-slate-500">{fmt(out, 4)} out</span>
       </div>
       <div className="text-xs text-slate-500 font-mono">
@@ -327,7 +335,7 @@ export default function TriageTab({ onInvestigate }) {
                         </span>
                       </td>
                       <td className="px-3 py-2 text-sm font-mono text-slate-200">
-                        {fmt(row.score, 1)}
+                        {fmt(row.score, 0)}
                       </td>
                       <td className="px-3 py-2">
                         <CopyAddress address={row.address}>
@@ -356,7 +364,9 @@ export default function TriageTab({ onInvestigate }) {
                         </span>
                       </td>
                       <td className="px-3 py-2 text-xs font-mono text-slate-300">{fmt(row.eth_in)}</td>
-                      <td className="px-3 py-2 text-xs font-mono text-slate-300">{fmt(row.eth_retained)}</td>
+                      <td className={`px-3 py-2 text-xs font-mono ${parseFloat(row.eth_retained) < 0 ? "text-amber-400" : "text-slate-300"}`}>
+                        {fmt(row.eth_retained)} {parseFloat(row.eth_retained) < 0 ? "↘ net out" : ""}
+                      </td>
                       <td className="px-3 py-2">
                         <div
                           className="flex flex-wrap items-center gap-1 cursor-help"
