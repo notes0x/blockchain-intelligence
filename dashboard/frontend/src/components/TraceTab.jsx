@@ -123,16 +123,25 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
           try {
             const r = await fetch(`/api/trace/result/${jobId}`);
             const d = await r.json();
-            setEdges(d.edges || []);
-            setTraceNodes(d.nodes || []);
-            setEdgesLoading(false);
-            return;
+            // Only accept result if it has edges; retry if empty
+            if (d.edges && d.edges.length > 0) {
+              setEdges(d.edges);
+              setTraceNodes(d.nodes || []);
+              setEdgesLoading(false);
+              console.log(`[TraceTab] Got edges on attempt ${attempt + 1}:`, d.edges.length);
+              return;
+            } else if (attempt < maxRetries - 1) {
+              console.log(`[TraceTab] Got empty edges on attempt ${attempt + 1}, retrying...`);
+              await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
+            }
           } catch (err) {
+            console.error(`[TraceTab] Fetch error on attempt ${attempt + 1}:`, err);
             if (attempt < maxRetries - 1) {
               await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
             }
           }
         }
+        // After all retries, set whatever we have
         setEdgesLoading(false);
       };
       fetchWithRetry();
@@ -152,11 +161,14 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
               setEdges(d.edges);
               setTraceNodes(d.nodes || []);
               setEdgesLoading(false);
+              console.log(`[TraceTab useEffect] Got edges on attempt ${attempt + 1}:`, d.edges.length);
               return;
             } else if (attempt < maxRetries - 1) {
+              console.log(`[TraceTab useEffect] Got empty edges on attempt ${attempt + 1}, retrying...`);
               await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
             }
           } catch (err) {
+            console.error(`[TraceTab useEffect] Fetch error on attempt ${attempt + 1}:`, err);
             if (attempt < maxRetries - 1) {
               await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
             }
