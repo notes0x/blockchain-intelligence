@@ -393,6 +393,17 @@ def api_trace_result(job_id: str):
                 edges = read_csv_dicts(candidate)
                 break
 
+    # FIX AREA 1: Apply direction filter server-side for defense-in-depth.
+    # The CSV is already filtered by multi_hop_tracer.py, but this ensures
+    # no misdirected edges slip through due to file mismatches or corruption.
+    # Forward: drop edges where seed=from (keep only outflows from seed).
+    # Backward: drop edges where seed=to (keep only inflows toward seed).
+    seed = address.lower()
+    if direction == "forward":
+        edges = [e for e in edges if not (e.get("from", "").lower() == seed)]
+    else:  # backward
+        edges = [e for e in edges if not (e.get("to", "").lower() == seed)]
+
     # Fix 2: build per-node type info so the frontend can colour nodes from KNOWN_LABELS
     node_ids: set = set()
     for e in edges:
