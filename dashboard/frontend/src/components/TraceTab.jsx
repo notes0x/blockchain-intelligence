@@ -117,24 +117,54 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     setStreaming(false);
     if (jobId) {
       setEdgesLoading(true);
-      fetch(`/api/trace/result/${jobId}`)
-        .then((r) => r.json())
-        .then((d) => {
-          setEdges(d.edges || []);
-          setTraceNodes(d.nodes || []);
-          setEdgesLoading(false);
-        })
-        .catch(() => setEdgesLoading(false));
+      // FIX: Retry with exponential backoff in case CSV is still being written
+      const fetchWithRetry = async (maxRetries = 5) => {
+        for (let attempt = 0; attempt < maxRetries; attempt++) {
+          try {
+            const r = await fetch(`/api/trace/result/${jobId}`);
+            const d = await r.json();
+            setEdges(d.edges || []);
+            setTraceNodes(d.nodes || []);
+            setEdgesLoading(false);
+            return;
+          } catch (err) {
+            if (attempt < maxRetries - 1) {
+              await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
+            }
+          }
+        }
+        setEdgesLoading(false);
+      };
+      fetchWithRetry();
     }
   }
 
   useEffect(() => {
     if (streamDone && jobId && edges.length === 0) {
       setEdgesLoading(true);
-      fetch(`/api/trace/result/${jobId}`)
-        .then((r) => r.json())
-        .then((d) => { setEdges(d.edges || []); setTraceNodes(d.nodes || []); setEdgesLoading(false); })
-        .catch(() => setEdgesLoading(false));
+      // FIX: Retry with exponential backoff if edges still empty after initial fetch
+      const fetchWithRetry = async (maxRetries = 5) => {
+        for (let attempt = 0; attempt < maxRetries; attempt++) {
+          try {
+            const r = await fetch(`/api/trace/result/${jobId}`);
+            const d = await r.json();
+            if (d.edges && d.edges.length > 0) {
+              setEdges(d.edges);
+              setTraceNodes(d.nodes || []);
+              setEdgesLoading(false);
+              return;
+            } else if (attempt < maxRetries - 1) {
+              await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
+            }
+          } catch (err) {
+            if (attempt < maxRetries - 1) {
+              await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
+            }
+          }
+        }
+        setEdgesLoading(false);
+      };
+      fetchWithRetry();
     }
   }, [streamDone, jobId]);
 
