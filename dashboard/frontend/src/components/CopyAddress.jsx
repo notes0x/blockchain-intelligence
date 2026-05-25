@@ -21,10 +21,38 @@ export default function CopyAddress({ address, children }) {
   function handleCopy(e) {
     e.stopPropagation();
     if (!address) return;
-    navigator.clipboard.writeText(address).then(() => {
+
+    // FIX: Support environments where navigator.clipboard is unavailable
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(address).then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      }).catch(() => {
+        // Fallback to execCommand if Clipboard API fails
+        fallbackCopy(address);
+      });
+    } else {
+      // Fallback for environments without Clipboard API
+      fallbackCopy(address);
+    }
+  }
+
+  function fallbackCopy(text) {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    try {
+      textarea.select();
+      document.execCommand('copy');
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    }).catch(() => {});
+    } catch (err) {
+      console.error('Copy failed:', err);
+    } finally {
+      document.body.removeChild(textarea);
+    }
   }
 
   return (
