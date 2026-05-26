@@ -47,6 +47,7 @@ import os
 import sys
 import json
 import time
+import shutil  # NEW: Checkpoint cleanup + disk space check
 import requests
 import pandas as pd
 import numpy as np
@@ -178,6 +179,7 @@ KNOWN_LABELS = {
     "0x000000000022d473030f116ddee9f6b43ac78ba3": {"label": "Uniswap Permit2",               "category": "defi"},
     "0x1f98431c8ad98523631ae4a59f267346ea31f984": {"label": "Uniswap V3 Factory",            "category": "defi"},
     "0xc36442b4a4522e871399cd717abdd847ab11fe88": {"label": "Uniswap V3 Positions NFT",      "category": "defi"},
+    "0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e": {"label": "Uniswap V4: Position Manager",   "category": "defi"},
 
     # ── 1inch ─────────────────────────────────────────────────────
     "0x111111125421ca6dc452d289314280a0f8842a65": {"label": "1inch Router V6",               "category": "defi"},
@@ -2564,6 +2566,25 @@ class WalletInvestigator:
 
         return flags
 
+    # ── CHECKPOINT CLEANUP ───────────────────────────────────────  # NEW: Checkpoint cleanup
+
+    def _cleanup_checkpoints(self):  # NEW: Checkpoint cleanup
+        """Remove all checkpoint files after successful investigation.  # NEW: Checkpoint cleanup
+        Checkpoints are only needed as crash recovery during long fetches.  # NEW: Checkpoint cleanup
+        """  # NEW: Checkpoint cleanup
+        if not os.path.exists(_CHECKPOINT_DIR):  # NEW: Checkpoint cleanup
+            return  # NEW: Checkpoint cleanup
+        try:  # NEW: Checkpoint cleanup
+            for f in os.listdir(_CHECKPOINT_DIR):  # NEW: Checkpoint cleanup
+                if f.startswith("checkpoint_") and f.endswith(".csv"):  # NEW: Checkpoint cleanup
+                    try:  # NEW: Checkpoint cleanup
+                        os.remove(os.path.join(_CHECKPOINT_DIR, f))  # NEW: Checkpoint cleanup
+                    except Exception:  # NEW: Checkpoint cleanup
+                        pass  # NEW: Checkpoint cleanup
+            print("  [✓] Checkpoint files cleaned up.")  # NEW: Checkpoint cleanup
+        except Exception:  # NEW: Checkpoint cleanup
+            pass  # NEW: Checkpoint cleanup
+
     # ── MAIN INVESTIGATE METHOD ──────────────────────────────────
 
     def investigate(self, address: str, start_block: int = 0,  # NEW: Feature3 Feature7
@@ -2573,6 +2594,15 @@ class WalletInvestigator:
         print(f"  INVESTIGATING: {address}")
         print(f"  Chain: {self.chain.upper()} ({self.chain_cfg['native_token']})")
         print(f"{'='*60}")
+
+        # NEW: Checkpoint cleanup — check disk space before starting fetch
+        free_gb = shutil.disk_usage(_SCRIPT_DIR).free / (1024**3)  # NEW: Checkpoint cleanup
+        if free_gb < 5.0:  # NEW: Checkpoint cleanup
+            raise RuntimeError(  # NEW: Checkpoint cleanup
+                f"Insufficient disk space: {free_gb:.1f}GB free. "  # NEW: Checkpoint cleanup
+                f"Need at least 5GB. Run: rm -rf {_CHECKPOINT_DIR}/* to free space."  # NEW: Checkpoint cleanup
+            )  # NEW: Checkpoint cleanup
+        print(f"  [✓] Disk space check: {free_gb:.1f}GB available")  # NEW: Checkpoint cleanup
 
         data           = self.collect(address, start_block)
 
@@ -2668,6 +2698,9 @@ class WalletInvestigator:
                 print("  [!!] PDF export skipped — reportlab not installed. "  # NEW: Feature7
                       "Run: pip install reportlab")  # NEW: Feature7
                 report["pdf_report"] = None  # NEW: Feature7
+
+        # NEW: Checkpoint cleanup — delete checkpoints now that fetch is complete
+        self._cleanup_checkpoints()  # NEW: Checkpoint cleanup
 
         return report
 

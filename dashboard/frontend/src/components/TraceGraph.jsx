@@ -109,7 +109,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   function buildGraph(svgEl, width, height) {
     if (!svgEl || !edges || edges.length === 0) return () => {};
 
-    console.log("[TraceGraph] buildGraph called with", { width, height, edgesCount: edges.length, nodesCount: nodes.length });
+    console.log("[TraceGraph] buildGraph called with", { width, height, edgesCount: edges.length, nodesCount: nodes.length, seedAddress });
+
+    // FIX 3: Normalize seed address to lowercase for consistent comparison
+    // Addresses may be checksummed or mixed-case from different sources
+    const seed = (seedAddress || "").toLowerCase();
+    console.log(`[TraceGraph] Seed address normalized to: ${seed}`);
 
     // Fix 2: build address → node_type lookup from backend-supplied nodes array
     const nodeTypeMap = new Map(nodes.map((n) => [n.id, n.node_type]));
@@ -118,8 +123,6 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     const nodeMap = new Map();
     const links = [];
-
-    const seed = (seedAddress || "").toLowerCase();
 
     for (const e of edges) {
       // Backend now properly filters edges by direction, so only forward-relevant
@@ -137,11 +140,36 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const maxEth = Math.max(...graphNodes.map((n) => n.totalEth), 1);
     const rScale = d3.scaleSqrt().domain([0, maxEth]).range([6, 28]);
 
-    // FIX: Pin seed node to exact center before simulation starts
+    // NEW: Restore node positions from localStorage if available
+    const saved = localStorage.getItem('blockchain_last_trace');
+    if (saved) {
+      try {
+        const state = JSON.parse(saved);
+        if (state.nodes) {
+          state.nodes.forEach(savedNode => {
+            const node = graphNodes.find(n => n.id === savedNode.id);
+            if (node && savedNode.x !== undefined && savedNode.y !== undefined) {
+              node.x = savedNode.x;
+              node.y = savedNode.y;
+              node.fx = savedNode.x;
+              node.fy = savedNode.y;
+            }
+          });
+        }
+      } catch (e) {
+        console.error("[TraceGraph] Failed to restore node positions:", e);
+      }
+    }
+
+    // FIX 3: Pin seed node to exact center before simulation starts
+    // Verify seed node is found by comparing lowercased addresses
     const seedNode = graphNodes.find((n) => n.id.toLowerCase() === seed);
     if (seedNode) {
       seedNode.fx = width / 2;
       seedNode.fy = height / 2;
+      console.log(`[TraceGraph] Seed node found and pinned to center (${width / 2}, ${height / 2}):`, seedNode.id);
+    } else {
+      console.warn(`[TraceGraph] WARNING: Seed node NOT found for ${seed}. Available nodes:`, graphNodes.map(n => n.id.toLowerCase()).slice(0, 5));
     }
 
     d3.select(svgEl).selectAll("*").remove();
@@ -321,6 +349,24 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               // Restart simulation with low energy to settle surrounding nodes gently
               sim.alphaTarget(0.1).restart();
             }
+            // NEW: Save updated node positions to localStorage
+            const saved = localStorage.getItem('blockchain_last_trace');
+            if (saved) {
+              try {
+                const state = JSON.parse(saved);
+                if (!state.nodes) state.nodes = [];
+                const existingNode = state.nodes.find(n => n.id === d.id);
+                if (existingNode) {
+                  existingNode.x = d.x;
+                  existingNode.y = d.y;
+                } else {
+                  state.nodes.push({ id: d.id, x: d.x, y: d.y });
+                }
+                localStorage.setItem('blockchain_last_trace', JSON.stringify(state));
+              } catch (e) {
+                console.error("[TraceGraph] Failed to save node positions:", e);
+              }
+            }
             draggedNodeId = null;
           })
       );
@@ -437,24 +483,63 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   useEffect(() => {
     console.log("[TraceGraph] Normal view useEffect triggered", { edgesCount: edges?.length, expanded, clientWidth: svgRef.current?.clientWidth });
     if (expanded) return; // expanded view has its own effect
+
+    // FIX 1: Always destroy previous instance first — even when edges is empty
+    // This ensures old graph clears immediately when a new trace starts
+    if (svgRef.current) {
+      while (svgRef.current.firstChild) {
+        svgRef.current.removeChild(svgRef.current.firstChild);
+      }
+    }
+
+    // Only build new graph if we have data
     if (!edges || edges.length === 0) return;
+
     const width = svgRef.current?.clientWidth || 800;
     console.log("[TraceGraph] Building normal graph with width", width);
     const cleanup = buildGraph(svgRef.current, width, 500);
-    return cleanup;
+    return () => {
+      cleanup?.();
+      // Clear SVG on cleanup
+      if (svgRef.current) {
+        while (svgRef.current.firstChild) {
+          svgRef.current.removeChild(svgRef.current.firstChild);
+        }
+      }
+    };
   }, [edges, seedAddress, expanded, direction]);
 
   // Draw on the expanded SVG (runs when overlay mounts)
   useEffect(() => {
     if (!expanded) return;
+
+    // FIX 1: Always destroy previous instance first
+    if (svgExpandRef.current) {
+      while (svgExpandRef.current.firstChild) {
+        svgExpandRef.current.removeChild(svgExpandRef.current.firstChild);
+      }
+    }
+
+    // Only build new graph if we have data
     if (!edges || edges.length === 0) return;
+
     // svgExpandRef.current is populated after the overlay renders
+    let cleanup = null;
     const frame = requestAnimationFrame(() => {
       const width = svgExpandRef.current?.clientWidth || window.innerWidth;
       const height = Math.max(window.innerHeight - 100, 600);
-      buildGraph(svgExpandRef.current, width, height);
+      cleanup = buildGraph(svgExpandRef.current, width, height);
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      cleanup?.();
+      // Clear SVG on cleanup
+      if (svgExpandRef.current) {
+        while (svgExpandRef.current.firstChild) {
+          svgExpandRef.current.removeChild(svgExpandRef.current.firstChild);
+        }
+      }
+    };
   }, [edges, seedAddress, expanded, direction]);
 
   // Prevent body scroll while overlay is open

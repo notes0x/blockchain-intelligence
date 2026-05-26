@@ -64,6 +64,31 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   const [edgesLoading, setEdgesLoading] = useState(false);
   const [logLines, setLogLines] = useState([]);
   const [view, setView] = useState("graph"); // "graph" | "logs"
+  const [restoredFrom, setRestoredFrom] = useState(null); // { address, completedAt } or null
+
+  // NEW: Restore trace from localStorage on mount
+  useEffect(() => {
+    const saved = localStorage.getItem('blockchain_last_trace');
+    if (saved) {
+      try {
+        const state = JSON.parse(saved);
+        setAddress(state.address);
+        setDirection(state.direction);
+        setDepth(state.depth);
+        setMinEth(state.minEth);
+        setChain(state.chain);
+        setEdges(state.edges || []);
+        setTraceNodes(state.nodes || []);
+        setLogLines(state.lines || []);
+        setStreamDone(true);
+        setView("graph");
+        setRestoredFrom({ address: state.address, completedAt: state.completedAt });
+      } catch (e) {
+        console.error("[TraceTab] Failed to restore trace from localStorage:", e);
+        localStorage.removeItem('blockchain_last_trace');
+      }
+    }
+  }, []);
 
   useEffect(() => {
     if (prefillAddress) {
@@ -76,6 +101,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     const addr = address.trim();
     if (!addr) { setError("Enter an address."); return; }
     if (!isValidAddress(addr)) { setError("Invalid Ethereum address."); return; }
+
+    // NEW: Clear localStorage when starting a new trace
+    localStorage.removeItem('blockchain_last_trace');
+    setRestoredFrom(null);
 
     setError(null);
     setJobId(null);
@@ -117,31 +146,57 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     setStreaming(false);
     if (jobId) {
       setEdgesLoading(true);
-      // FIX: Retry with exponential backoff in case CSV is still being written
+      // FIX 2: Retry with exponential backoff in case CSV is still being written
+      // Add explicit error handling and logging
       const fetchWithRetry = async (maxRetries = 5) => {
         for (let attempt = 0; attempt < maxRetries; attempt++) {
           try {
             const r = await fetch(`/api/trace/result/${jobId}`);
+            if (!r.ok) {
+              console.error(`[Trace] Graph data fetch failed: ${r.status} ${r.statusText} on attempt ${attempt + 1}`);
+              if (attempt < maxRetries - 1) {
+                await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
+              }
+              continue;
+            }
             const d = await r.json();
+            console.log(`[Trace] Graph data received on attempt ${attempt + 1}:`, d.edges?.length, 'edges,', d.nodes?.length, 'nodes');
+
             // Only accept result if it has edges; retry if empty
             if (d.edges && d.edges.length > 0) {
               setEdges(d.edges);
-              setTraceNodes(d.nodes || []);
+              const nodesWithoutPositions = d.nodes || [];
+              setTraceNodes(nodesWithoutPositions);
               setEdgesLoading(false);
-              console.log(`[TraceTab] Got edges on attempt ${attempt + 1}:`, d.edges.length);
+              // NEW: Save trace state to localStorage for persistence across refreshes
+              const traceState = {
+                address: address.trim(),
+                direction,
+                depth,
+                minEth: parseFloat(minEth) || 0.1,
+                chain,
+                edges: d.edges,
+                nodes: nodesWithoutPositions.map(n => ({ ...n, x: undefined, y: undefined })),
+                lines: logLines,
+                completedAt: new Date().toISOString(),
+              };
+              localStorage.setItem('blockchain_last_trace', JSON.stringify(traceState));
               return;
-            } else if (attempt < maxRetries - 1) {
-              console.log(`[TraceTab] Got empty edges on attempt ${attempt + 1}, retrying...`);
-              await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
+            } else {
+              console.warn(`[Trace] No edges returned — graph will be empty on attempt ${attempt + 1}`);
+              if (attempt < maxRetries - 1) {
+                await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
+              }
             }
           } catch (err) {
-            console.error(`[TraceTab] Fetch error on attempt ${attempt + 1}:`, err);
+            console.error(`[Trace] Graph data fetch error on attempt ${attempt + 1}:`, err);
             if (attempt < maxRetries - 1) {
               await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
             }
           }
         }
         // After all retries, set whatever we have
+        console.warn('[Trace] All retries exhausted, setting empty graph state');
         setEdgesLoading(false);
       };
       fetchWithRetry();
@@ -151,29 +206,40 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   useEffect(() => {
     if (streamDone && jobId && edges.length === 0) {
       setEdgesLoading(true);
-      // FIX: Retry with exponential backoff if edges still empty after initial fetch
+      // FIX 2: Retry with exponential backoff if edges still empty after initial fetch
       const fetchWithRetry = async (maxRetries = 5) => {
         for (let attempt = 0; attempt < maxRetries; attempt++) {
           try {
             const r = await fetch(`/api/trace/result/${jobId}`);
+            if (!r.ok) {
+              console.error(`[Trace useEffect] Graph data fetch failed: ${r.status} ${r.statusText} on attempt ${attempt + 1}`);
+              if (attempt < maxRetries - 1) {
+                await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
+              }
+              continue;
+            }
             const d = await r.json();
+            console.log(`[Trace useEffect] Graph data received on attempt ${attempt + 1}:`, d.edges?.length, 'edges,', d.nodes?.length, 'nodes');
+
             if (d.edges && d.edges.length > 0) {
               setEdges(d.edges);
               setTraceNodes(d.nodes || []);
               setEdgesLoading(false);
-              console.log(`[TraceTab useEffect] Got edges on attempt ${attempt + 1}:`, d.edges.length);
               return;
-            } else if (attempt < maxRetries - 1) {
-              console.log(`[TraceTab useEffect] Got empty edges on attempt ${attempt + 1}, retrying...`);
-              await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
+            } else {
+              console.warn(`[Trace useEffect] No edges returned on attempt ${attempt + 1}`);
+              if (attempt < maxRetries - 1) {
+                await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
+              }
             }
           } catch (err) {
-            console.error(`[TraceTab useEffect] Fetch error on attempt ${attempt + 1}:`, err);
+            console.error(`[Trace useEffect] Graph data fetch error on attempt ${attempt + 1}:`, err);
             if (attempt < maxRetries - 1) {
               await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
             }
           }
         }
+        console.warn('[Trace useEffect] All retries exhausted, setting empty graph state');
         setEdgesLoading(false);
       };
       fetchWithRetry();
@@ -315,6 +381,34 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                 {edges.reduce((s, e) => s + (parseFloat(e.weight) || 0), 0).toFixed(4)}
               </span>
             </div>
+          </div>
+        )}
+
+        {/* NEW: Restore indicator */}
+        {restoredFrom && (
+          <div className="bg-slate-950/50 border border-slate-700 rounded px-2 py-1.5 text-xs text-slate-500 flex flex-col gap-1">
+            <div className="text-slate-400">
+              ↻ Restored from previous session
+              {restoredFrom.completedAt && (
+                <span className="text-slate-600 block text-xs mt-0.5">
+                  {new Date(restoredFrom.completedAt).toLocaleString()}
+                </span>
+              )}
+            </div>
+            <button
+              onClick={() => {
+                localStorage.removeItem('blockchain_last_trace');
+                setRestoredFrom(null);
+                setEdges([]);
+                setTraceNodes([]);
+                setLogLines([]);
+                setStreamDone(false);
+                handleRun();
+              }}
+              className="text-xs text-slate-400 hover:text-slate-200 transition-colors text-left"
+            >
+              Run new trace to replace
+            </button>
           </div>
         )}
       </div>

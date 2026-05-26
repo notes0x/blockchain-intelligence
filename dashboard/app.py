@@ -375,10 +375,14 @@ def api_trace_stream(job_id: str):
 @app.get("/api/trace/result/<job_id>")
 def api_trace_result(job_id: str):
     if job_id not in jobs:
-        return jsonify({"error": "job not found"}), 404
+        app.logger.warning(f"[trace/result] job not found: {job_id}")
+        return jsonify({"error": "job not found", "edges": [], "nodes": []}), 404
     job = jobs[job_id]
     address = job.get("address", "")
     direction = job.get("direction", "forward")
+
+    # Log what we're looking for
+    app.logger.info(f"[trace/result] job={job_id} address={address} direction={direction}")
 
     short = f"{address[:8]}...{address[-4:]}" if len(address) > 12 else address
     out_dir = PROJECT_DIR / short
@@ -387,22 +391,41 @@ def api_trace_result(job_id: str):
         # Look for trace CSV matching direction
         for candidate in sorted(out_dir.glob(f"trace_*_{direction}.csv")):
             edges = read_csv_dicts(candidate)
+            app.logger.info(f"[trace/result] Loaded {len(edges)} edges from {candidate.name}")
             break
         if not edges:
             for candidate in sorted(out_dir.glob("trace_*.csv")):
                 edges = read_csv_dicts(candidate)
+                app.logger.info(f"[trace/result] Loaded {len(edges)} edges from {candidate.name} (fallback)")
                 break
+    else:
+        app.logger.warning(f"[trace/result] output dir not found: {out_dir}")
 
-    # FIX AREA 1: Apply direction filter server-side for defense-in-depth.
+    # FIX 4: Apply direction filter server-side for defense-in-depth.
     # The CSV is already filtered by multi_hop_tracer.py, but this ensures
     # no misdirected edges slip through due to file mismatches or corruption.
     # Forward: keep only edges where seed=from (outflows from seed).
     # Backward: keep only edges where seed=to (inflows toward seed).
+    # Normalize seed to lowercase for consistent comparison.
     seed = address.lower()
+    edges_before = len(edges)
+
     if direction == "forward":
-        edges = [e for e in edges if e.get("from", "").lower() == seed]
+        filtered_edges = []
+        for e in edges:
+            from_addr = str(e.get("from", "")).lower()
+            if from_addr == seed:
+                filtered_edges.append(e)
+        edges = filtered_edges
     else:  # backward
-        edges = [e for e in edges if e.get("to", "").lower() == seed]
+        filtered_edges = []
+        for e in edges:
+            to_addr = str(e.get("to", "")).lower()
+            if to_addr == seed:
+                filtered_edges.append(e)
+        edges = filtered_edges
+
+    app.logger.info(f"[trace/result] Filtered {edges_before} → {len(edges)} edges for {direction} trace on {seed}")
 
     # Fix 2: build per-node type info so the frontend can colour nodes from KNOWN_LABELS
     node_ids: set = set()
