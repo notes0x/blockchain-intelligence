@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
 import CopyAddress from "./CopyAddress.jsx";
+import ScoreBadge from "./ScoreBadge.jsx";
 import { ChecklistIcon, ChevronDownIcon, ChevronUpIcon, LinkIcon } from "./Icons.jsx";
 
 const PRIORITY_BANDS = ["ALL", "CRITICAL", "HIGH", "ELEVATED", "REVIEW", "LOW"];
-const SOURCES = ["ALL", "manual", "auto", "both"];
+const SOURCES        = ["ALL", "manual", "auto", "both"];
 
 const FLAG_INFO = {
   MIXER_INTERACTION:    { pts: 50, desc: "Direct ETH flow to/from a known mixer" },
@@ -25,52 +26,48 @@ const FLAG_INFO = {
 
 function priorityStyle(p) {
   switch (p) {
-    case "CRITICAL": return { row: "bg-red-950/20", badge: "bg-red-700 text-red-100" };
-    case "HIGH":     return { row: "bg-red-950/10", badge: "bg-red-800 text-red-200" };
-    case "ELEVATED": return { row: "bg-orange-950/20", badge: "bg-orange-700 text-orange-100" };
-    case "REVIEW":   return { row: "bg-yellow-950/20", badge: "bg-yellow-700 text-yellow-100" };
-    default:         return { row: "", badge: "bg-green-800 text-green-100" };
+    case "CRITICAL": return { rowBg: "rgba(229,57,53,0.06)",    badge: { bg: "#b71c1c", color: "#ffcdd2" } };
+    case "HIGH":     return { rowBg: "rgba(229,57,53,0.04)",    badge: { bg: "#c62828", color: "#ffcdd2" } };
+    case "ELEVATED": return { rowBg: "rgba(249,115,22,0.05)",   badge: { bg: "#e65100", color: "#ffe0b2" } };
+    case "REVIEW":   return { rowBg: "rgba(234,179,8,0.04)",    badge: { bg: "#f57f17", color: "#fff8e1" } };
+    default:         return { rowBg: "",                         badge: { bg: "#1b5e20", color: "#c8e6c9" } };
   }
 }
 
-function truncAddr(a) {
-  if (!a || a.length < 16) return a;
-  return `${a.slice(0, 8)}…${a.slice(-4)}`;
+function sourceStyle(src) {
+  if (src === "both")   return { bg: "rgba(56,189,248,0.1)",   color: "var(--accent-cyan)", border: "rgba(56,189,248,0.3)" };
+  if (src === "auto")   return { bg: "rgba(255,255,255,0.04)", color: "var(--text-secondary)", border: "var(--border-dim)" };
+  return                       { bg: "rgba(255,255,255,0.04)", color: "var(--text-secondary)", border: "var(--border-dim)" };
 }
 
 function fmt(v, digits = 4) {
   const n = parseFloat(v);
-  if (isNaN(n)) return v || "—";
-  return n.toFixed(digits);
+  return isNaN(n) ? (v || "—") : n.toFixed(digits);
 }
 
 function EthBar({ ethIn, ethRetained }) {
-  const total = parseFloat(ethIn) || 0;
+  const total    = parseFloat(ethIn)       || 0;
   const retained = parseFloat(ethRetained) || 0;
-  const out = Math.max(0, total - retained);
-  // FIX AREA 2: Handle negative retained values (net outflow) — show percentage only if total > 0
-  const pct = total > 0 ? Math.min(100, Math.max(0, (retained / total) * 100)) : 0;
-  const isNetOutflow = retained < 0;
+  const out      = Math.max(0, total - retained);
+  const pct      = total > 0 ? Math.min(100, Math.max(0, (retained / total) * 100)) : 0;
+  const isNetOut = retained < 0;
 
   return (
-    <div className="space-y-1.5">
-      <div className="w-full h-2 bg-navy-700 rounded-full overflow-hidden">
-        {isNetOutflow ? (
-          <div className="w-full h-full bg-amber-600/70 rounded-full" title="Net outflow (retained is negative)" />
+    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+      <div style={{ width: "100%", height: "3px", background: "var(--border-normal)", position: "relative" }}>
+        {isNetOut ? (
+          <div style={{ position: "absolute", inset: 0, background: "var(--accent-amber)", opacity: 0.7 }} />
         ) : (
-          <div
-            className="h-full bg-cyan-600 rounded-full"
-            style={{ width: `${pct.toFixed(1)}%` }}
-          />
+          <div style={{ position: "absolute", left: 0, top: 0, height: "100%", width: `${pct.toFixed(1)}%`, background: "var(--accent-cyan)" }} />
         )}
       </div>
-      <div className="flex justify-between text-xs font-mono text-slate-400">
-        <span className={isNetOutflow ? "text-amber-400" : "text-cyan-400"}>
-          {fmt(retained, 4)} {isNetOutflow ? "outflow" : "retained"}
+      <div style={{ display: "flex", justifyContent: "space-between", fontFamily: "var(--font-mono)", fontSize: "0.65rem" }}>
+        <span style={{ color: isNetOut ? "var(--accent-amber)" : "var(--accent-cyan)" }}>
+          {fmt(retained, 4)} {isNetOut ? "outflow" : "retained"}
         </span>
-        <span className="text-slate-500">{fmt(out, 4)} out</span>
+        <span style={{ color: "var(--text-dim)" }}>{fmt(out, 4)} out</span>
       </div>
-      <div className="text-xs text-slate-500 font-mono">
+      <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-dim)" }}>
         Total in: {fmt(total, 4)} ETH
       </div>
     </div>
@@ -78,43 +75,74 @@ function EthBar({ ethIn, ethRetained }) {
 }
 
 function ExpandedPanel({ row, onInvestigate }) {
-  const [files, setFiles] = useState(null);
-  const [filesLoading, setFilesLoading] = useState(true);
+  const [files, setFiles]         = useState(null);
+  const [filesLoading, setFL]     = useState(true);
 
   useEffect(() => {
     fetch(`/api/triage/files/${row.address}`)
       .then((r) => r.json())
-      .then((d) => { setFiles(d.files || []); setFilesLoading(false); })
-      .catch(() => { setFiles([]); setFilesLoading(false); });
+      .then((d) => { setFiles(d.files || []); setFL(false); })
+      .catch(() => { setFiles([]); setFL(false); });
   }, [row.address]);
+
+  const sectionLabel = (text) => (
+    <div style={{
+      fontFamily:    "var(--font-mono)",
+      fontSize:      "0.60rem",
+      letterSpacing: "0.12em",
+      color:         "var(--text-secondary)",
+      marginBottom:  "10px",
+      paddingBottom: "4px",
+      borderBottom:  "1px solid var(--border-dim)",
+    }}>
+      {text}
+    </div>
+  );
 
   return (
     <tr>
-      <td colSpan={10} className="px-0 py-0 border-b border-navy-600">
-        <div className="bg-navy-900/60 px-6 py-4 grid grid-cols-3 gap-6">
-          {/* Column 1: Flags */}
+      <td colSpan={10} style={{ padding: 0, borderBottom: "1px solid var(--border-normal)" }}>
+        <div style={{
+          background: "var(--bg-elevated)",
+          padding:    "16px",
+          display:    "grid",
+          gridTemplateColumns: "1fr 1fr 1fr",
+          gap:        "24px",
+        }}>
+          {/* Flags */}
           <div>
-            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Flags</div>
+            {sectionLabel("FLAGS")}
             {row.flags.length === 0 && (
-              <div className="text-xs text-slate-600">No flags</div>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)" }}>No flags</span>
             )}
-            <div className="space-y-2">
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
               {row.flags.map((flag) => {
                 const info = FLAG_INFO[flag];
                 return (
-                  <div key={flag} className="flex flex-col gap-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs px-1.5 py-0.5 rounded bg-red-900/60 text-red-300 font-mono leading-none">
+                  <div key={flag} style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      <span style={{
+                        fontFamily:  "var(--font-mono)",
+                        fontSize:    "0.60rem",
+                        letterSpacing: "0.06em",
+                        background:  "rgba(229,57,53,0.12)",
+                        color:       "var(--accent-red)",
+                        border:      "1px solid rgba(229,57,53,0.3)",
+                        borderRadius: "2px",
+                        padding:     "1px 5px",
+                      }}>
                         {flag.replace(/_/g, " ")}
                       </span>
                       {info && (
-                        <span className="text-xs text-slate-500 font-mono">
+                        <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-dim)" }}>
                           +{info.pts}pts
                         </span>
                       )}
                     </div>
                     {info && (
-                      <div className="text-xs text-slate-500 pl-1">{info.desc}</div>
+                      <span style={{ fontFamily: "var(--font-ui)", fontSize: "0.65rem", color: "var(--text-secondary)", paddingLeft: "4px" }}>
+                        {info.desc}
+                      </span>
                     )}
                   </div>
                 );
@@ -122,30 +150,40 @@ function ExpandedPanel({ row, onInvestigate }) {
             </div>
           </div>
 
-          {/* Column 2: ETH balance bar */}
+          {/* ETH balance */}
           <div>
-            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">ETH Balance</div>
+            {sectionLabel("ETH BALANCE")}
             <EthBar ethIn={row.eth_in} ethRetained={row.eth_retained} />
           </div>
 
-          {/* Column 3: Files + Investigate */}
+          {/* Files + investigate */}
           <div>
-            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Files</div>
+            {sectionLabel("FILES")}
             {filesLoading && (
-              <div className="text-xs text-slate-500 animate-pulse">Loading…</div>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)" }}>Loading…</span>
             )}
-            {!filesLoading && files !== null && files.length === 0 && (
-              <div className="text-xs text-slate-600">No output files found.</div>
+            {!filesLoading && files?.length === 0 && (
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)" }}>No output files.</span>
             )}
-            {!filesLoading && files && files.length > 0 && (
-              <div className="space-y-1 mb-4">
+            {!filesLoading && files?.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginBottom: "12px" }}>
                 {files.map((f) => (
                   <a
                     key={f.path}
                     href={`/api/files/${f.path}`}
                     download={f.name}
-                    className="block text-xs font-mono text-cyan-400 hover:text-cyan-300 hover:underline truncate"
                     onClick={(e) => e.stopPropagation()}
+                    style={{
+                      fontFamily:    "var(--font-mono)",
+                      fontSize:      "var(--text-xs)",
+                      color:         "var(--accent-cyan)",
+                      textDecoration: "none",
+                      overflow:      "hidden",
+                      textOverflow:  "ellipsis",
+                      whiteSpace:    "nowrap",
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.textDecoration = "underline"; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.textDecoration = "none"; }}
                   >
                     {f.name}
                   </a>
@@ -154,9 +192,23 @@ function ExpandedPanel({ row, onInvestigate }) {
             )}
             <button
               onClick={(e) => { e.stopPropagation(); onInvestigate?.(row.address); }}
-              className="mt-2 text-xs px-3 py-1.5 rounded bg-cyan-800 hover:bg-cyan-700 text-cyan-100 font-mono transition-colors"
+              style={{
+                fontFamily:   "var(--font-mono)",
+                fontSize:     "var(--text-xs)",
+                letterSpacing: "0.06em",
+                color:        "var(--text-secondary)",
+                background:   "none",
+                border:       "1px solid var(--border-normal)",
+                borderRadius: "2px",
+                padding:      "4px 12px",
+                cursor:       "pointer",
+                transition:   "all 0.12s",
+                marginTop:    "8px",
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--accent-cyan)"; e.currentTarget.style.color = "var(--accent-cyan)"; }}
+              onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--border-normal)"; e.currentTarget.style.color = "var(--text-secondary)"; }}
             >
-              Investigate →
+              INVESTIGATE →
             </button>
           </div>
         </div>
@@ -166,49 +218,43 @@ function ExpandedPanel({ row, onInvestigate }) {
 }
 
 export default function TriageTab({ onInvestigate }) {
-  const [rows, setRows] = useState([]);
+  const [rows, setRows]     = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [expandedAddress, setExpandedAddress] = useState(null);
+  const [error, setError]   = useState(null);
+  const [expandedAddress, setExpanded] = useState(null);
 
-  // Filters
-  const [priorityFilter, setPriorityFilter] = useState("ALL");
+  const [priorityFilter,  setPriorityFilter]  = useState("ALL");
   const [alertTypeFilter, setAlertTypeFilter] = useState("ALL");
-  const [sourceFilter, setSourceFilter] = useState("ALL");
-  const [search, setSearch] = useState("");
-
-  const [sortKey, setSortKey] = useState("score");
-  const [sortDir, setSortDir] = useState(-1); // -1 = desc
+  const [sourceFilter,    setSourceFilter]    = useState("ALL");
+  const [search,          setSearch]          = useState("");
+  const [sortKey,         setSortKey]         = useState("score");
+  const [sortDir,         setSortDir]         = useState(-1);
 
   useEffect(() => {
     fetch("/api/triage")
       .then((r) => r.json())
       .then((data) => {
-          const processed = data.map((r) => {
-            const flags = r.flag_rules
-              ? r.flag_rules.split(/[|,;]/).map((s) => s.trim()).filter(Boolean)
-              : [];
-            return { ...r, flags, flag_count: flags.length };
-          });
-          setRows(processed);
-          setLoading(false);
-        })
+        const processed = data.map((r) => {
+          const flags = r.flag_rules
+            ? r.flag_rules.split(/[|,;]/).map((s) => s.trim()).filter(Boolean)
+            : [];
+          return { ...r, flags, flag_count: flags.length };
+        });
+        setRows(processed);
+        setLoading(false);
+      })
       .catch((e) => { setError(e.message); setLoading(false); });
   }, []);
 
   const alertTypes = ["ALL", ...Array.from(new Set(rows.map((r) => r.alert_type).filter(Boolean)))];
 
   const filtered = rows.filter((r) => {
-    if (priorityFilter !== "ALL" && r.priority !== priorityFilter) return false;
-    if (alertTypeFilter !== "ALL" && r.alert_type !== alertTypeFilter) return false;
-    if (sourceFilter !== "ALL" && r.source !== sourceFilter) return false;
+    if (priorityFilter  !== "ALL" && r.priority   !== priorityFilter)  return false;
+    if (alertTypeFilter !== "ALL" && r.alert_type  !== alertTypeFilter) return false;
+    if (sourceFilter    !== "ALL" && r.source      !== sourceFilter)    return false;
     if (search) {
       const s = search.toLowerCase();
-      if (
-        !r.address?.toLowerCase().includes(s) &&
-        !r.known_label?.toLowerCase().includes(s) &&
-        !r.flag_rules?.toLowerCase().includes(s)
-      ) return false;
+      if (!r.address?.toLowerCase().includes(s) && !r.known_label?.toLowerCase().includes(s) && !r.flag_rules?.toLowerCase().includes(s)) return false;
     }
     return true;
   });
@@ -216,8 +262,7 @@ export default function TriageTab({ onInvestigate }) {
   const sorted = [...filtered].sort((a, b) => {
     const av = a[sortKey] ?? "";
     const bv = b[sortKey] ?? "";
-    const an = parseFloat(av);
-    const bn = parseFloat(bv);
+    const an = parseFloat(av), bn = parseFloat(bv);
     if (!isNaN(an) && !isNaN(bn)) return sortDir * (bn - an);
     return sortDir * String(av).localeCompare(String(bv));
   });
@@ -228,191 +273,315 @@ export default function TriageTab({ onInvestigate }) {
   }
 
   function handleRowClick(address) {
-    setExpandedAddress((prev) => (prev === address ? null : address));
+    setExpanded((prev) => (prev === address ? null : address));
   }
 
-  function SortIcon({ col }) {
-    if (sortKey !== col) return <ChevronUpIcon size={14} className="ml-1 text-slate-700 inline" />;
-    return sortDir === -1 ? <ChevronDownIcon size={14} className="ml-1 text-cyan-400 inline" /> : <ChevronUpIcon size={14} className="ml-1 text-cyan-400 inline" />;
+  const thStyle = {
+    fontFamily:    "var(--font-mono)",
+    fontSize:      "0.60rem",
+    letterSpacing: "0.1em",
+    color:         "var(--text-secondary)",
+    textTransform: "uppercase",
+    padding:       "7px 10px",
+    textAlign:     "left",
+    fontWeight:    600,
+    userSelect:    "none",
+    whiteSpace:    "nowrap",
+    cursor:        "pointer",
+    background:    "var(--bg-elevated)",
+    borderBottom:  "1px solid var(--border-normal)",
+    position:      "sticky",
+    top:           0,
+    zIndex:        5,
+  };
+
+  function SortArrow({ col }) {
+    if (sortKey !== col) return <span style={{ color: "var(--border-bright)", marginLeft: "3px" }}>↕</span>;
+    return <span style={{ color: "var(--accent-amber)", marginLeft: "3px" }}>{sortDir === -1 ? "↓" : "↑"}</span>;
   }
 
-  const Th = ({ col, label, cls = "" }) => (
-    <th
-      onClick={() => toggleSort(col)}
-      className={`px-3 py-2.5 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider cursor-pointer hover:text-slate-200 select-none ${cls}`}
-    >
-      {label}<SortIcon col={col} />
-    </th>
-  );
+  const inputStyle = {
+    fontFamily:   "var(--font-mono)",
+    fontSize:     "var(--text-xs)",
+    color:        "var(--text-secondary)",
+    background:   "var(--bg-input)",
+    border:       "1px solid var(--border-normal)",
+    borderRadius: "2px",
+    padding:      "4px 8px",
+    outline:      "none",
+  };
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
+    <div style={{ height: "100%", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+
       {/* Filter bar */}
-      <div className="bg-navy-800 border-b border-navy-600 px-6 py-3 shrink-0 flex flex-wrap gap-3 items-center">
+      <div style={{
+        background:   "var(--bg-elevated)",
+        borderBottom: "1px solid var(--border-normal)",
+        padding:      "7px 16px",
+        flexShrink:   0,
+        display:      "flex",
+        flexWrap:     "wrap",
+        gap:          "10px",
+        alignItems:   "center",
+      }}>
         <input
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search address / label / flags…"
-          className="bg-navy-700 border border-navy-600 text-slate-300 text-xs rounded px-3 py-1.5 w-56 font-mono placeholder-slate-600"
+          style={{ ...inputStyle, width: "200px" }}
         />
-
-        <select
-          value={priorityFilter}
-          onChange={(e) => setPriorityFilter(e.target.value)}
-          className="bg-navy-700 border border-navy-600 text-slate-300 text-xs rounded px-2 py-1.5 font-mono"
-        >
-          {PRIORITY_BANDS.map((b) => <option key={b}>{b === "ALL" ? "All priorities" : b}</option>)}
+        <select value={priorityFilter}  onChange={(e) => setPriorityFilter(e.target.value)}  style={inputStyle}>
+          {PRIORITY_BANDS.map((b) => <option key={b} value={b}>{b === "ALL" ? "All priorities" : b}</option>)}
         </select>
-
-        <select
-          value={alertTypeFilter}
-          onChange={(e) => setAlertTypeFilter(e.target.value)}
-          className="bg-navy-700 border border-navy-600 text-slate-300 text-xs rounded px-2 py-1.5 font-mono"
-        >
+        <select value={alertTypeFilter} onChange={(e) => setAlertTypeFilter(e.target.value)} style={inputStyle}>
           {alertTypes.map((t) => <option key={t} value={t}>{t === "ALL" ? "All alert types" : t}</option>)}
         </select>
-
-        <select
-          value={sourceFilter}
-          onChange={(e) => setSourceFilter(e.target.value)}
-          className="bg-navy-700 border border-navy-600 text-slate-300 text-xs rounded px-2 py-1.5 font-mono"
-        >
+        <select value={sourceFilter}    onChange={(e) => setSourceFilter(e.target.value)}    style={inputStyle}>
           {SOURCES.map((s) => <option key={s} value={s}>{s === "ALL" ? "All sources" : s}</option>)}
         </select>
-
-        <span className="text-xs text-slate-500 ml-auto">
+        <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", marginLeft: "auto" }}>
           {sorted.length} / {rows.length} addresses
         </span>
       </div>
 
       {/* Table */}
-      <div className="flex-1 overflow-auto">
-        {loading && <div className="p-8 text-slate-500 animate-pulse">Loading triage data…</div>}
+      <div style={{ flex: 1, overflow: "auto" }}>
+        {loading && (
+          <div style={{ padding: "32px", fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)" }}>
+            Loading triage data…
+          </div>
+        )}
 
         {error && (
-          <div className="m-6 bg-red-950/40 border border-red-700 rounded-lg px-4 py-3 text-sm text-red-300">
+          <div style={{
+            margin: "16px",
+            background: "rgba(229,57,53,0.07)",
+            border: "1px solid rgba(229,57,53,0.3)",
+            borderRadius: "2px",
+            padding: "10px 14px",
+            fontFamily: "var(--font-mono)",
+            fontSize: "var(--text-xs)",
+            color: "var(--accent-red)",
+          }}>
             {error}
           </div>
         )}
 
         {!loading && !error && rows.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-24 text-slate-600">
-            <ChecklistIcon size={64} />
-            <div className="text-sm mt-4">No triage data yet — run triage_alerts.py first.</div>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "80px 20px", color: "var(--text-dim)" }}>
+            <ChecklistIcon size={48} />
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", marginTop: "16px", letterSpacing: "0.08em" }}>
+              No triage data yet — run triage_alerts.py first.
+            </div>
           </div>
         )}
 
         {!loading && rows.length > 0 && (
-          <table className="w-full border-collapse">
-            <thead className="sticky top-0 bg-navy-800 border-b border-navy-600 z-10">
+          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <thead>
               <tr>
-                <Th col="priority" label="Priority" />
-                <Th col="score" label="Score" />
-                <Th col="address" label="Address" />
-                <Th col="alert_type" label="Alert type" />
-                <Th col="source" label="Source" />
-                <Th col="eth_in" label="ETH in" />
-                <Th col="eth_retained" label="Retained" />
-                <Th col="flag_count" label="Flags" />
-                <Th col="triaged_at" label="Triaged at" />
-                <th className="px-3 py-2.5 text-xs font-semibold text-slate-400 uppercase">Links</th>
+                {[
+                  { col: "priority",   label: "PRIORITY" },
+                  { col: "score",      label: "SCORE"    },
+                  { col: "address",    label: "ADDRESS"  },
+                  { col: "alert_type", label: "TYPE"     },
+                  { col: "source",     label: "SRC"      },
+                  { col: "eth_in",     label: "ETH IN"   },
+                  { col: "eth_retained", label: "RETAINED" },
+                  { col: "flag_count", label: "FLAGS"    },
+                  { col: "triaged_at", label: "TRIAGED"  },
+                ].map(({ col, label }) => (
+                  <th key={col} onClick={() => toggleSort(col)} style={thStyle}>
+                    {label}<SortArrow col={col} />
+                  </th>
+                ))}
+                <th style={{ ...thStyle, cursor: "default" }}>LINKS</th>
               </tr>
             </thead>
             <tbody>
               {sorted.map((row, i) => {
-                const ps = priorityStyle(row.priority);
+                const ps         = priorityStyle(row.priority);
                 const isExpanded = expandedAddress === row.address;
+                const ss         = sourceStyle(row.source);
+
                 return (
                   <>
                     <tr
                       key={row.address || i}
                       onClick={() => handleRowClick(row.address)}
-                      className={`border-b border-navy-700 hover:bg-navy-700/40 cursor-pointer ${ps.row} ${isExpanded ? "bg-navy-700/50" : ""}`}
+                      style={{
+                        height:       "40px",
+                        background:   isExpanded ? "rgba(232,152,32,0.04)" : ps.rowBg || undefined,
+                        borderBottom: "1px solid var(--border-dim)",
+                        borderLeft:   isExpanded ? "2px solid var(--accent-amber)" : "2px solid transparent",
+                        cursor:       "pointer",
+                        transition:   "background 0.12s",
+                      }}
+                      onMouseEnter={(e) => { if (!isExpanded) e.currentTarget.style.background = "rgba(232,152,32,0.03)"; }}
+                      onMouseLeave={(e) => { if (!isExpanded) e.currentTarget.style.background = ps.rowBg || ""; }}
                     >
-                      <td className="px-3 py-2">
-                        <span className={`text-xs px-2 py-0.5 rounded font-bold font-mono ${ps.badge}`}>
+                      {/* Priority badge */}
+                      <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                        <span style={{
+                          fontFamily:   "var(--font-mono)",
+                          fontSize:     "0.60rem",
+                          letterSpacing: "0.08em",
+                          fontWeight:   700,
+                          background:   ps.badge.bg,
+                          color:        ps.badge.color,
+                          borderRadius: "2px",
+                          padding:      "2px 6px",
+                        }}>
                           {row.priority || "—"}
                         </span>
                       </td>
-                      <td className="px-3 py-2 text-sm font-mono text-slate-200">
-                        {fmt(row.score, 0)}
+
+                      {/* Score — ScoreBadge */}
+                      <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                        <ScoreBadge score={row.score || 0} size="sm" />
                       </td>
-                      <td className="px-3 py-2">
+
+                      {/* Address */}
+                      <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
                         <CopyAddress address={row.address}>
                           <button
                             onClick={(e) => { e.stopPropagation(); onInvestigate?.(row.address); }}
-                            className="font-mono text-xs text-cyan-400 hover:text-cyan-300 hover:underline text-left"
+                            style={{
+                              fontFamily:   "var(--font-mono)",
+                              fontSize:     "var(--text-xs)",
+                              color:        "var(--accent-cyan)",
+                              background:   "none",
+                              border:       "none",
+                              cursor:       "pointer",
+                              padding:      0,
+                            }}
                             title={row.address}
                           >
-                            {truncAddr(row.address)}
+                            {row.address ? `${row.address.slice(0, 8)}·····${row.address.slice(-4)}` : "—"}
                           </button>
                         </CopyAddress>
                         {row.known_label && row.known_label !== "Unknown" && (
-                          <div className="text-xs text-yellow-500">{row.known_label}</div>
+                          <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--accent-amber)", marginTop: "1px" }}>
+                            {row.known_label}
+                          </div>
                         )}
                       </td>
-                      <td className="px-3 py-2 text-xs text-slate-400 font-mono">
-                        {row.alert_type || "—"}
-                      </td>
-                      <td className="px-3 py-2">
-                        <span className={`text-xs px-1.5 py-0.5 rounded ${
-                          row.source === "both"   ? "bg-cyan-900 text-cyan-300" :
-                          row.source === "auto"   ? "bg-navy-600 text-slate-400" :
-                                                    "bg-slate-700 text-slate-300"
-                        }`}>
-                          {row.source}
+
+                      {/* Alert type */}
+                      <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                        <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", letterSpacing: "0.04em" }}>
+                          {row.alert_type || "—"}
                         </span>
                       </td>
-                      <td className="px-3 py-2 text-xs font-mono text-slate-300">{fmt(row.eth_in)}</td>
-                      <td className={`px-3 py-2 text-xs font-mono ${parseFloat(row.eth_retained) < 0 ? "text-amber-400" : "text-slate-300"}`}>
-                        {fmt(row.eth_retained)} {parseFloat(row.eth_retained) < 0 ? "↘ net out" : ""}
+
+                      {/* Source chip */}
+                      <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                        <span style={{
+                          fontFamily:   "var(--font-mono)",
+                          fontSize:     "0.58rem",
+                          letterSpacing: "0.08em",
+                          fontWeight:   600,
+                          background:   ss.bg,
+                          color:        ss.color,
+                          border:       `1px solid ${ss.border}`,
+                          borderRadius: "2px",
+                          padding:      "1px 5px",
+                        }}>
+                          {(row.source || "").toUpperCase()}
+                        </span>
                       </td>
-                      <td className="px-3 py-2">
-                        <div
-                          className="flex flex-wrap items-center gap-1 cursor-help"
-                          title={(row.flags?.length > 0 ? row.flags.join("\n") : "No flags")}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {row.flag_count === 0 && <span className="text-xs text-slate-600">—</span>}
+
+                      {/* ETH in */}
+                      <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                        <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>
+                          {fmt(row.eth_in)}
+                        </span>
+                      </td>
+
+                      {/* ETH retained */}
+                      <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                        <span style={{
+                          fontFamily: "var(--font-mono)",
+                          fontSize:   "var(--text-xs)",
+                          color:      parseFloat(row.eth_retained) < 0 ? "var(--accent-amber)" : "var(--text-secondary)",
+                        }}>
+                          {fmt(row.eth_retained)} {parseFloat(row.eth_retained) < 0 ? "↘" : ""}
+                        </span>
+                      </td>
+
+                      {/* Flags */}
+                      <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "3px" }} onClick={(e) => e.stopPropagation()} title={row.flags?.join("\n")}>
+                          {row.flag_count === 0 && <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-dim)" }}>—</span>}
                           {row.flags?.slice(0, 2).map((f) => (
-                            <span key={f} className="text-xs px-1 py-0.5 rounded bg-red-900/60 text-red-300 font-mono leading-none">
+                            <span key={f} style={{
+                              fontFamily:  "var(--font-mono)",
+                              fontSize:    "0.58rem",
+                              background:  "rgba(229,57,53,0.1)",
+                              color:       "var(--accent-red)",
+                              border:      "1px solid rgba(229,57,53,0.25)",
+                              borderRadius: "2px",
+                              padding:     "1px 4px",
+                              letterSpacing: "0.04em",
+                            }}>
                               {f.replace(/_/g, " ")}
                             </span>
                           ))}
                           {row.flag_count > 2 && (
-                            <span className="text-xs text-slate-500 font-mono">+{row.flag_count - 2}</span>
+                            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-dim)" }}>
+                              +{row.flag_count - 2}
+                            </span>
                           )}
                         </div>
                       </td>
-                      <td className="px-3 py-2 text-xs text-slate-500">
-                        {row.triaged_at ? row.triaged_at.slice(0, 16) : "—"}
+
+                      {/* Triaged at */}
+                      <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                        <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-dim)" }}>
+                          {row.triaged_at ? row.triaged_at.slice(0, 16) : "—"}
+                        </span>
                       </td>
-                      <td className="px-3 py-2">
-                        <div className="flex gap-2 items-center">
+
+                      {/* Links */}
+                      <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                        <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
                           {row.etherscan_url && (
                             <a
                               href={row.etherscan_url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-xs text-slate-500 hover:text-slate-300"
                               onClick={(e) => e.stopPropagation()}
+                              style={{ color: "var(--accent-blue)", textDecoration: "none" }}
+                              onMouseEnter={(e) => { e.currentTarget.style.color = "#64a6e0"; e.currentTarget.style.textDecoration = "underline"; }}
+                              onMouseLeave={(e) => { e.currentTarget.style.color = "var(--accent-blue)"; e.currentTarget.style.textDecoration = "none"; }}
                             >
                               <LinkIcon size={12} />
                             </a>
                           )}
                           <button
                             onClick={(e) => { e.stopPropagation(); onInvestigate?.(row.address); }}
-                            className="text-xs text-cyan-600 hover:text-cyan-400"
+                            style={{
+                              fontFamily:   "var(--font-mono)",
+                              fontSize:     "0.60rem",
+                              letterSpacing: "0.06em",
+                              color:        "var(--accent-cyan)",
+                              background:   "none",
+                              border:       "none",
+                              cursor:       "pointer",
+                              padding:      0,
+                            }}
                           >
-                            Inv
+                            INV
                           </button>
-                          <span className="text-xs text-slate-600">
-                            {isExpanded ? <ChevronUpIcon size={12} /> : <ChevronDownIcon size={12} />}
+                          <span style={{ color: "var(--text-dim)" }}>
+                            {isExpanded ? <ChevronUpIcon size={11} /> : <ChevronDownIcon size={11} />}
                           </span>
                         </div>
                       </td>
                     </tr>
+
                     {isExpanded && (
                       <ExpandedPanel key={`exp-${row.address}`} row={row} onInvestigate={onInvestigate} />
                     )}

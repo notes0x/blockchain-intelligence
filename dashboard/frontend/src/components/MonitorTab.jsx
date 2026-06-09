@@ -11,34 +11,46 @@ const ALERT_TYPES = [
   "SPOOF_CONTRACT_DEPLOYED",
 ];
 
+const TYPE_SHORT = {
+  ALL:                          "All types",
+  KNOWN_ADDRESS_TRANSACTION:    "KNOWN ADDR",
+  FAN_IN_DETECTED:              "FAN-IN",
+  VELOCITY_ALERT:               "VELOCITY",
+  SPOOF_TOKEN_SENDER:           "SPOOF TOKEN",
+  SPOOF_CONTRACT_DEPLOYED:      "SPOOF CONTRACT",
+};
+
 function pluralise(n, word) {
   return `${n.toLocaleString()} ${word}${n !== 1 ? "s" : ""}`;
 }
 
-export default function MonitorTab({ onInvestigate }) {
-  const [alerts, setAlerts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [lastRefresh, setLastRefresh] = useState(null);
-  const [error, setError] = useState(null);
-  const [paused, setPaused] = useState(false);
+const inputStyle = {
+  fontFamily:   "var(--font-mono)",
+  fontSize:     "var(--text-xs)",
+  color:        "var(--text-secondary)",
+  background:   "var(--bg-input)",
+  border:       "1px solid var(--border-normal)",
+  borderRadius: "2px",
+  padding:      "4px 8px",
+  outline:      "none",
+};
 
-  // Filters
+export default function MonitorTab({ onInvestigate }) {
+  const [alerts, setAlerts]       = useState([]);
+  const [loading, setLoading]     = useState(true);
+  const [lastRefresh, setLastRefresh] = useState(null);
+  const [error, setError]         = useState(null);
+  const [paused, setPaused]       = useState(false);
+
   const [typeFilter, setTypeFilter] = useState("ALL");
-  const [minEth, setMinEth] = useState("");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [minEth, setMinEth]         = useState("");
+  const [dateFrom, setDateFrom]     = useState("");
+  const [dateTo, setDateTo]         = useState("");
 
   const fetchAlerts = useCallback(() => {
     fetch("/api/alerts")
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
-      })
-      .then((data) => {
-        setAlerts(data);
-        setLastRefresh(new Date());
-        setError(null);
-      })
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+      .then((data) => { setAlerts(data); setLastRefresh(new Date()); setError(null); })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, []);
@@ -52,165 +64,197 @@ export default function MonitorTab({ onInvestigate }) {
 
   function togglePause() {
     setPaused((prev) => {
-      if (prev) {
-        // Resuming: fetchAlerts will be called by the useEffect above
-        // but we trigger immediately here too
-        setTimeout(fetchAlerts, 0);
-      }
+      if (prev) setTimeout(fetchAlerts, 0);
       return !prev;
     });
   }
 
-  // Compute summary counts
   const typeCounts = alerts.reduce((acc, a) => {
     acc[a.alert_type] = (acc[a.alert_type] || 0) + 1;
     return acc;
   }, {});
 
-  // Apply filters
   const filtered = alerts.filter((a) => {
     if (typeFilter !== "ALL" && a.alert_type !== typeFilter) return false;
     if (minEth !== "") {
       const val = parseFloat(a.total_eth_received || a.value_eth || a.eth_received_window || 0);
       if (val < parseFloat(minEth)) return false;
     }
-    if (dateFrom) {
-      if (!a.timestamp_utc || a.timestamp_utc < dateFrom) return false;
-    }
-    if (dateTo) {
-      if (!a.timestamp_utc || a.timestamp_utc > dateTo + " 23:59:59") return false;
-    }
+    if (dateFrom && (!a.timestamp_utc || a.timestamp_utc < dateFrom)) return false;
+    if (dateTo   && (!a.timestamp_utc || a.timestamp_utc > dateTo + " 23:59:59")) return false;
     return true;
   });
 
+  const hasFilters = typeFilter !== "ALL" || minEth || dateFrom || dateTo;
+
   return (
-    <div className="h-full flex flex-col overflow-hidden">
+    <div style={{ height: "100%", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+
       {/* Summary bar */}
-      <div className="bg-navy-800 border-b border-navy-600 px-6 py-3 shrink-0">
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <div className="flex gap-4 flex-wrap">
-            <span className="text-sm text-slate-300 font-mono">
-              {pluralise(alerts.length, "alert")} total
-            </span>
-            {Object.entries(typeCounts).map(([type, count]) => {
-              const c = alertColor(type);
-              return (
-                <span
-                  key={type}
-                  className={`text-xs px-2 py-0.5 rounded font-mono ${c.badge}`}
-                >
-                  {count} {type.replace(/_/g, " ")}
-                </span>
-              );
-            })}
-          </div>
-          <div className="flex items-center gap-3">
-            {paused && (
-              <span className="text-xs px-2 py-0.5 rounded font-mono bg-amber-700 text-amber-100 font-bold">
-                Paused
+      <div style={{
+        background:   "var(--bg-elevated)",
+        borderBottom: "1px solid var(--border-normal)",
+        padding:      "8px 16px",
+        flexShrink:   0,
+        display:      "flex",
+        alignItems:   "center",
+        justifyContent: "space-between",
+        flexWrap:     "wrap",
+        gap:          "10px",
+      }}>
+        <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", alignItems: "center" }}>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-secondary)", letterSpacing: "0.06em" }}>
+            {pluralise(alerts.length, "alert")}
+          </span>
+          {Object.entries(typeCounts).map(([type, count]) => {
+            const c = alertColor(type);
+            return (
+              <span key={type} className={`text-xs px-2 py-0.5 font-mono font-bold ${c.badge}`} style={{ borderRadius: "2px", letterSpacing: "0.06em", fontSize: "0.60rem" }}>
+                {count} {type.replace(/_/g, " ")}
               </span>
-            )}
-            <span className="text-xs text-slate-500">
-              {lastRefresh
-                ? `Refreshed ${lastRefresh.toLocaleTimeString()}${paused ? "" : " · auto-refresh 10s"}`
-                : "Loading…"}
+            );
+          })}
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+          {paused && (
+            <span style={{
+              fontFamily:   "var(--font-mono)",
+              fontSize:     "0.60rem",
+              letterSpacing: "0.1em",
+              color:        "var(--accent-amber)",
+              background:   "rgba(232,152,32,0.1)",
+              border:       "1px solid rgba(232,152,32,0.4)",
+              borderRadius: "2px",
+              padding:      "2px 8px",
+            }}>
+              PAUSED
             </span>
-            <button
-              onClick={togglePause}
-              className="text-xs px-2.5 py-1 rounded border border-navy-500 bg-navy-700 hover:bg-navy-600 text-slate-300 font-mono transition-colors flex items-center gap-1.5"
-            >
-              {paused ? (
-                <>
-                  <PlayIcon size={10} />
-                  Resume
-                </>
-              ) : (
-                <>
-                  <PauseIcon size={10} />
-                  Pause
-                </>
-              )}
-            </button>
-          </div>
+          )}
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)" }}>
+            {lastRefresh
+              ? `${lastRefresh.toLocaleTimeString()}${paused ? "" : " · 10s"}`
+              : "Loading…"}
+          </span>
+          <button
+            onClick={togglePause}
+            style={{
+              display:      "flex",
+              alignItems:   "center",
+              gap:          "5px",
+              fontFamily:   "var(--font-mono)",
+              fontSize:     "0.60rem",
+              letterSpacing: "0.08em",
+              color:        "var(--text-secondary)",
+              background:   "none",
+              border:       "1px solid var(--border-normal)",
+              borderRadius: "2px",
+              padding:      "3px 10px",
+              cursor:       "pointer",
+              transition:   "all 0.12s",
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--border-bright)"; e.currentTarget.style.color = "var(--text-primary)"; }}
+            onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--border-normal)"; e.currentTarget.style.color = "var(--text-secondary)"; }}
+          >
+            {paused ? <><PlayIcon size={10} /> RESUME</> : <><PauseIcon size={10} /> PAUSE</>}
+          </button>
         </div>
       </div>
 
       {/* Filter bar */}
-      <div className="bg-navy-900 border-b border-navy-700 px-6 py-2.5 shrink-0 flex flex-wrap gap-3 items-center">
+      <div style={{
+        background:   "var(--bg-card)",
+        borderBottom: "1px solid var(--border-dim)",
+        padding:      "7px 16px",
+        flexShrink:   0,
+        display:      "flex",
+        flexWrap:     "wrap",
+        gap:          "10px",
+        alignItems:   "center",
+      }}>
         <select
           value={typeFilter}
           onChange={(e) => setTypeFilter(e.target.value)}
-          className="bg-navy-800 border border-navy-600 text-slate-300 text-xs rounded px-2 py-1.5 font-mono"
+          style={inputStyle}
         >
           {ALERT_TYPES.map((t) => (
-            <option key={t} value={t}>{t === "ALL" ? "All types" : t}</option>
+            <option key={t} value={t}>{TYPE_SHORT[t] || t}</option>
           ))}
         </select>
 
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs text-slate-500">Min ETH</span>
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", letterSpacing: "0.06em" }}>MIN ETH</span>
           <input
             type="number"
             value={minEth}
             onChange={(e) => setMinEth(e.target.value)}
             placeholder="0"
             step="0.01"
-            className="bg-navy-800 border border-navy-600 text-slate-300 text-xs rounded px-2 py-1.5 w-24 font-mono"
+            style={{ ...inputStyle, width: "72px" }}
           />
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs text-slate-500">From</span>
-          <input
-            type="date"
-            value={dateFrom}
-            onChange={(e) => setDateFrom(e.target.value)}
-            className="bg-navy-800 border border-navy-600 text-slate-300 text-xs rounded px-2 py-1.5 font-mono"
-          />
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", letterSpacing: "0.06em" }}>FROM</span>
+          <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} style={inputStyle} />
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs text-slate-500">To</span>
-          <input
-            type="date"
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
-            className="bg-navy-800 border border-navy-600 text-slate-300 text-xs rounded px-2 py-1.5 font-mono"
-          />
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", letterSpacing: "0.06em" }}>TO</span>
+          <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} style={inputStyle} />
         </div>
 
-        {(typeFilter !== "ALL" || minEth || dateFrom || dateTo) && (
+        {hasFilters && (
           <button
             onClick={() => { setTypeFilter("ALL"); setMinEth(""); setDateFrom(""); setDateTo(""); }}
-            className="text-xs text-slate-500 hover:text-slate-300 underline"
+            style={{
+              fontFamily:   "var(--font-mono)",
+              fontSize:     "0.60rem",
+              letterSpacing: "0.06em",
+              color:        "var(--text-secondary)",
+              background:   "none",
+              border:       "none",
+              cursor:       "pointer",
+              textDecoration: "underline",
+            }}
           >
-            Clear filters
+            CLEAR
           </button>
         )}
 
-        <span className="text-xs text-slate-500 ml-auto">
+        <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", marginLeft: "auto" }}>
           {filtered.length !== alerts.length && `${filtered.length} shown`}
         </span>
       </div>
 
       {/* Alert feed */}
-      <div className="flex-1 overflow-y-auto px-6 py-4">
+      <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px" }}>
         {loading && (
-          <div className="text-slate-500 text-sm animate-pulse">Loading alerts…</div>
+          <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)", animation: "dot-blink 1s ease-in-out infinite" }}>
+            Loading alerts…
+          </div>
         )}
 
         {error && (
-          <div className="bg-red-950/40 border border-red-700 rounded-lg px-4 py-3 text-sm text-red-300">
-            Error loading alerts: {error}
+          <div style={{
+            background:   "rgba(229,57,53,0.07)",
+            border:       "1px solid rgba(229,57,53,0.3)",
+            borderRadius: "2px",
+            padding:      "10px 14px",
+            fontFamily:   "var(--font-mono)",
+            fontSize:     "var(--text-xs)",
+            color:        "var(--accent-red)",
+          }}>
+            Error: {error}
           </div>
         )}
 
         {!loading && !error && alerts.length === 0 && (
-          <EmptyState message="No alerts yet — chain_monitor.py has not run or the CSV is empty." />
+          <EmptyFeed message="No alerts yet — chain_monitor.py has not run or the CSV is empty." />
         )}
 
         {!loading && !error && alerts.length > 0 && filtered.length === 0 && (
-          <EmptyState message="No alerts match the current filters." />
+          <EmptyFeed message="No alerts match the current filters." />
         )}
 
         {filtered.map((alert) => (
@@ -225,11 +269,15 @@ export default function MonitorTab({ onInvestigate }) {
   );
 }
 
-function EmptyState({ message }) {
+function EmptyFeed({ message }) {
   return (
-    <div className="flex flex-col items-center justify-center py-24 text-slate-600">
-      <AlertIcon size={64} />
-      <div className="text-sm mt-4">{message}</div>
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "80px 20px" }}>
+      <div style={{ color: "var(--text-dim)", marginBottom: "12px" }}>
+        <AlertIcon size={40} />
+      </div>
+      <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)", textAlign: "center", letterSpacing: "0.06em" }}>
+        {message}
+      </div>
     </div>
   );
 }

@@ -2,67 +2,239 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ── Design Token System ───────────────────────────────────────────── */
+:root {
+  /* Backgrounds */
+  --bg-page:     #07090f;
+  --bg-card:     #0c1118;
+  --bg-elevated: #101620;
+  --bg-input:    #0e1422;
+
+  /* Borders */
+  --border-dim:    #151d30;
+  --border-normal: #1c2840;
+  --border-bright: #2d4270;
+
+  /* Text */
+  --text-primary:   #e2e8f0;
+  --text-secondary: #94a3b8;
+  --text-dim:       #64748b;
+
+  /* Typography */
+  --font-mono: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  --font-ui:   Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  /* Type scale */
+  --text-xs:   0.70rem;
+  --text-sm:   0.813rem;
+  --text-base: 0.938rem;
+  --text-lg:   1.125rem;
+  --text-xl:   1.375rem;
+  --text-2xl:  1.75rem;
+
+  /* Accents */
+  --accent-amber:  #e89820;
+  --accent-blue:   #4a8fd4;
+  --accent-red:    #e53935;
+  --accent-green:  #10b981;
+  --accent-purple: #8b5cf6;
+  --accent-cyan:   #38bdf8;
+
+  /* Score bands */
+  --score-critical: #ef4444;
+  --score-high:     #f97316;
+  --score-medium:   #eab308;
+  --score-low:      #22c55e;
+
+  /* Token colors */
+  --token-usdc-bg:   rgba(39, 117, 202, 0.2);
+  --token-usdc-text: #60a5fa;
+  --token-usdt-bg:   rgba(38, 161, 123, 0.2);
+  --token-usdt-text: #34d399;
+  --token-eth-bg:    rgba(139, 92, 246, 0.2);
+  --token-eth-text:  #a78bfa;
+}
+
+/* ── Base ──────────────────────────────────────────────────────────── */
 @layer base {
   html, body, #root {
     @apply h-full;
-    background-color: #0a0e1a;
-    color: #e2e8f0;
-    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    font-family: var(--font-ui);
   }
 
-  ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-  ::-webkit-scrollbar-track {
-    background: #0f1524;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: #1e2a4a;
-    border-radius: 3px;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: #2d3d5c;
-  }
+  ::-webkit-scrollbar        { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track  { background: var(--bg-page); }
+  ::-webkit-scrollbar-thumb  { background: var(--border-normal); border-radius: 2px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--border-bright); }
 }
 
+/* ── Keyframes ─────────────────────────────────────────────────────── */
+@keyframes scan-sweep {
+  0%   { left: -20%; opacity: 0; }
+  5%   { opacity: 1; }
+  95%  { opacity: 1; }
+  100% { left: 110%; opacity: 0; }
+}
+
+@keyframes scanline-load {
+  0%   { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+@keyframes score-pulse-red {
+  0%   { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.6); }
+  70%  { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
+
+@keyframes dot-blink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.2; }
+}
+
+@keyframes char-reveal {
+  from { opacity: 0; transform: translateY(2px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Utility Layer ─────────────────────────────────────────────────── */
 @layer utilities {
   .font-mono {
-    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+    font-family: var(--font-mono) !important;
+    letter-spacing: 0.01em;
   }
-  .text-glow-red {
-    text-shadow: 0 0 8px rgba(239, 68, 68, 0.6);
+  .font-ui {
+    font-family: var(--font-ui) !important;
   }
-  .text-glow-blue {
-    text-shadow: 0 0 8px rgba(59, 130, 246, 0.6);
-  }
-  .border-glow-red {
-    box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.3), 0 0 12px rgba(239, 68, 68, 0.1);
-  }
-  .border-glow-blue {
-    box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.3), 0 0 12px rgba(59, 130, 246, 0.1);
-  }
-}
 
-/* SSE terminal output */
-.terminal-line {
-  font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 0.75rem;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
+  /* ── Scan sweep overlay applied to header ── */
+  .scan-header {
+    position: relative;
+    overflow: hidden;
+  }
+  .scan-header::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    height: 100%;
+    width: 14%;
+    background: linear-gradient(90deg, transparent, rgba(232, 152, 32, 0.09), transparent);
+    animation: scan-sweep 8s ease-in-out infinite;
+    pointer-events: none;
+    z-index: 0;
+  }
 
-/* Graph label box styling — Chainalysis/TRM Labs professional standard */
-.graph-label-box:hover {
-  border-color: rgba(51, 65, 85, 1.0) !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3) !important;
-}
+  /* ── Nav tab indicators ── */
+  .nav-tab-active {
+    border-left: 2px solid var(--accent-amber);
+    background: rgba(232, 152, 32, 0.07);
+    color: var(--text-primary);
+  }
+  .nav-tab-inactive {
+    border-left: 2px solid transparent;
+    color: var(--text-secondary);
+  }
+  .nav-tab-inactive:hover {
+    border-left-color: var(--border-bright);
+    background: rgba(255, 255, 255, 0.02);
+    color: var(--text-primary);
+  }
 
-.graph-label-box:hover .label-delete-btn {
-  opacity: 1 !important;
-}
+  /* ── Score pulse for critical band ── */
+  .score-badge-critical { animation: score-pulse-red 2.5s ease-out infinite; }
 
-.graph-label-box:hover .label-delete-btn:hover {
-  color: #EF4444 !important;
+  /* ── Scanline loading bar ── */
+  .scanline-loading {
+    background: linear-gradient(
+      90deg,
+      var(--bg-card) 25%,
+      rgba(232, 152, 32, 0.06) 50%,
+      var(--bg-card) 75%
+    );
+    background-size: 200% 100%;
+    animation: scanline-load 2s linear infinite;
+  }
+
+  /* ── Filter chips ── */
+  .filter-chip {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    padding: 2px 10px;
+    border: 1px solid var(--border-normal);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: all 0.12s;
+    border-radius: 2px;
+    line-height: 1.7;
+  }
+  .filter-chip:hover {
+    border-color: var(--border-bright);
+    color: var(--text-primary);
+  }
+  .filter-chip-active {
+    border-color: var(--accent-amber) !important;
+    background: rgba(232, 152, 32, 0.1);
+    color: var(--accent-amber) !important;
+  }
+
+  /* ── Intel table rows ── */
+  .intel-row:nth-child(even) { background: rgba(255, 255, 255, 0.012); }
+  .intel-row:hover           { background: rgba(232, 152, 32, 0.04) !important; cursor: pointer; }
+  .intel-row-selected        { background: rgba(232, 152, 32, 0.06) !important; border-left: 2px solid var(--accent-amber); }
+
+  /* ── Address monospace display ── */
+  .addr-mono {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    letter-spacing: 0.02em;
+    color: var(--accent-cyan);
+  }
+
+  /* ── Generating dot ── */
+  .gen-dot { animation: dot-blink 0.8s ease-in-out infinite; }
+
+  /* ── Terminal line ── */
+  .terminal-line {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
+  /* ── Signal count badge in nav ── */
+  .sig-badge {
+    background: var(--score-high);
+    color: #000;
+    font-family: var(--font-mono);
+    font-size: 0.62rem;
+    font-weight: 700;
+    border-radius: 2px;
+    padding: 1px 5px;
+    line-height: 1.5;
+  }
+
+  /* ── Left-border alert type accents ── */
+  .alert-border-red    { border-left: 3px solid var(--accent-red); }
+  .alert-border-amber  { border-left: 3px solid var(--accent-amber); }
+  .alert-border-green  { border-left: 3px solid var(--accent-green); }
+  .alert-border-purple { border-left: 3px solid var(--accent-purple); }
+  .alert-border-blue   { border-left: 3px solid var(--accent-blue); }
+
+  /* ── Legacy glow utilities ── */
+  .text-glow-red  { text-shadow: 0 0 8px rgba(239, 68, 68, 0.6); }
+  .text-glow-blue { text-shadow: 0 0 8px rgba(59, 130, 246, 0.6); }
+  .border-glow-red  { box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.3), 0 0 12px rgba(239, 68, 68, 0.1); }
+  .border-glow-blue { box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.3), 0 0 12px rgba(59, 130, 246, 0.1); }
+
+  /* ── Graph label box ── */
+  .graph-label-box:hover {
+    border-color: rgba(51, 65, 85, 1.0) !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3) !important;
+  }
+  .graph-label-box:hover .label-delete-btn { opacity: 1 !important; }
+  .graph-label-box:hover .label-delete-btn:hover { color: #EF4444 !important; }
 }

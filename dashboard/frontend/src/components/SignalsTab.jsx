@@ -1,35 +1,23 @@
-import { useState, useEffect, useCallback, useRef } from "react";
-import { SearchIcon, LinkIcon, CopyIcon, XIcon, EditIcon, RefreshIcon } from "./Icons.jsx";
+import { useState, useEffect, useCallback, useMemo, useRef, Fragment } from "react";
+import { LinkIcon, XIcon, SearchIcon, RefreshIcon } from "./Icons.jsx";
+import ScoreBadge from "./ScoreBadge.jsx";
+import TokenBadge from "./TokenBadge.jsx";
+import CopyAddress from "./CopyAddress.jsx";
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
 const PATTERN_LABELS = {
-  cex_withdrawal_hold: "CEX Withdrawal",
-  cex_to_cex:         "CEX → CEX",
-  cex_dex_hold:       "CEX → DEX Hold",
-  cex_dex_cex:        "CEX → DEX → CEX",
-  cex_defi:           "CEX → DeFi",
-  accumulation_series:"Accumulation Series",
-  dormant_activation: "Dormant Activation",
+  cex_withdrawal_hold:  "CEX Withdrawal",
+  cex_to_cex:           "CEX → CEX",
+  cex_dex_hold:         "CEX → DEX Hold",
+  cex_dex_cex:          "CEX → DEX → CEX",
+  cex_defi:             "CEX → DeFi",
+  accumulation_series:  "Accumulation",
+  dormant_activation:   "Dormant Act.",
 };
 
 function humanPattern(p) {
   return PATTERN_LABELS[p] || (p || "").replace(/_/g, " ");
-}
-
-function scoreStyle(score) {
-  if (score >= 80) return { badge: "bg-red-900/70 text-red-300 border border-red-700", dot: "bg-red-400" };
-  if (score >= 65) return { badge: "bg-orange-900/70 text-orange-300 border border-orange-700", dot: "bg-orange-400" };
-  if (score >= 40) return { badge: "bg-yellow-900/70 text-yellow-300 border border-yellow-700", dot: "bg-yellow-400" };
-  return { badge: "bg-green-900/70 text-green-300 border border-green-700", dot: "bg-green-400" };
-}
-
-function tokenBadgeClass(symbol) {
-  const s = (symbol || "").toUpperCase();
-  if (s === "USDT")           return "bg-teal-900/70 text-teal-300 border border-teal-700";
-  if (s === "USDC")           return "bg-blue-900/70 text-blue-300 border border-blue-700";
-  if (s === "ETH" || s === "WETH") return "bg-indigo-900/70 text-indigo-300 border border-indigo-700";
-  return "bg-navy-700 text-slate-300 border border-navy-600";
 }
 
 function formatUSD(amount) {
@@ -42,324 +30,839 @@ function formatUSD(amount) {
   return `$${n.toFixed(0)}`;
 }
 
-function formatTokenAmount(amount, symbol) {
-  if (!amount) return "";
-  return `${Number(amount).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${symbol || ""}`;
-}
-
 function relativeTime(ts) {
   if (!ts) return "—";
   const diff = Date.now() - new Date(ts).getTime();
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1) return "now";
+  if (mins < 60) return `${mins}m`;
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
-}
-
-function isRawAddress(str) {
-  return /^0x[0-9a-fA-F]{40}$/i.test(str || "");
-}
-
-function truncate(str, len) {
-  if (!str || str.length <= len) return str;
-  return `${str.slice(0, len)}…`;
+  if (hrs < 24) return `${hrs}h`;
+  return `${Math.floor(hrs / 24)}d`;
 }
 
 function twitterLength(text) {
-  const urlPattern = /https?:\/\/\S+/g;
-  const urls = text.match(urlPattern) || [];
+  const urls = text.match(/https?:\/\/\S+/g) || [];
   let len = text.length;
-  for (const url of urls) len = len - url.length + 23;
+  for (const u of urls) len = len - u.length + 23;
   return len;
 }
 
-async function copyToClipboard(text) {
+async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
-    return true;
   } catch {
     const el = document.createElement("textarea");
     el.value = text;
-    el.style.position = "fixed";
-    el.style.opacity = "0";
+    el.style.cssText = "position:fixed;opacity:0";
     document.body.appendChild(el);
     el.select();
     document.execCommand("copy");
     document.body.removeChild(el);
-    return true;
   }
 }
 
-// ── Loading skeleton ──────────────────────────────────────────────────
+// ── Scanline loading ──────────────────────────────────────────────────
 
-function SkeletonCard() {
+function ScanlineLoading() {
   return (
-    <div className="rounded-lg border border-navy-700 p-4 mb-3 animate-pulse">
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex gap-2">
-          <div className="h-5 w-12 bg-navy-700 rounded" />
-          <div className="h-5 w-32 bg-navy-700 rounded" />
-          <div className="h-5 w-8 bg-navy-700 rounded" />
-          <div className="h-5 w-40 bg-navy-700 rounded" />
-        </div>
-        <div className="h-4 w-16 bg-navy-700 rounded" />
-      </div>
-      <div className="mb-2">
-        <div className="h-7 w-24 bg-navy-700 rounded mb-1" />
-        <div className="h-4 w-48 bg-navy-700 rounded" />
-      </div>
-      <div className="h-4 w-80 bg-navy-700 rounded mb-3" />
-      <div className="flex gap-2">
-        <div className="h-7 w-24 bg-navy-700 rounded" />
-        <div className="h-7 w-28 bg-navy-700 rounded" />
-        <div className="h-7 w-16 bg-navy-700 rounded" />
+    <div style={{ position: "relative", overflow: "hidden", padding: "48px 0" }}>
+      {[...Array(8)].map((_, i) => (
+        <div key={i} className="scanline-loading" style={{
+          height: "40px",
+          margin: "2px 0",
+          borderBottom: "1px solid var(--border-dim)",
+          opacity: 1 - i * 0.1,
+        }} />
+      ))}
+      <div style={{
+        position:   "absolute",
+        inset:      0,
+        display:    "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        fontFamily: "var(--font-mono)",
+        fontSize:   "var(--text-xs)",
+        letterSpacing: "0.12em",
+        color:      "var(--text-dim)",
+      }}>
+        SCANNING SIGNALS…
       </div>
     </div>
   );
 }
 
-// ── Signal card ───────────────────────────────────────────────────────
+// ── Empty state ───────────────────────────────────────────────────────
 
-function SignalCard({ signal, onInvestigate, onGenerate, onIgnore, generating, expanded, onToggleExpand, fading, receiverCount }) {
-  const [copiedAddr, setCopiedAddr] = useState(false);
-  const [copiedTweet, setCopiedTweet] = useState(false);
-  const sc = scoreStyle(signal.score);
-  const exchangeName = signal.from_entity_name_full || signal.from_entity_name || "Unknown Exchange";
-  const receiverLabel = signal.receiver_label || signal.to_address;
-  const receiverIsKnown = !isRawAddress(receiverLabel);
+function EmptyState() {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "64px 0" }}>
+      <div style={{
+        fontFamily:    "var(--font-mono)",
+        fontSize:      "var(--text-sm)",
+        letterSpacing: "0.12em",
+        color:         "var(--text-dim)",
+        textAlign:     "center",
+        lineHeight:    1.9,
+      }}>
+        NO SIGNALS ABOVE THRESHOLD<br />
+        <span style={{ fontSize: "var(--text-xs)", letterSpacing: "0.06em" }}>
+          Run the pipeline to surface new flows.
+        </span>
+      </div>
+    </div>
+  );
+}
 
-  async function handleCopyAddr() {
-    await copyToClipboard(signal.to_address);
-    setCopiedAddr(true);
-    setTimeout(() => setCopiedAddr(false), 2000);
-  }
+// ── Filter bar ────────────────────────────────────────────────────────
 
-  async function handleCopyTweet() {
-    await copyToClipboard(signal.tweet_draft || "");
-    setCopiedTweet(true);
-    setTimeout(() => setCopiedTweet(false), 2000);
-  }
+function FilterBar({ filters, setFilter, signals, onRefresh, loading }) {
+  const exchanges = useMemo(() => {
+    const counts = {};
+    signals.forEach((s) => {
+      const name = s.from_entity_name || s.from_entity_name_full;
+      if (name) counts[name] = (counts[name] || 0) + 1;
+    });
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n]) => n);
+  }, [signals]);
 
-  const tweetLen = signal.tweet_draft ? twitterLength(signal.tweet_draft) : 0;
-  const showDraft = (signal.tweet_status === "drafted" || signal.tweet_status === "approved") && signal.tweet_draft;
-
-  // Border color by score
-  const borderClass =
-    signal.score >= 80 ? "border-red-800" :
-    signal.score >= 65 ? "border-orange-800" :
-    signal.score >= 40 ? "border-yellow-800" :
-    "border-green-900";
-
-  const bgClass =
-    signal.score >= 80 ? "bg-red-950/20" :
-    signal.score >= 65 ? "bg-orange-950/20" :
-    signal.score >= 40 ? "bg-yellow-950/20" :
-    "bg-green-950/10";
+  const now = new Date().toLocaleTimeString();
 
   return (
-    <div
-      className={`rounded-lg border p-4 mb-3 transition-all duration-300 shadow-lg ${borderClass} ${bgClass} ${fading ? "opacity-0" : "opacity-100"}`}
-    >
-      {/* ── Header row ── */}
-      <div className="flex items-start justify-between gap-4 mb-3">
-        <div className="flex items-center flex-wrap gap-2">
-          <span className={`w-2 h-2 rounded-full shrink-0 ${sc.dot}`} />
-          <span className={`text-xs px-2 py-0.5 rounded font-mono font-bold ${sc.badge}`}>
-            {signal.score}
-          </span>
-          <span className="text-xs text-slate-300 font-mono">{humanPattern(signal.pattern_type)}</span>
-          <span className="text-xs text-slate-500 font-mono">{exchangeName}</span>
-          <span className="text-slate-600 text-xs">→</span>
-          <span
-            className="text-xs font-mono text-slate-400 truncate max-w-[160px]"
-            title={receiverLabel}
-          >
-            {truncate(receiverLabel, 20)}
-          </span>
-          {receiverCount > 1 && (
-            <span className="text-xs px-1.5 py-0.5 rounded bg-amber-900/60 text-amber-300 border border-amber-700 font-mono shrink-0">
-              Seen {receiverCount}×
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="text-xs text-slate-500">{relativeTime(signal.created_at)}</span>
-          {signal.token_symbol && (
-            <span className={`text-xs px-2 py-0.5 rounded font-mono font-bold ${tokenBadgeClass(signal.token_symbol)}`}>
-              {signal.token_symbol}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* ── Body ── */}
-      <div className="mb-3 space-y-1.5">
-        <div className="text-2xl font-bold text-slate-100">
-          {formatUSD(signal.amount_usd)}
-        </div>
-        {signal.amount && signal.token_symbol && (
-          <div className="text-xs text-slate-400 font-mono">
-            {formatTokenAmount(signal.amount, signal.token_symbol)}
-          </div>
-        )}
-
-        {/* Receiver address — copyable */}
-        <div className="flex items-center gap-2">
+    <div style={{
+      display:       "flex",
+      alignItems:    "center",
+      flexWrap:      "wrap",
+      gap:           "8px",
+      padding:       "8px 16px",
+      background:    "var(--bg-elevated)",
+      borderBottom:  "1px solid var(--border-dim)",
+      flexShrink:    0,
+    }}>
+      {/* Score chips */}
+      <div style={{ display: "flex", gap: "2px" }}>
+        {[
+          { label: "ALL",  val: 0  },
+          { label: "65+",  val: 65 },
+          { label: "80+",  val: 80 },
+          { label: "90+",  val: 90 },
+        ].map(({ label, val }) => (
           <button
-            onClick={handleCopyAddr}
-            className="text-xs font-mono text-cyan-400 hover:text-cyan-300 hover:underline break-all text-left"
-            title="Copy address"
+            key={val}
+            className={`filter-chip ${filters.minScore === val ? "filter-chip-active" : ""}`}
+            onClick={() => setFilter("minScore", val)}
           >
-            {signal.to_address}
+            {label}
           </button>
-          {copiedAddr && <span className="text-xs text-green-400">Copied!</span>}
-        </div>
-
-        {/* Known label badge */}
-        {receiverIsKnown && (
-          <span className="inline-block text-xs px-2 py-0.5 rounded bg-amber-900/60 text-amber-300 border border-amber-700 font-mono">
-            Known: {truncate(receiverLabel, 30)}
-          </span>
-        )}
-
-        {/* CEX wallet badge */}
-        {signal.is_cex_wallet && (
-          <span className="inline-block text-xs px-2 py-0.5 rounded bg-red-900/60 text-red-300 border border-red-700 font-mono ml-1">
-            CEX Wallet — review
-          </span>
-        )}
-
+        ))}
       </div>
 
-      {/* ── Generate error ── */}
-      {signal._generateError && (
-        <div className="mb-2 text-xs text-red-400 bg-red-950/30 border border-red-800 rounded px-2 py-1.5">
-          Generation failed: {signal._generateError}
+      <div style={{ width: "1px", height: "16px", background: "var(--border-dim)" }} />
+
+      {/* Status chips */}
+      <div style={{ display: "flex", gap: "2px" }}>
+        {[
+          { label: "PENDING", val: "pending" },
+          { label: "DRAFTED", val: "drafted" },
+          { label: "ALL",     val: "all"     },
+        ].map(({ label, val }) => (
+          <button
+            key={val}
+            className={`filter-chip ${filters.status === val ? "filter-chip-active" : ""}`}
+            onClick={() => setFilter("status", val)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Exchange chips — dynamic */}
+      {exchanges.length > 0 && (
+        <>
+          <div style={{ width: "1px", height: "16px", background: "var(--border-dim)" }} />
+          <div style={{ display: "flex", gap: "2px", flexWrap: "wrap" }}>
+            <button
+              className={`filter-chip ${filters.exchange === "" ? "filter-chip-active" : ""}`}
+              onClick={() => setFilter("exchange", "")}
+            >
+              ALL
+            </button>
+            {exchanges.map((ex) => (
+              <button
+                key={ex}
+                className={`filter-chip ${filters.exchange === ex ? "filter-chip-active" : ""}`}
+                onClick={() => setFilter("exchange", ex)}
+                style={{ maxWidth: "90px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                title={ex}
+              >
+                {ex.replace(/\.(com|io|exchange)$/i, "").slice(0, 10)}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* Right: count + refresh */}
+      <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: "12px" }}>
+        {!loading && (
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)" }}>
+            {signals.length} signal{signals.length !== 1 ? "s" : ""} · {now}
+          </span>
+        )}
+        <button
+          onClick={onRefresh}
+          style={{
+            display:       "flex",
+            alignItems:    "center",
+            gap:           "5px",
+            fontFamily:    "var(--font-mono)",
+            fontSize:      "var(--text-xs)",
+            color:         "var(--text-secondary)",
+            background:    "none",
+            border:        "1px solid var(--border-normal)",
+            borderRadius:  "2px",
+            padding:       "2px 8px",
+            cursor:        "pointer",
+            letterSpacing: "0.06em",
+            transition:    "all 0.12s",
+          }}
+          onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--border-bright)"; e.currentTarget.style.color = "var(--text-primary)"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--border-normal)"; e.currentTarget.style.color = "var(--text-secondary)"; }}
+        >
+          <RefreshIcon size={10} />
+          REFRESH
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Aggregate stats (right panel, no selection) ───────────────────────
+
+function AggregateStats({ signals }) {
+  const total = signals.length;
+
+  const byExchange = useMemo(() => {
+    const m = {};
+    signals.forEach((s) => {
+      const n = s.from_entity_name || s.from_entity_name_full || "Unknown";
+      m[n] = (m[n] || 0) + 1;
+    });
+    return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 7);
+  }, [signals]);
+
+  const byBand = useMemo(() => {
+    let critical = 0, high = 0, medium = 0, low = 0;
+    signals.forEach((s) => {
+      if (s.score >= 90)      critical++;
+      else if (s.score >= 75) high++;
+      else if (s.score >= 65) medium++;
+      else                    low++;
+    });
+    return [
+      { label: "CRITICAL", count: critical, color: "var(--score-critical)" },
+      { label: "HIGH",     count: high,     color: "var(--score-high)" },
+      { label: "MEDIUM",   count: medium,   color: "var(--score-medium)" },
+      { label: "LOW",      count: low,      color: "var(--score-low)" },
+    ];
+  }, [signals]);
+
+  const topReceivers = useMemo(() => {
+    const m = {};
+    signals.forEach((s) => { m[s.to_address] = (m[s.to_address] || 0) + 1; });
+    return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  }, [signals]);
+
+  const maxEx = byExchange[0]?.[1] || 1;
+
+  const SectionLabel = ({ text }) => (
+    <div style={{
+      fontFamily:    "var(--font-mono)",
+      fontSize:      "0.60rem",
+      letterSpacing: "0.12em",
+      color:         "var(--text-secondary)",
+      textTransform: "uppercase",
+      marginBottom:  "10px",
+      paddingBottom: "4px",
+      borderBottom:  "1px solid var(--border-dim)",
+    }}>
+      {text}
+    </div>
+  );
+
+  return (
+    <div style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "20px" }}>
+
+      {/* Total */}
+      <div>
+        <SectionLabel text="Total signals" />
+        <div style={{
+          fontFamily: "var(--font-mono)",
+          fontSize:   "2rem",
+          fontWeight: 700,
+          color:      "var(--accent-amber)",
+          lineHeight: 1,
+        }}>
+          {total}
+        </div>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)", marginTop: "2px" }}>
+          above threshold
+        </div>
+      </div>
+
+      {/* By exchange */}
+      {byExchange.length > 0 && (
+        <div>
+          <SectionLabel text="By exchange" />
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            {byExchange.map(([name, count]) => (
+              <div key={name} style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <div style={{
+                  fontFamily:  "var(--font-mono)",
+                  fontSize:    "0.67rem",
+                  color:       "var(--text-secondary)",
+                  width:       "70px",
+                  flexShrink:  0,
+                  overflow:    "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace:  "nowrap",
+                }}>
+                  {name.replace(/\.(com|io|exchange)$/i, "").slice(0, 10)}
+                </div>
+                <div style={{ flex: 1, height: "4px", background: "var(--border-dim)", position: "relative" }}>
+                  <div style={{
+                    position:  "absolute",
+                    left:      0,
+                    top:       0,
+                    height:    "100%",
+                    width:     `${(count / maxEx) * 100}%`,
+                    background: "var(--accent-amber)",
+                    opacity:   0.7,
+                  }} />
+                </div>
+                <div style={{
+                  fontFamily: "var(--font-mono)",
+                  fontSize:   "0.65rem",
+                  color:      "var(--text-dim)",
+                  width:      "20px",
+                  textAlign:  "right",
+                  flexShrink: 0,
+                }}>
+                  {count}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
-      {/* ── Footer: action buttons ── */}
-      <div className="flex gap-2 flex-wrap">
-        {/* Transaction */}
-        {signal.tx_hash && (
-          <a
-            href={`https://etherscan.io/tx/${signal.tx_hash}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border border-blue-500 text-blue-400 rounded hover:bg-blue-500/10 transition-colors"
-          >
-            <LinkIcon size={12} />
-            Transaction
-          </a>
+      {/* By score band */}
+      <div>
+        <SectionLabel text="By risk band" />
+        <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+          {byBand.map(({ label, count, color }) => (
+            <div key={label} style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <div style={{
+                fontFamily:  "var(--font-mono)",
+                fontSize:    "0.60rem",
+                letterSpacing: "0.08em",
+                color,
+                width:       "56px",
+                flexShrink:  0,
+              }}>
+                {label}
+              </div>
+              <div style={{ flex: 1, height: "3px", background: "var(--border-dim)", position: "relative" }}>
+                <div style={{
+                  position:  "absolute", left: 0, top: 0,
+                  height:    "100%",
+                  width:     total > 0 ? `${(count / total) * 100}%` : "0%",
+                  background: color,
+                  opacity:   0.8,
+                }} />
+              </div>
+              <div style={{
+                fontFamily: "var(--font-mono)", fontSize: "0.65rem",
+                color:      "var(--text-dim)", width: "20px", textAlign: "right", flexShrink: 0,
+              }}>
+                {count}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Top receivers */}
+      {topReceivers.length > 0 && (
+        <div>
+          <SectionLabel text="Top receivers" />
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            {topReceivers.map(([addr, count]) => (
+              <div key={addr} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                <CopyAddress address={addr} />
+                {count > 1 && (
+                  <span style={{
+                    fontFamily:  "var(--font-mono)",
+                    fontSize:    "0.60rem",
+                    color:       "var(--accent-amber)",
+                    background:  "rgba(232,152,32,0.1)",
+                    border:      "1px solid rgba(232,152,32,0.3)",
+                    borderRadius: "2px",
+                    padding:     "1px 5px",
+                    flexShrink:  0,
+                  }}>
+                    ×{count}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {total === 0 && (
+        <EmptyState />
+      )}
+    </div>
+  );
+}
+
+// ── Signal detail (right panel, row selected) ─────────────────────────
+
+function SignalDetail({ signal, onInvestigate, onGenerate, generating }) {
+  const [copiedTweet, setCopiedTweet] = useState(false);
+  const [revealText, setRevealText]   = useState("");
+  const [revealing, setRevealing]     = useState(false);
+  const revealRef = useRef(null);
+
+  const showDraft = (signal.tweet_status === "drafted" || signal.tweet_status === "approved") && signal.tweet_draft;
+  const tweetLen  = signal.tweet_draft ? twitterLength(signal.tweet_draft) : 0;
+
+  // Animate tweet reveal when draft arrives
+  useEffect(() => {
+    if (!signal.tweet_draft) { setRevealText(""); return; }
+    if (revealText === signal.tweet_draft) return;
+    if (revealing) return;
+
+    setRevealing(true);
+    setRevealText("");
+    let i = 0;
+    const fullText = signal.tweet_draft;
+    if (revealRef.current) clearInterval(revealRef.current);
+    revealRef.current = setInterval(() => {
+      i += 3;
+      setRevealText(fullText.slice(0, i));
+      if (i >= fullText.length) {
+        setRevealText(fullText);
+        setRevealing(false);
+        clearInterval(revealRef.current);
+      }
+    }, 18);
+    return () => clearInterval(revealRef.current);
+  }, [signal.tweet_draft]);
+
+  async function handleCopyTweet() {
+    await copyText(signal.tweet_draft || "");
+    setCopiedTweet(true);
+    setTimeout(() => setCopiedTweet(false), 1500);
+  }
+
+  const SectionLabel = ({ text }) => (
+    <div style={{
+      fontFamily:    "var(--font-mono)",
+      fontSize:      "0.60rem",
+      letterSpacing: "0.12em",
+      color:         "var(--text-secondary)",
+      marginBottom:  "8px",
+      paddingBottom: "4px",
+      borderBottom:  "1px solid var(--border-dim)",
+    }}>
+      {text}
+    </div>
+  );
+
+  const exchangeName = signal.from_entity_name_full || signal.from_entity_name || "Unknown Exchange";
+  const receiverLabel = signal.receiver_label;
+  const isKnown = receiverLabel && !/^0x[0-9a-fA-F]{40}$/i.test(receiverLabel);
+
+  return (
+    <div style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "16px", fontFamily: "var(--font-ui)" }}>
+
+      {/* Score + pattern header */}
+      <div style={{ display: "flex", alignItems: "flex-start", gap: "12px" }}>
+        <ScoreBadge score={signal.score} size="lg" />
+        <div>
+          <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-secondary)", letterSpacing: "0.06em" }}>
+            {humanPattern(signal.pattern_type).toUpperCase()}
+          </div>
+          <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)", marginTop: "2px" }}>
+            {exchangeName}
+          </div>
+        </div>
+        {signal.token_symbol && (
+          <div style={{ marginLeft: "auto" }}>
+            <TokenBadge symbol={signal.token_symbol} />
+          </div>
         )}
+      </div>
+
+      {/* Amount */}
+      <div>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "1.5rem", fontWeight: 700, color: "var(--text-primary)", lineHeight: 1 }}>
+          {formatUSD(signal.amount_usd)}
+        </div>
+        {signal.amount && signal.token_symbol && (
+          <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-secondary)", marginTop: "4px" }}>
+            {Number(signal.amount).toLocaleString(undefined, { maximumFractionDigits: 2 })} {signal.token_symbol}
+          </div>
+        )}
+      </div>
+
+      {/* Addresses */}
+      <div>
+        <SectionLabel text="Addresses" />
+        <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "#64748b", width: "40px" }}>FROM</span>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-secondary)", letterSpacing: "0.02em" }}>
+              {exchangeName}
+            </span>
+          </div>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "#64748b", width: "40px" }}>TO</span>
+            <CopyAddress address={signal.to_address} showFull />
+          </div>
+          {isKnown && (
+            <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "#64748b", width: "40px" }}>LABEL</span>
+              <span style={{
+                fontFamily:  "var(--font-mono)",
+                fontSize:    "var(--text-xs)",
+                color:       "var(--accent-amber)",
+                background:  "rgba(232,152,32,0.08)",
+                border:      "1px solid rgba(232,152,32,0.25)",
+                borderRadius: "2px",
+                padding:     "1px 6px",
+              }}>
+                {receiverLabel}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* TX hash */}
+      {signal.tx_hash && (
+        <div>
+          <SectionLabel text="Transaction" />
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <span style={{
+              fontFamily:    "var(--font-mono)",
+              fontSize:      "var(--text-xs)",
+              color:         "var(--text-secondary)",
+              letterSpacing: "0.01em",
+              overflow:      "hidden",
+              textOverflow:  "ellipsis",
+              whiteSpace:    "nowrap",
+              flex:          1,
+            }}>
+              {signal.tx_hash.slice(0, 18)}…{signal.tx_hash.slice(-8)}
+            </span>
+            <a
+              href={`https://etherscan.io/tx/${signal.tx_hash}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                display:      "flex",
+                alignItems:   "center",
+                gap:          "4px",
+                fontFamily:   "var(--font-mono)",
+                fontSize:     "0.60rem",
+                letterSpacing: "0.08em",
+                color:        "var(--accent-blue)",
+                background:   "none",
+                border:       "1px solid rgba(74,143,212,0.3)",
+                borderRadius: "2px",
+                padding:      "2px 7px",
+                cursor:       "pointer",
+                textDecoration: "none",
+                flexShrink:   0,
+              }}
+            >
+              <LinkIcon size={9} /> ETHERSCAN
+            </a>
+          </div>
+        </div>
+      )}
+
+      {/* Actions */}
+      <div style={{ display: "flex", gap: "8px" }}>
+        {/* Generate Tweet — primary action */}
+        <button
+          onClick={() => onGenerate(signal)}
+          disabled={generating}
+          style={{
+            flex:          1,
+            display:       "flex",
+            alignItems:    "center",
+            justifyContent: "center",
+            gap:           "7px",
+            fontFamily:    "var(--font-mono)",
+            fontSize:      "var(--text-xs)",
+            letterSpacing: "0.08em",
+            fontWeight:    700,
+            background:    generating ? "rgba(232,152,32,0.08)" : "var(--accent-amber)",
+            color:         generating ? "var(--accent-amber)" : "#000",
+            border:        generating ? "1px solid var(--accent-amber)" : "none",
+            borderRadius:  "2px",
+            padding:       "9px 0",
+            cursor:        generating ? "not-allowed" : "pointer",
+            transition:    "all 0.15s",
+          }}
+          onMouseEnter={(e) => { if (!generating) e.currentTarget.style.background = "#d4870e"; }}
+          onMouseLeave={(e) => { if (!generating) e.currentTarget.style.background = "var(--accent-amber)"; }}
+        >
+          {generating ? (
+            <>
+              <span className="gen-dot" style={{ width: "7px", height: "7px", borderRadius: "50%", background: "var(--accent-amber)", flexShrink: 0 }} />
+              GENERATING…
+            </>
+          ) : (
+            showDraft ? "↺ REGENERATE" : "GENERATE TWEET"
+          )}
+        </button>
 
         {/* Investigate */}
         <button
           onClick={() => onInvestigate?.(signal.to_address)}
-          className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded border border-slate-600 bg-navy-700 hover:bg-navy-600 text-slate-300 transition-colors font-mono"
+          style={{
+            display:      "flex",
+            alignItems:   "center",
+            gap:          "5px",
+            fontFamily:   "var(--font-mono)",
+            fontSize:     "var(--text-xs)",
+            letterSpacing: "0.06em",
+            color:        "var(--text-secondary)",
+            background:   "none",
+            border:       "1px solid var(--border-normal)",
+            borderRadius: "2px",
+            padding:      "9px 12px",
+            cursor:       "pointer",
+            transition:   "all 0.12s",
+          }}
+          onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--border-bright)"; e.currentTarget.style.color = "var(--text-primary)"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--border-normal)"; e.currentTarget.style.color = "var(--text-secondary)"; }}
         >
           <SearchIcon size={10} />
-          Investigate
+          INVEST.
         </button>
-
-        {/* Generate Tweet */}
-        <button
-          onClick={() => onGenerate(signal)}
-          disabled={generating}
-          className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded font-mono transition-colors ${
-            generating
-              ? "bg-blue-900/40 text-blue-400 border border-blue-700 cursor-not-allowed"
-              : showDraft
-                ? "border border-blue-600 bg-navy-700 hover:bg-navy-600 text-blue-400"
-                : "bg-blue-700 hover:bg-blue-600 text-white border border-blue-600"
-          }`}
-        >
-          {generating ? (
-            <>
-              <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
-              Generating…
-            </>
-          ) : (
-            <>
-              <EditIcon size={10} />
-              {showDraft ? "Regenerate Tweet" : "Generate Tweet"}
-            </>
-          )}
-        </button>
-
-        {/* Ignore */}
-        <button
-          onClick={() => onIgnore(signal)}
-          className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded border border-navy-600 bg-navy-800 hover:bg-navy-700 text-slate-400 hover:text-slate-300 transition-colors font-mono"
-        >
-          <XIcon size={10} />
-          Ignore
-        </button>
-
-        {/* Toggle tweet preview if drafted */}
-        {showDraft && (
-          <button
-            onClick={onToggleExpand}
-            className="ml-auto text-xs text-slate-500 hover:text-slate-300 font-mono underline"
-          >
-            {expanded ? "Hide tweet" : "Show tweet"}
-          </button>
-        )}
       </div>
 
-      {/* ── Tweet draft ── */}
-      {showDraft && expanded && (
-        <div className="mt-3 bg-navy-900/80 border border-navy-600 rounded-lg p-3">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Tweet Draft</span>
-            <div className="flex items-center gap-2">
-              <span className={`text-xs font-mono px-2 py-0.5 rounded ${tweetLen <= 280 ? "bg-green-900/60 text-green-300" : "bg-red-900/60 text-red-300"}`}>
+      {/* Generation error */}
+      {signal._generateError && (
+        <div style={{
+          fontFamily:   "var(--font-mono)",
+          fontSize:     "var(--text-xs)",
+          color:        "var(--accent-red)",
+          background:   "rgba(229,57,53,0.07)",
+          border:       "1px solid rgba(229,57,53,0.3)",
+          borderRadius: "2px",
+          padding:      "6px 10px",
+        }}>
+          Error: {signal._generateError}
+        </div>
+      )}
+
+      {/* Tweet draft */}
+      {showDraft && (
+        <div>
+          <SectionLabel text="Tweet draft" />
+          <div style={{
+            background:    "var(--bg-card)",
+            border:        "1px solid var(--border-normal)",
+            borderRadius:  "2px",
+            padding:       "10px 12px",
+          }}>
+            <div style={{
+              fontFamily:  "var(--font-mono)",
+              fontSize:    "var(--text-xs)",
+              color:       "var(--text-primary)",
+              lineHeight:  1.7,
+              whiteSpace:  "pre-wrap",
+              wordBreak:   "break-words",
+              minHeight:   "60px",
+            }}>
+              {revealText || signal.tweet_draft}
+              {revealing && (
+                <span style={{ borderRight: "2px solid var(--accent-amber)", marginLeft: "1px", animation: "dot-blink 0.5s steps(1) infinite" }} />
+              )}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "10px", paddingTop: "8px", borderTop: "1px solid var(--border-dim)" }}>
+              <span style={{
+                fontFamily:   "var(--font-mono)",
+                fontSize:     "var(--text-xs)",
+                color:        tweetLen <= 280 ? "var(--accent-green)" : "var(--accent-red)",
+              }}>
                 {tweetLen}/280
               </span>
               <button
                 onClick={handleCopyTweet}
-                className="flex items-center gap-1 text-xs px-2 py-0.5 rounded border border-navy-500 bg-navy-700 hover:bg-navy-600 text-slate-300 font-mono transition-colors"
+                style={{
+                  fontFamily:   "var(--font-mono)",
+                  fontSize:     "0.60rem",
+                  letterSpacing: "0.1em",
+                  color:        copiedTweet ? "var(--accent-green)" : "var(--text-secondary)",
+                  background:   "none",
+                  border:       `1px solid ${copiedTweet ? "var(--accent-green)" : "var(--border-normal)"}`,
+                  borderRadius: "2px",
+                  padding:      "2px 9px",
+                  cursor:       "pointer",
+                  transition:   "all 0.12s",
+                }}
               >
-                <CopyIcon size={10} />
-                {copiedTweet ? "Copied!" : "Copy Tweet"}
+                {copiedTweet ? "✓ COPIED" : "COPY"}
               </button>
             </div>
           </div>
-          <div className="text-xs text-slate-200 font-mono whitespace-pre-wrap break-words leading-relaxed">
-            {signal.tweet_draft}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Inline expanded drawer ────────────────────────────────────────────
+
+function InlineDrawer({ signal, onInvestigate, onGenerate, generating, colCount }) {
+  const showDraft = (signal.tweet_status === "drafted" || signal.tweet_status === "approved") && signal.tweet_draft;
+
+  return (
+    <tr style={{ background: "var(--bg-elevated)" }}>
+      <td colSpan={colCount} style={{ padding: 0, borderBottom: "1px solid var(--border-normal)" }}>
+        <div style={{
+          padding:  "12px 16px",
+          display:  "flex",
+          gap:      "24px",
+          flexWrap: "wrap",
+        }}>
+          {/* From address */}
+          <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: "160px" }}>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", letterSpacing: "0.1em", color: "var(--text-secondary)" }}>FROM</span>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>
+              {signal.from_entity_name_full || signal.from_entity_name || "Unknown"}
+            </span>
           </div>
+
+          {/* To address */}
+          <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: "180px" }}>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", letterSpacing: "0.1em", color: "var(--text-secondary)" }}>TO</span>
+            <CopyAddress address={signal.to_address} showFull />
+          </div>
+
+          {/* TX hash + Etherscan */}
           {signal.tx_hash && (
-            <div className="mt-2 pt-2 border-t border-navy-700">
+            <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", letterSpacing: "0.1em", color: "var(--text-secondary)" }}>TX</span>
               <a
                 href={`https://etherscan.io/tx/${signal.tx_hash}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-xs text-slate-500 hover:text-slate-300 font-mono flex items-center gap-1 w-fit"
+                style={{
+                  fontFamily:    "var(--font-mono)",
+                  fontSize:      "var(--text-xs)",
+                  color:         "var(--accent-blue)",
+                  textDecoration: "none",
+                  display:       "flex",
+                  alignItems:    "center",
+                  gap:           "4px",
+                }}
+                onClick={(e) => e.stopPropagation()}
               >
-                <LinkIcon size={11} />
-                {signal.tx_hash}
+                <LinkIcon size={10} />
+                {signal.tx_hash.slice(0, 12)}…{signal.tx_hash.slice(-6)}
               </a>
             </div>
           )}
+
+          {/* Tweet draft preview */}
+          {showDraft && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "4px", maxWidth: "320px" }}>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", letterSpacing: "0.1em", color: "var(--text-secondary)" }}>DRAFT</span>
+              <span style={{
+                fontFamily:  "var(--font-mono)",
+                fontSize:    "var(--text-xs)",
+                color:       "var(--text-secondary)",
+                lineHeight:  1.5,
+                overflow:    "hidden",
+                display:     "-webkit-box",
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: "vertical",
+              }}>
+                {signal.tweet_draft}
+              </span>
+            </div>
+          )}
+
+          {/* Actions */}
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginLeft: "auto" }}>
+            <button
+              onClick={(e) => { e.stopPropagation(); onGenerate(signal); }}
+              disabled={generating}
+              style={{
+                fontFamily:   "var(--font-mono)",
+                fontSize:     "0.60rem",
+                letterSpacing: "0.08em",
+                fontWeight:   600,
+                color:        generating ? "var(--accent-amber)" : "#000",
+                background:   generating ? "rgba(232,152,32,0.08)" : "var(--accent-amber)",
+                border:       generating ? "1px solid var(--accent-amber)" : "none",
+                borderRadius: "2px",
+                padding:      "4px 10px",
+                cursor:       generating ? "not-allowed" : "pointer",
+              }}
+            >
+              {generating ? (
+                <span style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                  <span className="gen-dot" style={{ width: "5px", height: "5px", borderRadius: "50%", background: "var(--accent-amber)" }} />
+                  GENERATING…
+                </span>
+              ) : (
+                showDraft ? "↺ REGENERATE" : "GENERATE TWEET"
+              )}
+            </button>
+            <button
+              onClick={(e) => { e.stopPropagation(); onInvestigate?.(signal.to_address); }}
+              style={{
+                fontFamily:   "var(--font-mono)",
+                fontSize:     "0.60rem",
+                letterSpacing: "0.08em",
+                color:        "var(--text-secondary)",
+                background:   "none",
+                border:       "1px solid var(--border-normal)",
+                borderRadius: "2px",
+                padding:      "4px 10px",
+                cursor:       "pointer",
+              }}
+            >
+              INVESTIGATE →
+            </button>
+          </div>
         </div>
-      )}
-    </div>
+      </td>
+    </tr>
   );
 }
 
 // ── Main component ────────────────────────────────────────────────────
 
 export default function SignalsTab({ onInvestigate }) {
-  const [signals, setSignals]         = useState([]);
-  const [loading, setLoading]         = useState(true);
-  const [error, setError]             = useState(null);
+  const [signals, setSignals]           = useState([]);
+  const [loading, setLoading]           = useState(true);
+  const [error, setError]               = useState(null);
   const [generatingId, setGeneratingId] = useState(null);
-  const [expandedId, setExpandedId]   = useState(null);
-  const [fadingIds, setFadingIds]     = useState(new Set());
-  const [filters, setFilters]         = useState({ minScore: 65, exchange: "", status: "pending" });
+  const [selectedId, setSelectedId]     = useState(null);
+  const [expandedId, setExpandedId]     = useState(null);
+  const [fadingIds, setFadingIds]       = useState(new Set());
+  const [filters, setFilters]           = useState({ minScore: 65, status: "pending", exchange: "" });
 
   const buildURL = useCallback((f) => {
     const p = new URLSearchParams();
@@ -373,50 +876,42 @@ export default function SignalsTab({ onInvestigate }) {
     (silent = false) => {
       if (!silent) setLoading(true);
       fetch(buildURL(filters))
-        .then((r) => {
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          return r.json();
-        })
-        .then((data) => {
-          setSignals(data);
-          setError(null);
-        })
+        .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+        .then((data) => { setSignals(data); setError(null); })
         .catch((e) => setError(e.message))
         .finally(() => { if (!silent) setLoading(false); });
     },
     [filters, buildURL]
   );
 
-  // Initial load
-  useEffect(() => {
-    fetchSignals(false);
-  }, [fetchSignals]);
+  useEffect(() => { fetchSignals(false); }, [fetchSignals]);
 
-  // Auto-refresh every 60s — silent (no loading spinner)
+  // Auto-refresh every 60 s
   useEffect(() => {
     const id = setInterval(() => fetchSignals(true), 60000);
     return () => clearInterval(id);
   }, [fetchSignals]);
 
+  function setFilter(key, val) {
+    setFilters((prev) => ({ ...prev, [key]: val }));
+  }
+
   async function handleGenerate(signal) {
     setGeneratingId(signal.id);
     setSignals((prev) => prev.map((s) => s.id === signal.id ? { ...s, _generateError: null } : s));
     try {
-      const res = await fetch(`/api/signals/${signal.id}/generate`, { method: "POST" });
+      const res  = await fetch(`/api/signals/${signal.id}/generate`, { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Generation failed");
-      setSignals((prev) =>
-        prev.map((s) =>
-          s.id === signal.id
-            ? { ...s, tweet_draft: data.tweet_draft, tweet_status: "drafted", _generateError: null }
-            : s
-        )
-      );
+      setSignals((prev) => prev.map((s) =>
+        s.id === signal.id
+          ? { ...s, tweet_draft: data.tweet_draft, tweet_status: "drafted", _generateError: null }
+          : s
+      ));
+      setSelectedId(signal.id);
       setExpandedId(signal.id);
     } catch (e) {
-      setSignals((prev) =>
-        prev.map((s) => s.id === signal.id ? { ...s, _generateError: e.message } : s)
-      );
+      setSignals((prev) => prev.map((s) => s.id === signal.id ? { ...s, _generateError: e.message } : s));
     } finally {
       setGeneratingId(null);
     }
@@ -428,150 +923,300 @@ export default function SignalsTab({ onInvestigate }) {
       await fetch(`/api/signals/${signal.id}/ignore`, { method: "POST" });
       setTimeout(() => {
         setSignals((prev) => prev.filter((s) => s.id !== signal.id));
-        setFadingIds((prev) => {
-          const next = new Set(prev);
-          next.delete(signal.id);
-          return next;
-        });
-      }, 300);
+        if (selectedId === signal.id) setSelectedId(null);
+        if (expandedId === signal.id) setExpandedId(null);
+        setFadingIds((prev) => { const n = new Set(prev); n.delete(signal.id); return n; });
+      }, 250);
     } catch {
-      setFadingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(signal.id);
-        return next;
-      });
+      setFadingIds((prev) => { const n = new Set(prev); n.delete(signal.id); return n; });
     }
   }
 
-  function updateFilter(key, value) {
-    setFilters((prev) => ({ ...prev, [key]: value }));
+  function handleRowClick(signal) {
+    const id = signal.id;
+    if (selectedId === id) {
+      setSelectedId(null);
+      setExpandedId(null);
+    } else {
+      setSelectedId(id);
+      setExpandedId(id);
+    }
   }
 
-  const hasFilters = filters.minScore > 0 || filters.exchange || filters.status !== "all";
+  const receiverCounts = useMemo(() => {
+    return signals.reduce((acc, s) => { acc[s.to_address] = (acc[s.to_address] || 0) + 1; return acc; }, {});
+  }, [signals]);
+
+  const selectedSignal = signals.find((s) => s.id === selectedId) ?? null;
+
+  const COL_COUNT = 9;
+
+  const thStyle = {
+    fontFamily:    "var(--font-mono)",
+    fontSize:      "0.60rem",
+    letterSpacing: "0.08em",
+    color:         "var(--text-secondary)",
+    textTransform: "uppercase",
+    padding:       "7px 10px",
+    textAlign:     "left",
+    fontWeight:    600,
+    userSelect:    "none",
+    whiteSpace:    "nowrap",
+    background:    "var(--bg-elevated)",
+    borderBottom:  "1px solid var(--border-normal)",
+    position:      "sticky",
+    top:           0,
+    zIndex:        5,
+  };
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
+    <div style={{ height: "100%", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+
       {/* Filter bar */}
-      <div className="bg-navy-800 border-b border-navy-600 px-6 py-3 shrink-0">
-        <div className="flex items-center flex-wrap gap-3">
-          {/* Min score */}
-          <select
-            value={filters.minScore}
-            onChange={(e) => updateFilter("minScore", Number(e.target.value))}
-            className="bg-navy-700 border border-navy-600 text-slate-300 text-xs rounded px-2 py-1.5 font-mono"
-          >
-            <option value={0}>All scores</option>
-            <option value={65}>High (65+)</option>
-            <option value={80}>Critical (80+)</option>
-          </select>
+      <FilterBar
+        filters={filters}
+        setFilter={setFilter}
+        signals={signals}
+        onRefresh={() => fetchSignals(false)}
+        loading={loading}
+      />
 
-          {/* Status */}
-          <select
-            value={filters.status}
-            onChange={(e) => updateFilter("status", e.target.value)}
-            className="bg-navy-700 border border-navy-600 text-slate-300 text-xs rounded px-2 py-1.5 font-mono"
-          >
-            <option value="pending">Pending</option>
-            <option value="drafted">Drafted</option>
-            <option value="all">All statuses</option>
-          </select>
+      {/* Two-pane body */}
+      <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
 
-          {/* Exchange filter */}
-          <input
-            type="text"
-            value={filters.exchange}
-            onChange={(e) => updateFilter("exchange", e.target.value)}
-            placeholder="Filter by exchange…"
-            className="bg-navy-700 border border-navy-600 text-slate-300 text-xs rounded px-3 py-1.5 w-44 font-mono placeholder-slate-600"
-          />
+        {/* LEFT: signal table (65%) */}
+        <div style={{
+          width:       "65%",
+          borderRight: "1px solid var(--border-normal)",
+          display:     "flex",
+          flexDirection: "column",
+          overflow:    "hidden",
+        }}>
+          {/* Loading */}
+          {loading && <ScanlineLoading />}
 
-          {hasFilters && (
-            <button
-              onClick={() => setFilters({ minScore: 65, exchange: "", status: "pending" })}
-              className="text-xs text-slate-500 hover:text-slate-300 underline"
-            >
-              Reset
-            </button>
+          {/* Error */}
+          {!loading && error && (
+            <div style={{ padding: "32px 20px", textAlign: "center" }}>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--accent-red)" }}>
+                Could not load signals — is the pipeline running?
+              </div>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)", marginTop: "4px" }}>{error}</div>
+              <button
+                onClick={() => fetchSignals(false)}
+                style={{ marginTop: "12px", fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-secondary)", background: "none", border: "1px solid var(--border-normal)", borderRadius: "2px", padding: "4px 12px", cursor: "pointer" }}
+              >
+                RETRY
+              </button>
+            </div>
           )}
 
-          <div className="ml-auto flex items-center gap-3">
-            {!loading && (
-              <span className="text-xs text-slate-500 font-mono">
-                {signals.length} signal{signals.length !== 1 ? "s" : ""}
-              </span>
-            )}
-            <button
-              onClick={() => fetchSignals(false)}
-              className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded border border-navy-600 bg-navy-700 hover:bg-navy-600 text-slate-300 font-mono transition-colors"
-            >
-              <RefreshIcon size={10} />
-              Refresh
-            </button>
-          </div>
-        </div>
-      </div>
+          {/* Empty */}
+          {!loading && !error && signals.length === 0 && <EmptyState />}
 
-      {/* Content area */}
-      <div className="flex-1 overflow-y-auto px-6 py-4">
-        {/* Loading skeleton */}
-        {loading && (
-          <>
-            <SkeletonCard />
-            <SkeletonCard />
-            <SkeletonCard />
-          </>
-        )}
+          {/* Table */}
+          {!loading && !error && signals.length > 0 && (
+            <div style={{ flex: 1, overflowY: "auto", overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
+                <colgroup>
+                  <col style={{ width: "60px" }} />
+                  <col style={{ width: "110px" }} />
+                  <col style={{ width: "16px" }} />
+                  <col style={{ width: "146px" }} />
+                  <col style={{ width: "56px" }} />
+                  <col style={{ width: "80px" }} />
+                  <col style={{ width: "120px" }} />
+                  <col style={{ width: "48px" }} />
+                  <col style={{ width: "32px" }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th style={thStyle}>SCORE</th>
+                    <th style={thStyle}>FROM</th>
+                    <th style={{ ...thStyle, padding: "7px 4px" }}></th>
+                    <th style={thStyle}>RECEIVER</th>
+                    <th style={thStyle}>TKN</th>
+                    <th style={thStyle}>AMOUNT</th>
+                    <th style={thStyle}>PATTERN</th>
+                    <th style={thStyle}>TIME</th>
+                    <th style={thStyle}></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {signals.map((signal) => {
+                    const isSelected  = selectedId === signal.id;
+                    const isExpanded  = expandedId === signal.id;
+                    const isFading    = fadingIds.has(signal.id);
+                    const receiverCount = receiverCounts[signal.to_address] || 1;
+                    const isGenerating  = generatingId === signal.id;
+                    const rcvLabel = signal.receiver_label;
+                    const rcvIsKnown = rcvLabel && !/^0x[0-9a-fA-F]{40}$/i.test(rcvLabel);
+                    const exName = (signal.from_entity_name || signal.from_entity_name_full || "Unknown").replace(/\.(com|io|exchange)$/i, "");
 
-        {/* Error state */}
-        {!loading && error && (
-          <div className="flex flex-col items-center justify-center py-16 text-slate-500">
-            <div className="text-sm text-red-400 mb-3">
-              Could not load signals. Is the pipeline running?
+                    return (
+                      <Fragment key={signal.id}>
+                        <tr
+                          className={isSelected ? "" : "intel-row"}
+                          onClick={() => handleRowClick(signal)}
+                          style={{
+                            height:        "44px",
+                            opacity:       isFading ? 0 : 1,
+                            transition:    "opacity 0.25s",
+                            background:    isSelected ? "rgba(232,152,32,0.05)" : undefined,
+                            borderLeft:    isSelected ? "2px solid var(--accent-amber)" : "2px solid transparent",
+                            borderBottom:  "1px solid var(--border-dim)",
+                            cursor:        "pointer",
+                          }}
+                        >
+                          {/* Score */}
+                          <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                            <ScoreBadge score={signal.score} size="sm" />
+                          </td>
+
+                          {/* From */}
+                          <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                            <div style={{
+                              fontFamily:  "var(--font-mono)",
+                              fontSize:    "var(--text-xs)",
+                              color:       "var(--text-secondary)",
+                              overflow:    "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace:  "nowrap",
+                            }}>
+                              {exName.slice(0, 12)}
+                            </div>
+                          </td>
+
+                          {/* Arrow */}
+                          <td style={{ padding: "6px 4px", verticalAlign: "middle", color: "var(--text-dim)", fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)" }}>
+                            →
+                          </td>
+
+                          {/* Receiver */}
+                          <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                            <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+                              {rcvIsKnown ? (
+                                <span style={{
+                                  fontFamily:  "var(--font-mono)",
+                                  fontSize:    "var(--text-xs)",
+                                  color:       "#f1f5f9",
+                                  overflow:    "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace:  "nowrap",
+                                  maxWidth:    "130px",
+                                }}>
+                                  {rcvLabel}
+                                </span>
+                              ) : (
+                                <CopyAddress address={signal.to_address} />
+                              )}
+                              {receiverCount > 1 && (
+                                <span style={{
+                                  fontFamily:  "var(--font-mono)",
+                                  fontSize:    "0.58rem",
+                                  color:       "#f59e0b",
+                                  letterSpacing: "0.04em",
+                                }}>
+                                  seen ×{receiverCount}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* Token */}
+                          <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                            {signal.token_symbol && <TokenBadge symbol={signal.token_symbol} />}
+                          </td>
+
+                          {/* Amount */}
+                          <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                            <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "#f1f5f9", fontWeight: 600 }}>
+                              {formatUSD(signal.amount_usd)}
+                            </div>
+                          </td>
+
+                          {/* Pattern */}
+                          <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                            <div style={{
+                              fontFamily:   "var(--font-mono)",
+                              fontSize:     "0.65rem",
+                              color:        "#cbd5e1",
+                              overflow:     "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace:   "nowrap",
+                            }}>
+                              {humanPattern(signal.pattern_type)}
+                            </div>
+                          </td>
+
+                          {/* Time */}
+                          <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
+                            <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "#94a3b8" }}>
+                              {relativeTime(signal.created_at)}
+                            </div>
+                          </td>
+
+                          {/* Ignore X */}
+                          <td style={{ padding: "6px 6px", verticalAlign: "middle", textAlign: "center" }}>
+                            <button
+                              onClick={(e) => { e.stopPropagation(); handleIgnore(signal); }}
+                              title="Ignore"
+                              style={{
+                                color:      "var(--text-dim)",
+                                background: "none",
+                                border:     "none",
+                                cursor:     "pointer",
+                                padding:    "3px",
+                                borderRadius: "2px",
+                                display:    "flex",
+                                alignItems: "center",
+                                transition: "color 0.12s",
+                              }}
+                              onMouseEnter={(e) => { e.currentTarget.style.color = "var(--accent-red)"; }}
+                              onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-dim)"; }}
+                            >
+                              <XIcon size={10} />
+                            </button>
+                          </td>
+                        </tr>
+
+                        {/* Inline expanded drawer */}
+                        {isExpanded && (
+                          <InlineDrawer
+                            signal={signal}
+                            onInvestigate={onInvestigate}
+                            onGenerate={handleGenerate}
+                            generating={isGenerating}
+                            colCount={COL_COUNT}
+                          />
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-            <div className="text-xs text-slate-600 mb-4">{error}</div>
-            <button
-              onClick={() => fetchSignals(false)}
-              className="text-xs px-3 py-1.5 rounded border border-navy-600 bg-navy-700 hover:bg-navy-600 text-slate-300 font-mono"
-            >
-              Retry
-            </button>
-          </div>
-        )}
+          )}
+        </div>
 
-        {/* Empty state */}
-        {!loading && !error && signals.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-24 text-slate-600">
-            <div className="text-sm mt-2">No signals match your filters.</div>
-            <button
-              onClick={() => fetchSignals(false)}
-              className="mt-4 text-xs px-3 py-1.5 rounded border border-navy-600 bg-navy-700 hover:bg-navy-600 text-slate-300 font-mono"
-            >
-              Refresh
-            </button>
-          </div>
-        )}
-
-        {/* Signal cards */}
-        {!loading && !error && (() => {
-          const receiverCounts = signals.reduce((acc, s) => {
-            acc[s.to_address] = (acc[s.to_address] || 0) + 1;
-            return acc;
-          }, {});
-          return signals.map((signal) => (
-            <SignalCard
-              key={signal.id}
-              signal={signal}
+        {/* RIGHT: detail or aggregate stats (35%) */}
+        <div style={{
+          width:    "35%",
+          overflowY: "auto",
+          background: "var(--bg-card)",
+        }}>
+          {selectedSignal ? (
+            <SignalDetail
+              key={selectedSignal.id}
+              signal={selectedSignal}
               onInvestigate={onInvestigate}
               onGenerate={handleGenerate}
-              onIgnore={handleIgnore}
-              generating={generatingId === signal.id}
-              expanded={expandedId === signal.id}
-              onToggleExpand={() => setExpandedId((prev) => (prev === signal.id ? null : signal.id))}
-              fading={fadingIds.has(signal.id)}
-              receiverCount={receiverCounts[signal.to_address] || 1}
+              generating={generatingId === selectedSignal.id}
             />
-          ));
-        })()}
+          ) : (
+            <AggregateStats signals={signals} />
+          )}
+        </div>
       </div>
     </div>
   );

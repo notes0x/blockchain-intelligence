@@ -1,16 +1,17 @@
 import { useState, useEffect, useCallback } from "react";
-import MonitorTab from "./components/MonitorTab.jsx";
-import TriageTab from "./components/TriageTab.jsx";
-import SignalsTab from "./components/SignalsTab.jsx";
+import MonitorTab     from "./components/MonitorTab.jsx";
+import TriageTab      from "./components/TriageTab.jsx";
+import SignalsTab     from "./components/SignalsTab.jsx";
 import InvestigateTab from "./components/InvestigateTab.jsx";
-import TraceTab from "./components/TraceTab.jsx";
+import TraceTab       from "./components/TraceTab.jsx";
+import { MonitorIcon, ChecklistIcon, SignalIcon, SearchIcon, NetworkIcon } from "./components/Icons.jsx";
 
 const TABS = [
-  { id: "monitor",     label: "Monitor",     icon: "⚡" },
-  { id: "triage",      label: "Triage",      icon: "📋" },
-  { id: "signals",     label: "Signals",     icon: "📡" },
-  { id: "investigate", label: "Investigate",  icon: "🔍" },
-  { id: "trace",       label: "Trace",        icon: "🕸" },
+  { id: "monitor",     label: "Monitor",     Icon: MonitorIcon },
+  { id: "triage",      label: "Triage",      Icon: ChecklistIcon },
+  { id: "signals",     label: "Signals",     Icon: SignalIcon },
+  { id: "investigate", label: "Investigate", Icon: SearchIcon },
+  { id: "trace",       label: "Trace",       Icon: NetworkIcon },
 ];
 
 function getHashTab() {
@@ -18,34 +19,53 @@ function getHashTab() {
   return TABS.find((t) => t.id === hash)?.id ?? "monitor";
 }
 
-export default function App() {
-  const [activeTab, setActiveTab] = useState(getHashTab);
-  const [status, setStatus] = useState(null);
-  // Shared state: pre-fill address in Investigate/Trace from other tabs
-  const [prefilledAddress, setPrefilledAddress] = useState("");
-  const [prefilledTab, setPrefilledTab] = useState(null);
-  // Lifted job state — survives tab switches so components can reconnect on remount
-  const [investigateJob, setInvestigateJob] = useState(null); // { jobId, address, chain }
-  const [traceJob, setTraceJob] = useState(null);             // { jobId, address, chain, direction, depth, minEth }
+function formatUTC() {
+  return new Date().toUTCString().match(/\d{2}:\d{2}:\d{2}/)?.[0] ?? "--:--:--";
+}
 
+export default function App() {
+  const [activeTab, setActiveTab]     = useState(getHashTab);
+  const [status, setStatus]           = useState(null);
+  const [utcTime, setUtcTime]         = useState(formatUTC);
+  const [pendingCount, setPendingCount] = useState(0);
+
+  const [prefilledAddress, setPrefilledAddress] = useState("");
+  const [prefilledTab, setPrefilledTab]         = useState(null);
+  const [investigateJob, setInvestigateJob]     = useState(null);
+  const [traceJob, setTraceJob]                 = useState(null);
+
+  // Hash routing
   useEffect(() => {
     const onHash = () => setActiveTab(getHashTab());
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+  useEffect(() => { window.location.hash = activeTab; }, [activeTab]);
 
+  // UTC clock — every second
   useEffect(() => {
-    window.location.hash = activeTab;
-  }, [activeTab]);
+    const id = setInterval(() => setUtcTime(formatUTC()), 1000);
+    return () => clearInterval(id);
+  }, []);
 
+  // System status — every 15 s
   useEffect(() => {
     const poll = () =>
-      fetch("/api/status")
-        .then((r) => r.json())
-        .then(setStatus)
-        .catch(() => {});
+      fetch("/api/status").then((r) => r.json()).then(setStatus).catch(() => {});
     poll();
     const id = setInterval(poll, 15000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Pending signal count — every 30 s
+  useEffect(() => {
+    const poll = () =>
+      fetch("/api/signals?status=pending&min_score=65")
+        .then((r) => r.json())
+        .then((d) => setPendingCount(Array.isArray(d) ? d.length : 0))
+        .catch(() => {});
+    poll();
+    const id = setInterval(poll, 30000);
     return () => clearInterval(id);
   }, []);
 
@@ -55,99 +75,214 @@ export default function App() {
     setActiveTab(tab);
   }, []);
 
-  // Clear prefill once consumed
   const consumePrefill = useCallback(() => {
     setPrefilledAddress("");
     setPrefilledTab(null);
   }, []);
 
+  const monitorRunning = status?.monitor_running ?? false;
+  const activeJobs     = status?.active_jobs ?? 0;
+
   return (
-    <div className="flex flex-col h-full min-h-screen bg-navy-900">
-      {/* Header */}
-      <header className="flex items-center justify-between px-6 py-3 bg-navy-800 border-b border-navy-600 shrink-0">
-        <div className="flex items-center gap-3">
-          <span className="text-xl">⛓</span>
-          <div>
-            <h1 className="text-sm font-bold text-slate-100 tracking-wider uppercase">
-              Blockchain Intelligence Dashboard
-            </h1>
-            <p className="text-xs text-slate-500">On-chain forensics toolkit</p>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: "100vh", background: "var(--bg-page)" }}>
+
+      {/* ── Header ─────────────────────────────────────────────────── */}
+      <header
+        className="scan-header"
+        style={{
+          display:        "flex",
+          alignItems:     "center",
+          justifyContent: "space-between",
+          padding:        "0 20px",
+          height:         "48px",
+          background:     "var(--bg-card)",
+          borderBottom:   "1px solid var(--border-normal)",
+          flexShrink:     0,
+          zIndex:         10,
+        }}
+      >
+        {/* Wordmark */}
+        <div style={{ position: "relative", zIndex: 1 }}>
+          <div style={{
+            fontFamily:    "var(--font-mono)",
+            fontWeight:    700,
+            fontSize:      "0.75rem",
+            letterSpacing: "0.14em",
+            color:         "var(--text-primary)",
+            lineHeight:    1.1,
+          }}>
+            BLOCKCHAIN INTELLIGENCE
+          </div>
+          <div style={{
+            fontFamily:    "var(--font-mono)",
+            fontSize:      "0.60rem",
+            letterSpacing: "0.08em",
+            color:         "var(--text-dim)",
+            lineHeight:    1,
+          }}>
+            v2.0 · forensics platform
           </div>
         </div>
-        <StatusBadge status={status} />
+
+        {/* Right status cluster */}
+        <div style={{ display: "flex", alignItems: "center", gap: "20px", position: "relative", zIndex: 1 }}>
+          {/* Monitor status */}
+          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+            <span style={{
+              width:        "6px",
+              height:       "6px",
+              borderRadius: "50%",
+              background:   monitorRunning ? "var(--accent-green)" : "var(--text-dim)",
+              flexShrink:   0,
+              boxShadow:    monitorRunning ? "0 0 6px var(--accent-green)" : "none",
+            }} />
+            <span style={{
+              fontFamily:    "var(--font-mono)",
+              fontSize:      "0.65rem",
+              letterSpacing: "0.08em",
+              color:         monitorRunning ? "var(--accent-green)" : "var(--text-dim)",
+            }}>
+              MONITOR {monitorRunning ? "ACTIVE" : "OFFLINE"}
+            </span>
+          </div>
+
+          {/* Active jobs */}
+          {activeJobs > 0 && (
+            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <span style={{
+                width: "6px", height: "6px", borderRadius: "50%",
+                background: "var(--accent-amber)", animation: "dot-blink 0.8s ease-in-out infinite",
+              }} />
+              <span style={{
+                fontFamily: "var(--font-mono)", fontSize: "0.65rem", color: "var(--accent-amber)",
+              }}>
+                {activeJobs} JOB{activeJobs !== 1 ? "S" : ""}
+              </span>
+            </div>
+          )}
+
+          {/* Pending signals badge */}
+          {pendingCount > 0 && (
+            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <span className="sig-badge">{pendingCount}</span>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.65rem", color: "var(--text-secondary)", letterSpacing: "0.06em" }}>
+                PENDING
+              </span>
+            </div>
+          )}
+
+          {/* UTC clock */}
+          <div style={{
+            fontFamily:    "var(--font-mono)",
+            fontSize:      "0.72rem",
+            letterSpacing: "0.06em",
+            color:         "var(--text-secondary)",
+            minWidth:      "80px",
+            textAlign:     "right",
+          }}>
+            {utcTime} UTC
+          </div>
+        </div>
       </header>
 
-      {/* Tab bar */}
-      <nav className="flex gap-1 px-6 pt-3 bg-navy-900 border-b border-navy-600 shrink-0">
-        {TABS.map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`
-              px-5 py-2 text-sm font-mono rounded-t transition-colors
-              ${activeTab === tab.id
-                ? "bg-navy-800 text-slate-100 border border-b-0 border-navy-600"
-                : "text-slate-500 hover:text-slate-300 hover:bg-navy-800/50"}
-            `}
-          >
-            <span className="mr-2">{tab.icon}</span>
-            {tab.label}
-          </button>
-        ))}
-      </nav>
+      {/* ── Body: sidebar + content ──────────────────────────────── */}
+      <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
 
-      {/* Tab content */}
-      <main className="flex-1 overflow-hidden">
-        {activeTab === "monitor" && (
-          <MonitorTab onInvestigate={(addr) => navigateTo("investigate", addr)} />
-        )}
-        {activeTab === "triage" && (
-          <TriageTab onInvestigate={(addr) => navigateTo("investigate", addr)} />
-        )}
-        {activeTab === "signals" && (
-          <SignalsTab
-            onInvestigate={(addr) => navigateTo("investigate", addr)}
-          />
-        )}
-        {activeTab === "investigate" && (
-          <InvestigateTab
-            job={investigateJob}
-            onJobStart={setInvestigateJob}
-            prefillAddress={prefilledTab === "investigate" ? prefilledAddress : ""}
-            onConsumed={consumePrefill}
-            onTrace={(addr) => navigateTo("trace", addr)}
-          />
-        )}
-        {activeTab === "trace" && (
-          <TraceTab
-            job={traceJob}
-            onJobStart={setTraceJob}
-            prefillAddress={prefilledTab === "trace" ? prefilledAddress : ""}
-            onConsumed={consumePrefill}
-            onInvestigate={(addr) => navigateTo("investigate", addr)}
-          />
-        )}
-      </main>
-    </div>
-  );
-}
+        {/* Left sidebar nav */}
+        <nav style={{
+          width:         "176px",
+          flexShrink:    0,
+          background:    "var(--bg-card)",
+          borderRight:   "1px solid var(--border-normal)",
+          display:       "flex",
+          flexDirection: "column",
+          paddingTop:    "12px",
+          overflowY:     "auto",
+        }}>
+          {TABS.map(({ id, label, Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                onClick={() => setActiveTab(id)}
+                className={active ? "nav-tab-active" : "nav-tab-inactive"}
+                style={{
+                  display:        "flex",
+                  alignItems:     "center",
+                  gap:            "10px",
+                  padding:        "10px 16px",
+                  cursor:         "pointer",
+                  background:     "none",
+                  border:         "none",
+                  borderLeft:     undefined,  // set by className
+                  width:          "100%",
+                  textAlign:      "left",
+                  transition:     "all 0.12s",
+                }}
+              >
+                <span style={{ color: active ? "var(--accent-amber)" : "var(--text-secondary)", flexShrink: 0 }}>
+                  <Icon size={13} />
+                </span>
+                <span style={{
+                  fontFamily:    "var(--font-mono)",
+                  fontSize:      "0.75rem",
+                  letterSpacing: "0.06em",
+                  fontWeight:    active ? 600 : 400,
+                }}>
+                  {label.toUpperCase()}
+                </span>
+                {id === "signals" && pendingCount > 0 && (
+                  <span className="sig-badge" style={{ marginLeft: "auto" }}>{pendingCount}</span>
+                )}
+              </button>
+            );
+          })}
 
-function StatusBadge({ status }) {
-  if (!status) return <div className="w-2 h-2 rounded-full bg-slate-600 animate-pulse" />;
-  return (
-    <div className="flex items-center gap-4 text-xs text-slate-400">
-      <div className="flex items-center gap-1.5">
-        <span
-          className={`w-2 h-2 rounded-full ${status.monitor_running ? "bg-green-400 animate-pulse" : "bg-slate-600"}`}
-        />
-        <span>{status.monitor_running ? "Monitor active" : "Monitor offline"}</span>
+          {/* Spacer + version at bottom */}
+          <div style={{ flex: 1 }} />
+          <div style={{
+            padding:    "12px 16px",
+            fontFamily: "var(--font-mono)",
+            fontSize:   "0.60rem",
+            color:      "var(--text-dim)",
+            borderTop:  "1px solid var(--border-dim)",
+            letterSpacing: "0.06em",
+          }}>
+            CHAIN INTEL v2.0
+          </div>
+        </nav>
+
+        {/* Main content */}
+        <main style={{ flex: 1, overflow: "hidden" }}>
+          {activeTab === "monitor" && (
+            <MonitorTab onInvestigate={(addr) => navigateTo("investigate", addr)} />
+          )}
+          {activeTab === "triage" && (
+            <TriageTab onInvestigate={(addr) => navigateTo("investigate", addr)} />
+          )}
+          {activeTab === "signals" && (
+            <SignalsTab onInvestigate={(addr) => navigateTo("investigate", addr)} />
+          )}
+          {activeTab === "investigate" && (
+            <InvestigateTab
+              job={investigateJob}
+              onJobStart={setInvestigateJob}
+              prefillAddress={prefilledTab === "investigate" ? prefilledAddress : ""}
+              onConsumed={consumePrefill}
+              onTrace={(addr) => navigateTo("trace", addr)}
+            />
+          )}
+          {activeTab === "trace" && (
+            <TraceTab
+              job={traceJob}
+              onJobStart={setTraceJob}
+              prefillAddress={prefilledTab === "trace" ? prefilledAddress : ""}
+              onConsumed={consumePrefill}
+              onInvestigate={(addr) => navigateTo("investigate", addr)}
+            />
+          )}
+        </main>
       </div>
-      {status.active_jobs > 0 && (
-        <div className="flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-yellow-400 animate-pulse" />
-          <span>{status.active_jobs} job{status.active_jobs !== 1 ? "s" : ""} running</span>
-        </div>
-      )}
     </div>
   );
 }

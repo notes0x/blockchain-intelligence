@@ -1,87 +1,144 @@
 import { useState } from "react";
 
+function truncateMono(address) {
+  if (!address || address.length < 16) return address;
+  return `${address.slice(0, 8)}·····${address.slice(-6)}`;
+}
+
+function fallbackCopy(text, onDone) {
+  const el = document.createElement("textarea");
+  el.value = text;
+  el.style.position = "fixed";
+  el.style.opacity = "0";
+  document.body.appendChild(el);
+  try {
+    el.select();
+    document.execCommand("copy");
+    onDone();
+  } catch {}
+  finally { document.body.removeChild(el); }
+}
+
+/**
+ * CopyAddress — enforces monospace middle-dot truncation on addresses.
+ * Hover to reveal full address in tooltip; icon appears on hover only.
+ * On copy: brief "Copied" flash for 1.5 s.
+ *
+ * Props:
+ *   address  — the full 0x… address string
+ *   children — optional override content (renders instead of truncated address)
+ *   showFull — if true, show full address text (no truncation) but still copy-able
+ */
+export default function CopyAddress({ address, children, showFull = false }) {
+  const [hovered, setCopied_h] = useState(false);
+  const [copied, setCopied]   = useState(false);
+
+  function handleCopy(e) {
+    e.stopPropagation();
+    if (!address) return;
+    const done = () => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(address).then(done).catch(() => fallbackCopy(address, done));
+    } else {
+      fallbackCopy(address, done);
+    }
+  }
+
+  const displayText = copied
+    ? "Copied"
+    : showFull
+      ? address
+      : truncateMono(address);
+
+  return (
+    <span
+      className="inline-flex items-center gap-1 relative group"
+      onMouseEnter={() => setCopied_h(true)}
+      onMouseLeave={() => setCopied_h(false)}
+      title={address}
+    >
+      {children ? (
+        <>
+          {children}
+          {hovered && (
+            <button
+              onClick={handleCopy}
+              tabIndex={-1}
+              style={{
+                color:      copied ? "var(--accent-green)" : "var(--text-dim)",
+                background: "none",
+                border:     "none",
+                cursor:     "pointer",
+                padding:    0,
+                flexShrink: 0,
+                transition: "color 0.12s",
+              }}
+              title="Copy address"
+            >
+              {copied ? (
+                <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.65rem" }}>✓</span>
+              ) : (
+                <ClipIcon />
+              )}
+            </button>
+          )}
+        </>
+      ) : (
+        <button
+          onClick={handleCopy}
+          style={{
+            fontFamily:    "var(--font-mono)",
+            fontSize:      "var(--text-xs)",
+            letterSpacing: "0.02em",
+            color:         copied ? "var(--accent-green)" : "var(--accent-cyan)",
+            background:    "none",
+            border:        "none",
+            cursor:        "pointer",
+            padding:       0,
+            transition:    "color 0.12s",
+          }}
+          title={address}
+        >
+          {displayText}
+        </button>
+      )}
+
+      {/* Full-address tooltip on hover (only shown when children present and not in copied state) */}
+      {children && hovered && !copied && address && (
+        <span
+          style={{
+            position:      "absolute",
+            bottom:        "100%",
+            left:          0,
+            marginBottom:  "4px",
+            background:    "var(--bg-elevated)",
+            border:        "1px solid var(--border-bright)",
+            borderRadius:  "2px",
+            padding:       "3px 8px",
+            fontFamily:    "var(--font-mono)",
+            fontSize:      "0.65rem",
+            letterSpacing: "0.02em",
+            color:         "var(--accent-cyan)",
+            whiteSpace:    "nowrap",
+            pointerEvents: "none",
+            zIndex:        50,
+          }}
+        >
+          {address}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function ClipIcon() {
   return (
     <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
       <rect x="4" y="1" width="7" height="9" rx="1" />
       <path d="M2 3.5V10a1 1 0 001 1h5" />
     </svg>
-  );
-}
-
-/**
- * CopyAddress — wraps children in a flex span with hover tracking.
- * On hover, shows a small clipboard button to the right of children.
- * Clicking copies `address` to clipboard. Shows "Copied!" tooltip for 1.5s.
- */
-export default function CopyAddress({ address, children }) {
-  const [hovered, setHovered] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  function handleCopy(e) {
-    e.stopPropagation();
-    if (!address) return;
-
-    // FIX: Support environments where navigator.clipboard is unavailable
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(address).then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      }).catch(() => {
-        // Fallback to execCommand if Clipboard API fails
-        fallbackCopy(address);
-      });
-    } else {
-      // Fallback for environments without Clipboard API
-      fallbackCopy(address);
-    }
-  }
-
-  function fallbackCopy(text) {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    try {
-      textarea.select();
-      document.execCommand('copy');
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch (err) {
-      console.error('Copy failed:', err);
-    } finally {
-      document.body.removeChild(textarea);
-    }
-  }
-
-  return (
-    <span
-      className="inline-flex items-center gap-1 relative"
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-    >
-      {children}
-      {hovered && (
-        <button
-          onClick={handleCopy}
-          title="Copy address"
-          className="text-slate-500 hover:text-slate-200 transition-colors shrink-0 relative"
-          tabIndex={-1}
-        >
-          {copied ? (
-            <>
-              <span className="text-green-400 text-xs leading-none">✓</span>
-              {/* FIX AREA 2: Show "Copied!" tooltip below the checkmark */}
-              <span className="absolute top-full left-1/2 -translate-x-1/2 mt-1 px-2 py-0.5 bg-green-900/90 text-green-300 text-xs rounded whitespace-nowrap pointer-events-none">
-                Copied!
-              </span>
-            </>
-          ) : (
-            <ClipIcon />
-          )}
-        </button>
-      )}
-    </span>
   );
 }

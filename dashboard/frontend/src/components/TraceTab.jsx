@@ -16,7 +16,7 @@ function colorLine(line) {
   if (/✅|success|complete|done/i.test(line)) return "text-green-400";
   if (/🚨|critical|high.severity/i.test(line)) return "text-red-500";
   if (/🔴|high/i.test(line)) return "text-orange-400";
-  if (/═{3,}|─{3,}/.test(line)) return "text-slate-500";
+  if (/═{3,}|─{3,}/.test(line)) return "text-slate-400";
   if (/INTELLIGENCE REPORT|BALANCE SHEET|RISK FLAGS|IDENTITY|COUNTERPARTIES/i.test(line))
     return "text-cyan-400 font-bold";
   return "text-slate-300";
@@ -251,53 +251,94 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
 
   return (
     <div className="h-full flex overflow-hidden">
-      {/* Controls */}
-      <div className="w-64 shrink-0 bg-navy-800 border-r border-navy-600 p-4 flex flex-col gap-4 overflow-y-auto">
-        <h2 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Fund Tracer</h2>
+      {/* Controls sidebar */}
+      <div style={{
+        width:         "256px",
+        flexShrink:    0,
+        background:    "var(--bg-card)",
+        borderRight:   "1px solid var(--border-normal)",
+        padding:       "16px",
+        display:       "flex",
+        flexDirection: "column",
+        gap:           "14px",
+        overflowY:     "auto",
+      }}>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", letterSpacing: "0.12em", color: "var(--text-secondary)" }}>
+          FUND TRACER
+        </div>
 
         <div>
-          <label className="block text-xs text-slate-500 mb-1">Target address</label>
+          <label style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", letterSpacing: "0.08em", display: "block", marginBottom: "5px" }}>TARGET ADDRESS</label>
           <input
             type="text"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && canRun && handleRun()}
             placeholder="0x…"
-            className="w-full bg-navy-700 border border-navy-600 text-slate-200 text-xs rounded px-3 py-2 font-mono placeholder-slate-600 focus:outline-none focus:border-cyan-700"
+            style={{
+              width:        "100%",
+              background:   "var(--bg-input)",
+              border:       "1px solid var(--border-normal)",
+              color:        "var(--text-primary)",
+              fontFamily:   "var(--font-mono)",
+              fontSize:     "var(--text-xs)",
+              borderRadius: "2px",
+              padding:      "7px 10px",
+              outline:      "none",
+              boxSizing:    "border-box",
+            }}
+            onFocus={(e) => { e.target.style.borderColor = "var(--border-bright)"; }}
+            onBlur={(e)  => { e.target.style.borderColor = "var(--border-normal)"; }}
           />
         </div>
 
         <div>
-          <label className="block text-xs text-slate-500 mb-1.5">Direction</label>
-          <div className="flex rounded overflow-hidden border border-navy-600">
+          <label style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", letterSpacing: "0.08em", display: "block", marginBottom: "5px" }}>DIRECTION</label>
+          <div style={{ display: "flex", border: "1px solid var(--border-normal)", borderRadius: "2px", overflow: "hidden" }}>
             {["forward", "backward"].map((d) => (
               <button
                 key={d}
                 onClick={() => setDirection(d)}
-                className={`flex-1 py-1.5 text-xs font-mono transition-colors ${
-                  direction === d
-                    ? "bg-cyan-800 text-cyan-100"
-                    : "bg-navy-700 text-slate-400 hover:bg-navy-600"
-                }`}
+                style={{
+                  flex:        1,
+                  padding:     "6px",
+                  fontFamily:  "var(--font-mono)",
+                  fontSize:    "0.65rem",
+                  letterSpacing: "0.06em",
+                  cursor:      "pointer",
+                  border:      "none",
+                  transition:  "all 0.12s",
+                  background:  direction === d ? "var(--accent-amber)" : "var(--bg-elevated)",
+                  color:       direction === d ? "#000" : "var(--text-secondary)",
+                  fontWeight:  direction === d ? 700 : 400,
+                }}
               >
-                {d === "forward" ? "→ Forward" : "← Backward"}
+                {d === "forward" ? "→ FWD" : "← BACK"}
               </button>
             ))}
           </div>
         </div>
 
         <div>
-          <label className="block text-xs text-slate-500 mb-1.5">Depth</label>
-          <div className="flex gap-1">
+          <label style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", letterSpacing: "0.08em", display: "block", marginBottom: "5px" }}>DEPTH</label>
+          <div style={{ display: "flex", gap: "4px" }}>
             {DEPTHS.map((d) => (
               <button
                 key={d}
                 onClick={() => setDepth(d)}
-                className={`flex-1 py-1.5 text-xs font-mono rounded transition-colors ${
-                  depth === d
-                    ? "bg-cyan-800 text-cyan-100"
-                    : "bg-navy-700 text-slate-400 hover:bg-navy-600"
-                }`}
+                style={{
+                  flex:        1,
+                  padding:     "6px",
+                  fontFamily:  "var(--font-mono)",
+                  fontSize:    "0.813rem",
+                  fontWeight:  700,
+                  cursor:      "pointer",
+                  border:      "1px solid var(--border-normal)",
+                  borderRadius: "2px",
+                  transition:  "all 0.12s",
+                  background:  depth === d ? "var(--accent-amber)" : "var(--bg-elevated)",
+                  color:       depth === d ? "#000" : "var(--text-secondary)",
+                }}
               >
                 {d}
               </button>
@@ -306,23 +347,45 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
         </div>
 
         <div>
-          <label className="block text-xs text-slate-500 mb-1">Min ETH</label>
+          <label style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", letterSpacing: "0.08em", display: "block", marginBottom: "5px" }}>MIN ETH</label>
           <input
             type="number"
             value={minEth}
             onChange={(e) => setMinEth(e.target.value)}
-            step="0.01"
-            min="0"
-            className="w-full bg-navy-700 border border-navy-600 text-slate-200 text-xs rounded px-3 py-2 font-mono"
+            step="0.01" min="0"
+            style={{
+              width:        "100%",
+              background:   "var(--bg-input)",
+              border:       "1px solid var(--border-normal)",
+              color:        "var(--text-primary)",
+              fontFamily:   "var(--font-mono)",
+              fontSize:     "var(--text-xs)",
+              borderRadius: "2px",
+              padding:      "7px 10px",
+              outline:      "none",
+              boxSizing:    "border-box",
+            }}
           />
         </div>
 
         <div>
-          <label className="block text-xs text-slate-500 mb-1">Chain</label>
+          <label style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", letterSpacing: "0.08em", display: "block", marginBottom: "5px" }}>CHAIN</label>
           <select
             value={chain}
             onChange={(e) => setChain(e.target.value)}
-            className="w-full bg-navy-700 border border-navy-600 text-slate-200 text-xs rounded px-2 py-2 font-mono"
+            style={{
+              width:        "100%",
+              background:   "var(--bg-input)",
+              border:       "1px solid var(--border-normal)",
+              color:        "var(--text-primary)",
+              fontFamily:   "var(--font-mono)",
+              fontSize:     "var(--text-xs)",
+              borderRadius: "2px",
+              padding:      "7px 10px",
+              outline:      "none",
+              boxSizing:    "border-box",
+              cursor:       "pointer",
+            }}
           >
             {CHAINS.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
@@ -331,81 +394,103 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
         <button
           onClick={handleRun}
           disabled={!canRun}
-          className={`w-full py-2 rounded text-sm font-bold transition-colors ${
-            canRun
-              ? "bg-cyan-700 hover:bg-cyan-600 text-white"
-              : "bg-navy-600 text-slate-500 cursor-not-allowed"
-          }`}
+          style={{
+            width:        "100%",
+            padding:      "9px",
+            borderRadius: "2px",
+            fontFamily:   "var(--font-mono)",
+            fontSize:     "var(--text-xs)",
+            letterSpacing: "0.1em",
+            fontWeight:   700,
+            background:   canRun ? "var(--accent-amber)" : "var(--bg-elevated)",
+            color:        canRun ? "#000" : "var(--text-dim)",
+            border:       "none",
+            cursor:       canRun ? "pointer" : "not-allowed",
+            transition:   "all 0.15s",
+          }}
+          onMouseEnter={(e) => { if (canRun) e.currentTarget.style.background = "#d4870e"; }}
+          onMouseLeave={(e) => { if (canRun) e.currentTarget.style.background = "var(--accent-amber)"; }}
         >
-          {streaming ? "Tracing…" : "Run Trace"}
+          {streaming ? "TRACING…" : "RUN TRACE"}
         </button>
 
-        {/* Cancel button — shown only while streaming */}
         {streaming && jobId && (
           <button
             onClick={handleCancel}
-            className="w-full py-1.5 rounded text-xs font-bold bg-red-900/60 hover:bg-red-800 text-red-300 border border-red-700 transition-colors"
+            style={{
+              width:        "100%",
+              padding:      "6px",
+              borderRadius: "2px",
+              fontFamily:   "var(--font-mono)",
+              fontSize:     "0.65rem",
+              letterSpacing: "0.08em",
+              fontWeight:   700,
+              background:   "rgba(229,57,53,0.08)",
+              color:        "var(--accent-red)",
+              border:       "1px solid rgba(229,57,53,0.3)",
+              cursor:       "pointer",
+            }}
           >
-            ✕ Cancel
+            ✕ CANCEL
           </button>
         )}
 
         {streamDone && streamStatus === "cancelled" && (
-          <div className="text-xs text-amber-400 bg-amber-950/30 border border-amber-800 rounded px-2 py-1.5">
-            Trace cancelled — re-run with the button above
+          <div style={{
+            fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--accent-amber)",
+            background: "rgba(232,152,32,0.06)", border: "1px solid rgba(232,152,32,0.25)",
+            borderRadius: "2px", padding: "6px 8px",
+          }}>
+            Trace cancelled — re-run above
           </div>
         )}
 
         {error && (
-          <div className="text-xs text-red-400 bg-red-950/30 border border-red-800 rounded px-2 py-1.5">
+          <div style={{
+            fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--accent-red)",
+            background: "rgba(229,57,53,0.07)", border: "1px solid rgba(229,57,53,0.3)",
+            borderRadius: "2px", padding: "6px 8px",
+          }}>
             {error}
           </div>
         )}
 
         {edges.length > 0 && (
-          <div className="bg-navy-700 rounded-lg p-3 text-xs space-y-1">
-            <div className="text-slate-400 font-bold uppercase tracking-wider mb-2">Graph Stats</div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Edges</span>
-              <span className="text-slate-200 font-mono">{edges.length}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Unique nodes</span>
-              <span className="text-slate-200 font-mono">
-                {new Set(edges.flatMap((e) => [e.from, e.to])).size}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Total ETH</span>
-              <span className="text-slate-200 font-mono">
-                {edges.reduce((s, e) => s + (parseFloat(e.weight) || 0), 0).toFixed(4)}
-              </span>
-            </div>
+          <div style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-dim)", borderRadius: "2px", padding: "10px 12px", display: "flex", flexDirection: "column", gap: "6px" }}>
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", letterSpacing: "0.12em", color: "var(--text-secondary)", marginBottom: "4px" }}>GRAPH STATS</div>
+            {[
+              { label: "Edges",        value: edges.length },
+              { label: "Unique nodes", value: new Set(edges.flatMap((e) => [e.from, e.to])).size },
+              { label: "Total ETH",    value: edges.reduce((s, e) => s + (parseFloat(e.weight) || 0), 0).toFixed(4) },
+            ].map(({ label, value }) => (
+              <div key={label} style={{ display: "flex", justifyContent: "space-between" }}>
+                <span style={{ fontFamily: "var(--font-ui)", fontSize: "0.65rem", color: "var(--text-secondary)" }}>{label}</span>
+                <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-primary)" }}>{value}</span>
+              </div>
+            ))}
           </div>
         )}
 
-        {/* NEW: Restore indicator */}
         {restoredFrom && (
-          <div className="bg-slate-950/50 border border-slate-700 rounded px-2 py-1.5 text-xs text-slate-500 flex flex-col gap-1">
-            <div className="text-slate-400">
+          <div style={{
+            background: "var(--bg-elevated)", border: "1px solid var(--border-dim)",
+            borderRadius: "2px", padding: "8px 10px", display: "flex", flexDirection: "column", gap: "6px",
+          }}>
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)" }}>
               ↻ Restored from previous session
               {restoredFrom.completedAt && (
-                <span className="text-slate-600 block text-xs mt-0.5">
+                <span style={{ display: "block", color: "var(--text-dim)", marginTop: "2px" }}>
                   {new Date(restoredFrom.completedAt).toLocaleString()}
                 </span>
               )}
             </div>
             <button
               onClick={() => {
-                localStorage.removeItem('blockchain_last_trace');
-                setRestoredFrom(null);
-                setEdges([]);
-                setTraceNodes([]);
-                setLogLines([]);
-                setStreamDone(false);
+                localStorage.removeItem("blockchain_last_trace");
+                setRestoredFrom(null); setEdges([]); setTraceNodes([]); setLogLines([]); setStreamDone(false);
                 handleRun();
               }}
-              className="text-xs text-slate-400 hover:text-slate-200 transition-colors text-left"
+              style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", letterSpacing: "0.06em", color: "var(--text-secondary)", background: "none", border: "none", cursor: "pointer", textAlign: "left", textDecoration: "underline" }}
             >
               Run new trace to replace
             </button>
@@ -416,9 +501,11 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       {/* Main content */}
       <div className="flex-1 overflow-y-auto p-6 space-y-4">
         {!streaming && !streamDone && !jobId && (
-          <div className="flex flex-col items-center justify-center h-full text-slate-600">
-            <div className="w-16 h-16 mb-4 text-slate-500"><NetworkIcon size={64} /></div>
-            <div className="text-sm">Configure parameters and run a trace.</div>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", color: "var(--text-dim)" }}>
+            <NetworkIcon size={48} />
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", letterSpacing: "0.08em", marginTop: "16px" }}>
+              Configure parameters and run a trace.
+            </div>
           </div>
         )}
 
@@ -434,30 +521,36 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
 
         {/* Toggle — right-aligned, appears only after trace completes with results */}
         {showToggle && (
-          <div className="flex justify-end">
-            <div className="inline-flex rounded overflow-hidden border border-navy-600">
-              <button
-                onClick={() => setView("graph")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border-r border-navy-600 transition-colors ${
-                  view === "graph"
-                    ? "bg-navy-700 text-slate-100"
-                    : "bg-transparent text-slate-400 hover:bg-navy-800 hover:text-slate-200"
-                }`}
-              >
-                <GraphIcon />
-                Graph
-              </button>
-              <button
-                onClick={() => setView("logs")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono transition-colors ${
-                  view === "logs"
-                    ? "bg-navy-700 text-slate-100"
-                    : "bg-transparent text-slate-400 hover:bg-navy-800 hover:text-slate-200"
-                }`}
-              >
-                <TerminalIcon />
-                Raw Logs
-              </button>
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <div style={{ display: "inline-flex", border: "1px solid var(--border-normal)", borderRadius: "2px", overflow: "hidden" }}>
+              {[
+                { id: "graph", label: "GRAPH", Icon: GraphIcon },
+                { id: "logs",  label: "LOGS",  Icon: TerminalIcon },
+              ].map(({ id, label, Icon }, idx) => (
+                <button
+                  key={id}
+                  onClick={() => setView(id)}
+                  style={{
+                    display:      "flex",
+                    alignItems:   "center",
+                    gap:          "6px",
+                    padding:      "5px 12px",
+                    fontFamily:   "var(--font-mono)",
+                    fontSize:     "0.60rem",
+                    letterSpacing: "0.1em",
+                    cursor:       "pointer",
+                    border:       "none",
+                    borderLeft:   idx > 0 ? "1px solid var(--border-normal)" : "none",
+                    transition:   "all 0.12s",
+                    background:   view === id ? "var(--accent-amber)" : "var(--bg-elevated)",
+                    color:        view === id ? "#000" : "var(--text-secondary)",
+                    fontWeight:   view === id ? 700 : 400,
+                  }}
+                >
+                  <Icon />
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
         )}
@@ -467,7 +560,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
           view === "logs" && showToggle
             ? <LogPanel lines={logLines} />
             : edgesLoading
-              ? <div className="text-slate-500 text-sm animate-pulse">Loading graph data…</div>
+              ? <div className="text-slate-400 text-sm animate-pulse">Loading graph data…</div>
               : <TraceGraph
                   edges={edges}
                   nodes={traceNodes}
@@ -568,7 +661,7 @@ function TraceTerminal({ url, active, onDone, onLines }) {
           <span className="w-3 h-3 rounded-full bg-green-500/60" />
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-2 text-xs text-slate-500">
+          <div className="flex items-center gap-2 text-xs text-slate-400">
             {!done && <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />}
             {!done ? "Running…" : (
               status === "cancelled"
@@ -615,14 +708,14 @@ function TraceTerminal({ url, active, onDone, onLines }) {
         style={{ height: "420px", background: "#060a14" }}
       >
         {lines.length === 0 && (
-          <div className="text-slate-600 animate-pulse">Waiting for output…</div>
+          <div className="text-slate-400 animate-pulse">Waiting for output…</div>
         )}
         {lines.map((line, i) => (
           <div key={i} className={`terminal-line ${colorLine(line)}`}>{line || " "}</div>
         ))}
         <div ref={bottomRef} />
       </div>
-      <div className="px-4 py-1.5 bg-navy-800 border-t border-navy-600 text-xs text-slate-600 flex justify-between">
+      <div className="px-4 py-1.5 bg-navy-800 border-t border-navy-600 text-xs text-slate-400 flex justify-between">
         <span>{lines.length} lines</span>
         {done && (
           status === "cancelled"
@@ -676,7 +769,7 @@ function LogPanel({ lines }) {
           <span className="w-3 h-3 rounded-full bg-green-500/60" />
         </div>
         <div className="flex items-center gap-2">
-          <div className="text-xs text-slate-500">Trace log</div>
+          <div className="text-xs text-slate-400">Trace log</div>
           {lines.length > 0 && (
             <button
               onClick={handleCopy}
@@ -714,14 +807,14 @@ function LogPanel({ lines }) {
         style={{ height: "536px", background: "#060a14" }}
       >
         {lines.length === 0 && (
-          <div className="text-slate-600">No log output captured.</div>
+          <div className="text-slate-400">No log output captured.</div>
         )}
         {lines.map((line, i) => (
           <div key={i} className={`terminal-line ${colorLine(line)}`}>{line || " "}</div>
         ))}
         <div ref={bottomRef} />
       </div>
-      <div className="px-4 py-1.5 bg-navy-800 border-t border-navy-600 text-xs text-slate-600">
+      <div className="px-4 py-1.5 bg-navy-800 border-t border-navy-600 text-xs text-slate-400">
         <span>{lines.length} lines</span>
       </div>
     </div>
@@ -744,60 +837,103 @@ function EdgeTable({ edges, onInvestigate }) {
     else { setSortKey(key); setSortDir(-1); }
   }
 
+  const thStyle = {
+    fontFamily:    "var(--font-mono)",
+    fontSize:      "0.60rem",
+    letterSpacing: "0.1em",
+    color:         "var(--text-secondary)",
+    padding:       "7px 10px",
+    textAlign:     "left",
+    fontWeight:    600,
+    userSelect:    "none",
+    cursor:        "pointer",
+    background:    "var(--bg-elevated)",
+    borderBottom:  "1px solid var(--border-normal)",
+  };
+
   const Th = ({ col, label }) => (
-    <th
-      onClick={() => toggleSort(col)}
-      className="px-3 py-2 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider cursor-pointer hover:text-slate-200 select-none flex items-center gap-1"
-    >
+    <th onClick={() => toggleSort(col)} style={thStyle}>
       {label}
-      {sortKey === col ? (
-        sortDir === -1 ? <ChevronDownIcon size={14} className="inline text-cyan-400" /> : <ChevronUpIcon size={14} className="inline text-cyan-400" />
-      ) : (
-        <ChevronUpIcon size={14} className="inline text-slate-700" />
-      )}
+      <span style={{ marginLeft: "3px", color: sortKey === col ? "var(--accent-amber)" : "var(--border-bright)" }}>
+        {sortKey === col ? (sortDir === -1 ? "↓" : "↑") : "↕"}
+      </span>
     </th>
   );
 
   return (
-    <div className="bg-navy-800 border border-navy-600 rounded-lg overflow-hidden">
-      <div className="px-4 py-3 border-b border-navy-600 text-xs font-bold text-slate-400 uppercase tracking-wider">
-        Edge List ({edges.length} hops)
+    <div style={{ background: "var(--bg-card)", border: "1px solid var(--border-normal)", borderRadius: "2px", overflow: "hidden" }}>
+      <div style={{
+        padding:      "8px 12px",
+        borderBottom: "1px solid var(--border-dim)",
+        fontFamily:   "var(--font-mono)",
+        fontSize:     "0.60rem",
+        letterSpacing: "0.12em",
+        color:        "var(--text-secondary)",
+      }}>
+        EDGE LIST — {edges.length} HOPS
       </div>
-      <div className="overflow-x-auto">
-        <table className="w-full">
-          <thead className="bg-navy-900">
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead>
             <tr>
-              <Th col="from" label="From" />
-              <Th col="to" label="To" />
+              <Th col="from" label="FROM" />
+              <Th col="to"   label="TO"   />
               <Th col="weight" label="ETH" />
             </tr>
           </thead>
           <tbody>
             {sorted.map((edge, i) => (
-              <tr key={i} className="border-t border-navy-700 hover:bg-navy-700/40">
-                <td className="px-3 py-2">
+              <tr
+                key={i}
+                style={{ borderBottom: "1px solid var(--border-dim)" }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(232,152,32,0.03)"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = ""; }}
+              >
+                <td style={{ padding: "7px 10px" }}>
                   <CopyAddress address={edge.from}>
                     <button
                       onClick={() => onInvestigate?.(edge.from)}
-                      className="font-mono text-xs text-slate-300 hover:text-cyan-400 hover:underline"
+                      style={{
+                        fontFamily:   "var(--font-mono)",
+                        fontSize:     "var(--text-xs)",
+                        letterSpacing: "0.02em",
+                        color:        "var(--text-secondary)",
+                        background:   "none",
+                        border:       "none",
+                        cursor:       "pointer",
+                        padding:      0,
+                      }}
+                      onMouseEnter={(e) => { e.currentTarget.style.color = "var(--accent-cyan)"; e.currentTarget.style.textDecoration = "underline"; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-secondary)"; e.currentTarget.style.textDecoration = "none"; }}
                       title={edge.from}
                     >
-                      {edge.from?.slice(0, 10)}…{edge.from?.slice(-4)}
+                      {edge.from?.slice(0, 8)}·····{edge.from?.slice(-6)}
                     </button>
                   </CopyAddress>
                 </td>
-                <td className="px-3 py-2">
+                <td style={{ padding: "7px 10px" }}>
                   <CopyAddress address={edge.to}>
                     <button
                       onClick={() => onInvestigate?.(edge.to)}
-                      className="font-mono text-xs text-slate-300 hover:text-cyan-400 hover:underline"
+                      style={{
+                        fontFamily:   "var(--font-mono)",
+                        fontSize:     "var(--text-xs)",
+                        letterSpacing: "0.02em",
+                        color:        "var(--text-secondary)",
+                        background:   "none",
+                        border:       "none",
+                        cursor:       "pointer",
+                        padding:      0,
+                      }}
+                      onMouseEnter={(e) => { e.currentTarget.style.color = "var(--accent-cyan)"; e.currentTarget.style.textDecoration = "underline"; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-secondary)"; e.currentTarget.style.textDecoration = "none"; }}
                       title={edge.to}
                     >
-                      {edge.to?.slice(0, 10)}…{edge.to?.slice(-4)}
+                      {edge.to?.slice(0, 8)}·····{edge.to?.slice(-6)}
                     </button>
                   </CopyAddress>
                 </td>
-                <td className="px-3 py-2 font-mono text-xs text-cyan-400">
+                <td style={{ padding: "7px 10px", fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--accent-cyan)", letterSpacing: "0.02em" }}>
                   {parseFloat(edge.weight).toFixed(5)}
                 </td>
               </tr>
