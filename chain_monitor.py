@@ -907,7 +907,7 @@ class TriageDispatcher:
         stderr goes to DEVNULL — worker writes errors there for cleanliness.
         """
         cmd = [
-            sys.executable, self._worker,
+            sys.executable, "-u", self._worker,
             address, alert_id, alert_type,
             self._output_dir,
             self._chain,
@@ -1456,7 +1456,7 @@ class FanInDetector(BaseDetector):
             # Skip contract creation, self-transfers, excluded, dust
             if not to_addr or not from_addr or to_addr == from_addr:
                 continue
-            if to_addr in self._exclude:
+            if to_addr in self._exclude or from_addr in self._exclude:
                 continue
             if value_eth < self._min_eth:
                 continue

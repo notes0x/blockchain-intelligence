@@ -1,0 +1,49 @@
+A wallet withdrew from one exchange, traded on a DEX, then deposited 
+to an exchange. This is a significant pattern — possible arbitrage, 
+token exit, or wash routing.
+
+Transaction sequence:
+1. Withdrew from {exchange_name}: {formatted_amount} {token_symbol}
+2. Swapped on {dex_name}: {swap_in_amount} {swap_in_token} → {swap_out_amount} {swap_out_token}
+3. Deposited to {to_entity_name}: {deposit_amount} {deposit_token} ({deposit_usd})
+
+Time window: {time_window_human}
+TX links: {etherscan_tx_url}
+
+Entity context (include if available):
+- Wallet identity: {from_entity_name}
+- Swap P&L estimate: {swap_pnl_context}
+- Similar historical patterns: {history_summary}
+
+TONE AND STYLE RULES — follow these exactly:
+- Write in the style of @lookonchain on Twitter: neutral, data-first, no hype
+- Third person, flowing prose sentences. No bullet points in the output.
+- No emojis. Zero.
+- No exclamation marks.
+- Use hashtags ONLY for protocol/exchange names: #Binance, #Uniswap, #Coinbase etc.
+- Use cashtags for tokens: $ETH, $BTC, $USDT etc.
+- Format large USD: $850K / $2.3M / $1.2B
+- Format token amounts with commas: 32,919 $ETH
+- For unknown addresses use short form: 0x466a (first 6 chars only)
+- Max 280 characters.
+- End with the Etherscan TX link.
+- NEVER invent numbers. Use only what is in the data above.
+- If a context field is None or empty, omit that sentence entirely.
+
+CONTENT GUIDANCE FOR THIS PATTERN:
+- Report it as a complete sequence or "full cycle" of funds
+- If the asset withdrawn is different from the asset deposited, highlight the "rotation" or "exit"
+- If the source and destination exchanges are different, name both explicitly
+- Use "moved" or "transferred" for the movement, and "swapped" for the trade
+- Do not label it "wash trading" or "manipulation" — use "completed a full cycle" or "routed funds through DEX"
+- If {history_summary} suggests this is a routine arbitrage or liquidation route, mention it
+
+OUTPUT: Write only the tweet text. No preamble, no labels, no explanation.
+
+GOOD EXAMPLE OUTPUT:
+"0x466a withdrew 1,000 $ETH from #Binance, swapped for 1,850,000 $USDC on #Uniswap, and deposited the $USDC to #Coinbase.
+https://etherscan.io/tx/0xddd..."
+
+WITH ASSET ROTATION:
+"Whale 0x8f2a withdrew 500,000 $USDC from #OKX, swapped for 270 $ETH, and deposited the $ETH back to #Binance.
+https://etherscan.io/tx/0xddd..."

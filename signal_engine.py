@@ -1,0 +1,298 @@
+import json
+import logging
+from typing import List, Dict, Optional, Tuple
+from datetime import datetime, timezone, timedelta
+from psycopg2.extras import RealDictCursor
+from core.database import db
+from core.models import FlowEvent, Entity, SignalEvent
+from core.config import config
+from entity_manager import EntityManager
+
+logger = logging.getLogger("signal_engine")
+
+# NEW: InfrastructureFilter — stablecoin issuers and operational treasury addresses
+# that should never appear as signal targets regardless of USD size.
+INFRASTRUCTURE_ADDRESSES = {
+    # Tether / USDT issuer & treasury ops
+    "0xc6cde7c39eb2f0f0095f41570af89efc2c1ea828",
+    "0x5754284f345afc66a98fbb0a0ae71e0f007b949",
+    "0xea6df897fc8ea83d2b81391abec672ae1cfbae1c",  # Tether addr — false signal 2026-06-08
+    # Circle / USDC issuer & treasury ops
+    "0x55fe002aeff02f77364de339a1292923a15844b8",
+    "0x8153f77678a0da73ce592d6e2e519e4eab0ae6c6",
+}
+
+class SignalEngine:
+    """
+    Scores FlowEvents and assembles tweet-ready context objects.
+    Saves qualifying signals to signal_events table.
+    """
+
+    HIGH_PRIORITY_THRESHOLD = 65  # NEW: InfrastructureFilter — enqueue at priority 10 above this
+
+    def __init__(self, db_conn=None, entity_manager=None):
+        self.db = db_conn or db
+        self.em = entity_manager or EntityManager()
+        self.weights = self._load_weights()
+
+    def _load_weights(self) -> Dict[str, int]:
+        return {
+            'known_entity_confirmed':   45,
+            'known_entity_inferred':    25,
+            'both_entities_known':      10,
+            'dormant_activation':       35,
+            'accumulation_series_3':    20,
+            'accumulation_series_5+':   35,
+            'dex_then_cex':             20,
+            'multi_hop_pattern':        15,
+            'defi_deployment':          15,
+            'usd_500k_1m':              10,
+            'usd_1m_5m':                20,
+            'usd_5m_20m':               30,
+            'usd_over_20m':             45,
+            'unknown_entity':          -20,
+            'routine_cex_to_cex':      -25,
+            'deposit_wallet_receiver': -30,
+            'low_confidence_label':    -10,
+        }
+
+    def process_flow_event(self, event: FlowEvent) -> Optional[int]:
+        """
+        Full pipeline for one FlowEvent: Score, Assemble, Save.
+        """
+        # NEW: InfrastructureFilter — skip stablecoin issuers / treasury ops
+        if event.to_address.lower() in INFRASTRUCTURE_ADDRESSES:
+            logger.info(
+                f"[SignalEngine] Skipping infrastructure address "
+                f"{event.to_address} — stablecoin issuer or operational flow"
+            )
+            return None
+
+        # 1. Resolve entities
+        from_entity = self.em.get_entity_by_address(event.from_address)
+        to_entity = self.em.get_entity_by_address(event.to_address)
+
+        # 2. Score
+        score, factors = self.score(event, from_entity, to_entity)
+        
+        # 3. If above publish threshold, save signal
+        if score >= config.publish_threshold:
+            context = self.assemble_context(event, from_entity, to_entity, score, factors)
+            
+            sql = """
+                INSERT INTO signal_events 
+                (pattern_type, score, tx_hash, block_time, from_address, to_address, 
+                 token_symbol, amount, amount_usd, from_entity_id, to_entity_id, 
+                 from_entity_name, to_entity_name, context_json)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+            """
+            with self.db.get_connection() as conn:
+                with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                    cur.execute(sql, (
+                        event.pattern_type, score, event.tx_hash, event.block_time,
+                        event.from_address, event.to_address, event.token_symbol,
+                        event.total_amount, event.total_amount_usd,
+                        from_entity.id if from_entity else None,
+                        to_entity.id if to_entity else None,
+                        context['from_entity_name'],
+                        context['to_entity_name'],
+                        json.dumps(context)
+                    ))
+                    res = dict(cur.fetchone())
+                conn.commit()
+
+            # NEW: EnrichmentQueue — enqueue receiver for Etherscan enrichment
+            try:
+                with self.db.get_connection() as eq_conn:
+                    with eq_conn.cursor() as eq_cur:
+                        eq_cur.execute(
+                            """INSERT INTO enrichment_jobs
+                               (address, status, priority, triggered_by, queued_at)
+                               VALUES (%s, 'queued', %s, 'signal_engine', NOW())
+                               ON CONFLICT DO NOTHING""",
+                            (event.to_address.lower(),
+                             10 if score >= self.HIGH_PRIORITY_THRESHOLD else 5)
+                        )
+                        eq_conn.commit()
+            except Exception as enrich_err:
+                logger.warning(
+                    f"[SignalEngine] Failed to enqueue {event.to_address} "
+                    f"for enrichment: {enrich_err}"
+                )
+
+            logger.info(f"Signal created: ID={res['id']} | Pattern={event.pattern_type} | Score={score}")
+            return res['id']
+        
+        return None
+
+    def score(self, event: FlowEvent, from_entity: Optional[Entity], to_entity: Optional[Entity]) -> Tuple[int, List[str]]:
+        score = 0
+        factors = []
+        
+        # Entity factors
+        if from_entity and from_entity.is_confirmed:
+            score += self.weights['known_entity_confirmed']
+            factors.append(f"+{self.weights['known_entity_confirmed']}: confirmed entity ({from_entity.name})")
+        elif from_entity:
+            score += self.weights['known_entity_inferred']
+            factors.append(f"+{self.weights['known_entity_inferred']}: inferred entity ({from_entity.name})")
+        else:
+            score += self.weights['unknown_entity']
+            factors.append(f"{self.weights['unknown_entity']}: unknown entity")
+            
+        if from_entity and to_entity:
+            score += self.weights['both_entities_known']
+            factors.append(f"+{self.weights['both_entities_known']}: both entities known")
+
+        # Size factors
+        usd = event.total_amount_usd
+        if usd >= 20_000_000:
+            score += self.weights['usd_over_20m']
+            factors.append(f"+{self.weights['usd_over_20m']}: amount > $20M")
+        elif usd >= 5_000_000:
+            score += self.weights['usd_5m_20m']
+            factors.append(f"+{self.weights['usd_5m_20m']}: amount > $5M")
+        elif usd >= 1_000_000:
+            score += self.weights['usd_1m_5m']
+            factors.append(f"+{self.weights['usd_1m_5m']}: amount > $1M")
+        elif usd >= 500_000:
+            score += self.weights['usd_500k_1m']
+            factors.append(f"+{self.weights['usd_500k_1m']}: amount > $500K")
+
+        # Pattern factors
+        if event.pattern_type == 'dormant_activation':
+            score += self.weights['dormant_activation']
+            factors.append(f"+{self.weights['dormant_activation']}: dormant wallet activation")
+        elif event.pattern_type == 'accumulation_series':
+            score += self.weights['accumulation_series_3']
+            factors.append(f"+{self.weights['accumulation_series_3']}: accumulation series detected")
+
+        # Penalties
+        if event.pattern_type == 'cex_to_cex':
+            score += self.weights['routine_cex_to_cex']
+            factors.append(f"{self.weights['routine_cex_to_cex']}: routine CEX-to-CEX transfer")
+            
+        if event.metadata.get('to_is_deposit_wallet'):
+            score += self.weights['deposit_wallet_receiver']
+            factors.append(f"{self.weights['deposit_wallet_receiver']}: receiver is deposit wallet")
+
+        return max(0, min(100, score)), factors
+
+    def assemble_context(self, event: FlowEvent, from_entity: Optional[Entity], to_entity: Optional[Entity], score: int, factors: List[str]) -> Dict:
+        # Resolve names
+        from_name = self._resolve_display_name(event.from_address, from_entity)
+        to_name = self._resolve_display_name(event.to_address, to_entity)
+        
+        # Position & PNL (from from_entity or to_entity depending on context)
+        # Usually from the receiver (to_addr) if they are the one accumulating
+        target_entity = to_entity or from_entity
+        position_data = None
+        if target_entity:
+            # Note: We need a price feed here. For now using last amount_usd/amount as current price.
+            price = event.total_amount_usd / event.total_amount if event.total_amount > 0 else 0
+            position_data = self.em.get_entity_position_with_pnl(target_entity.id, event.token_symbol, price)
+
+        history = self.em.get_entity_history(target_entity.id, days=30) if target_entity else []
+
+        ctx = {
+            'pattern_type': event.pattern_type,
+            'score': score,
+            'score_factors': factors,
+            'from_address_short': event.from_address[:6],
+            'to_address_short': event.to_address[:6],
+            'from_entity_name': from_name,
+            'to_entity_name': to_name,
+            'exchange_name': event.metadata.get('exchange_name', 'CEX'),
+            'token_symbol': event.token_symbol,
+            'formatted_amount': f"{event.total_amount:,.0f} ${event.token_symbol}",
+            'formatted_usd': self._format_usd(event.total_amount_usd),
+            'block_time_human': self._humanize_time(event.block_time),
+            'etherscan_tx_url': f"https://etherscan.io/tx/{event.tx_hash}",
+            
+            # Context sections
+            'position_context': self._format_pnl_context(position_data),
+            'history_summary': self._summarize_history(history, event.token_symbol),
+            'last_active_human': self._humanize_time(target_entity.last_active_at) if target_entity and hasattr(target_entity, 'last_active_at') else None
+        }
+        return ctx
+
+    def _resolve_display_name(self, address: str, entity: Optional[Entity]) -> str:
+        if entity and entity.is_confirmed:
+            return entity.name
+        if entity:
+            return f"{entity.name} (suspected)"
+        return address[:6]
+
+    def _format_usd(self, amount: float) -> str:
+        if amount >= 1_000_000_000: return f"${amount/1_000_000_000:.1f}B"
+        if amount >= 1_000_000: return f"${amount/1_000_000:.1f}M"
+        if amount >= 1_000: return f"${amount/1_000:.0f}K"
+        return f"${amount:.0f}"
+
+    def _humanize_time(self, dt: datetime) -> str:
+        if not dt: return "unknown"
+        # Relative time logic simplified
+        return dt.strftime("%B %d, %Y")
+
+    def _format_pnl_context(self, pos: Optional[Dict]) -> str:
+        if not pos or 'unrealized_pnl_usd' not in pos:
+            return ""
+        pnl = pos['unrealized_pnl_usd']
+        direction = "gain" if pnl >= 0 else "loss"
+        return f"sitting on an unrealized {direction} of {self._format_usd(abs(pnl))} ({pos['unrealized_pnl_pct']:.1f}%)"
+
+    def _summarize_history(self, history: List[Dict], symbol: str) -> str:
+        if not history: return ""
+        # Return summary of last 3 relevant txs
+        return f"Previously active with {symbol} in the last 30 days."
+
+    # NEW: Layer1Bridge
+    def _trigger_layer1_investigation(
+        self,
+        address: str,
+        entity_name: str,
+        entity_type: str = "unknown",
+        signal_event_id: int = None,
+    ) -> dict:
+        """
+        Run a Layer 1 WalletInvestigator investigation for a high-score signal
+        address and persist the results via write_investigation_to_db.
+
+        Uses core.layer1_bridge for the import — no subprocess, no os.system.
+        Lazy imports guard against circular-import risks at class definition time.
+        Fail-safe: always returns {} on any error and never raises.
+
+        Parameters
+        ----------
+        address          : wallet address to investigate
+        entity_name      : human-readable entity name for the DB record
+        entity_type      : valid entity_type value (see entity_manager.add_entity)
+        signal_event_id  : optional signal_events.id to wire to_entity_id
+        """
+        try:  # NEW: Layer1Bridge
+            from core.layer1_bridge import get_wallet_investigator  # NEW: Layer1Bridge
+            from entity_manager import write_investigation_to_db    # NEW: Layer1Bridge
+
+            WalletInvestigator = get_wallet_investigator()          # NEW: Layer1Bridge
+            inv    = WalletInvestigator()                           # NEW: Layer1Bridge
+            report = inv.investigate(address)                       # NEW: Layer1Bridge
+
+            result = write_investigation_to_db(                     # NEW: Layer1Bridge
+                report=report,                                      # NEW: Layer1Bridge
+                entity_name=entity_name,                            # NEW: Layer1Bridge
+                entity_type=entity_type,                            # NEW: Layer1Bridge
+                signal_event_id=signal_event_id,                    # NEW: Layer1Bridge
+            )                                                       # NEW: Layer1Bridge
+            logger.info(                                            # NEW: Layer1Bridge
+                f"_trigger_layer1_investigation: {address} → "      # NEW: Layer1Bridge
+                f"entity_id={result.get('entity_id')} "             # NEW: Layer1Bridge
+                f"category={result.get('category')} "               # NEW: Layer1Bridge
+                f"flags={result.get('flags_count')}"                # NEW: Layer1Bridge
+            )                                                       # NEW: Layer1Bridge
+            return result                                           # NEW: Layer1Bridge
+        except Exception as e:                                      # NEW: Layer1Bridge
+            logger.warning(                                         # NEW: Layer1Bridge
+                f"_trigger_layer1_investigation failed for {address}: {e}"  # NEW: Layer1Bridge
+            )                                                       # NEW: Layer1Bridge
+            return {}                                               # NEW: Layer1Bridge

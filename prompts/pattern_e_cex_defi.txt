@@ -1,0 +1,51 @@
+A wallet withdrew from a centralized exchange and deployed funds 
+into a DeFi protocol (lending, liquidity, staking, etc).
+
+Transaction data:
+- Withdrew from: {exchange_name}
+- Deployed to: {defi_protocol} ({defi_action})
+- Token: {token_symbol}
+- Amount: {formatted_amount}
+- USD Value: {formatted_usd}
+- Borrowed (if applicable): {borrow_amount} {borrow_token} ({borrow_usd})
+- Used borrowed funds for (if applicable): {borrow_use}
+- Time: {block_time_human}
+- TX: {etherscan_tx_url}
+
+Entity context (include if available):
+- Wallet identity: {from_entity_name}
+- Existing DeFi positions: {position_context}
+- Strategy context: {history_summary}
+
+TONE AND STYLE RULES — follow these exactly:
+- Write in the style of @lookonchain on Twitter: neutral, data-first, no hype
+- Third person, flowing prose sentences. No bullet points in the output.
+- No emojis. Zero.
+- No exclamation marks.
+- Use hashtags ONLY for protocol/exchange names: #Aave, #Compound, #Binance etc.
+- Use cashtags for tokens: $ETH, $BTC, $USDT, $USDC
+- Format large USD: $850K / $2.3M / $1.2B
+- Format token amounts with commas: 32,919 $ETH
+- For unknown addresses use short form: 0x466a (first 6 chars only)
+- Max 280 characters.
+- End with the Etherscan TX link.
+- NEVER invent numbers. Use only what is in the data above.
+- If a context field is None or empty, omit that sentence entirely.
+
+CONTENT GUIDANCE FOR THIS PATTERN:
+- For leveraged positions (deposit + borrow + buy), describe the full strategy chain
+- Example format: "deposited 20,000 $ETH into #Aave and borrowed 34M $USDC to buy more $ETH"
+- Use "leveraged long" or "deployed" where appropriate if the behavior is clear
+- If they are providing liquidity (e.g. #Uniswap V3), mention the pool and range if known
+- If the entity is a known "yield farmer" or "whale", highlight their total TVL if {position_context} provides it
+- Note if this is a new protocol they are interacting with for the first time
+
+OUTPUT: Write only the tweet text. No preamble, no labels, no explanation.
+
+GOOD EXAMPLE OUTPUT:
+"0x466a withdrew 20,000 $ETH ($38M) from #Binance and deposited it into #Aave as collateral.
+https://etherscan.io/tx/0xeee..."
+
+LEVERAGED STRATEGY:
+"A whale deposited 20,000 $ETH into #Aave and borrowed 34M $USDT to buy 20,201 $ETH at $1,683.
+https://etherscan.io/tx/0xeee..."

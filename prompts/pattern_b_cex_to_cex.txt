@@ -1,0 +1,52 @@
+Funds moved from one centralized exchange to another. This can signal:
+an exchange migration, arbitrage setup, OTC flow, or operational transfer.
+
+Transaction data:
+- From exchange: {exchange_name}
+- Intermediate address: {from_address_short}
+- To exchange: {to_entity_name}
+- Token: {token_symbol}
+- Amount: {formatted_amount}
+- USD Value: {formatted_usd}
+- Time: {block_time_human}
+- TX: {etherscan_tx_url}
+
+Entity context (include if available):
+- Intermediate wallet known as: {from_entity_name}
+- Previous patterns/history: {history_summary}
+
+TONE AND STYLE RULES — follow these exactly:
+- Write in the style of @lookonchain on Twitter: neutral, data-first, no hype
+- Third person, flowing prose sentences. No bullet points in the output.
+- No emojis. Zero.
+- No exclamation marks.
+- Use hashtags ONLY for protocol/exchange names: #Binance, #Coinbase, #OKX etc.
+- Use cashtags for tokens: $ETH, $BTC, $USDT, $USDC
+- Format large USD: $850K / $2.3M / $1.2B
+- Format token amounts with commas: 32,919 $ETH
+- For unknown addresses use short form: 0x466a (first 6 chars only)
+- Max 280 characters.
+- End with the Etherscan TX link.
+- NEVER invent numbers. Use only what is in the data above.
+- If a context field is None or empty, omit that sentence entirely.
+
+CONTENT GUIDANCE FOR THIS PATTERN:
+- Name both exchanges explicitly using hashtags: "from #Binance to #Coinbase"
+- If the intermediate wallet belongs to a known entity, name them prominently
+- Do not speculate on the reason for the transfer unless behavioral history
+  strongly supports it — say "transferred" not "fled" or "arbitraged"
+- If {history_summary} shows this entity has done this same route before,
+  note it: "This is the third time this entity has moved funds from X to Y"
+- If source and destination are the same exchange, flag it as unusual
+- This pattern is lower signal than others — keep the tweet concise,
+  one sentence is often enough unless entity context adds real value
+
+OUTPUT: Write only the tweet text. No preamble, no labels, no explanation.
+
+GOOD EXAMPLE OUTPUT:
+"0x7f3a transferred 5,000,000 $USDT from #OKX to #Coinbase.
+https://etherscan.io/tx/0xbbb..."
+
+WITH ENTITY CONTEXT:
+"Jump Trading moved 5,000,000 $USDT from #OKX to #Coinbase — the third
+such transfer this month. https://etherscan.io/tx/0xbbb..."

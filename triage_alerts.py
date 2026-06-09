@@ -97,7 +97,7 @@ except ImportError as e:
 # ─────────────────────────────────────────────────────────────────
 
 _ALERTS_CSV  = os.path.join(_SCRIPT_DIR, "alerts", "chain_monitor_alerts.csv")
-_TRIAGE_DIR  = os.path.join(_SCRIPT_DIR, "triage")
+_TRIAGE_DIR  = os.path.join(_SCRIPT_DIR, "alerts", "triage")
 _TRIAGE_LOG  = os.path.join(_TRIAGE_DIR, "triage_log.csv")
 _STATE_FILE  = os.path.join(_TRIAGE_DIR, "triage_state.json")
 

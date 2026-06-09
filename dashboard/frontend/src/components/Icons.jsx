@@ -186,3 +186,41 @@ export function InfoCircleIcon({ size = 12 }) {
     </svg>
   );
 }
+
+export function XIcon({ size = 12 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <line x1="2" y1="2" x2="10" y2="10" strokeLinecap="round" />
+      <line x1="10" y1="2" x2="2" y2="10" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function EditIcon({ size = 12 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <path d="M7.5 2l2.5 2.5-5.5 5.5H2v-2.5L7.5 2z" strokeLinejoin="round" />
+      <line x1="6" y1="3.5" x2="8.5" y2="6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function RefreshIcon({ size = 12 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <path d="M10 6A4 4 0 116 2" strokeLinecap="round" />
+      <polyline points="8.5 1.5 10.5 2.5 9.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function SignalIcon({ size = 12 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <path d="M1 9.5c1.3-1.3 3-2 5-2s3.7.7 5 2" strokeLinecap="round" />
+      <path d="M3 7.5C3.8 6.7 4.9 6.2 6 6.2s2.2.5 3 1.3" strokeLinecap="round" />
+      <path d="M5 5.5c.3-.2.6-.3 1-.3s.7.1 1 .3" strokeLinecap="round" />
+      <circle cx="6" cy="10" r="0.6" fill="currentColor" />
+    </svg>
+  );
+}

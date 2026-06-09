@@ -1427,6 +1427,130 @@ class MultiHopTracer:
                     print(f"     Status   : {status}")
         print(f"\n{'═'*60}\n")
 
+# ─────────────────────────────────────────────────────────────────
+# MEMPOOL WATCHER — Task 3                                         # NEW: MempoolWatcher
+# Subscribes to pending transactions via WebSocket and fires      # NEW: MempoolWatcher
+# alerts when a watched address appears as from/to.              # NEW: MempoolWatcher
+# ─────────────────────────────────────────────────────────────────
+
+class MempoolWatcher:  # NEW: MempoolWatcher
+    """  # NEW: MempoolWatcher
+    Monitors the Ethereum mempool via WebSocket for watched addresses.  # NEW: MempoolWatcher
+    Blocking — run in a daemon thread for concurrent use.  # NEW: MempoolWatcher
+    """  # NEW: MempoolWatcher
+
+    BACKOFF_SEQUENCE = [5, 10, 20, 40, 60]   # seconds  # NEW: MempoolWatcher
+
+    def __init__(self, wss_url: str, watchlist: list):  # NEW: MempoolWatcher
+        self._wss_url  = wss_url  # NEW: MempoolWatcher
+        self._watchset = {a.lower() for a in watchlist}  # O(1) lookup  # NEW: MempoolWatcher
+        self._running  = False  # NEW: MempoolWatcher
+        self._enricher = LabelEnricher()  # NEW: MempoolWatcher
+
+    def add_to_watchlist(self, address: str):  # NEW: MempoolWatcher
+        self._watchset.add(address.lower())  # NEW: MempoolWatcher
+
+    def remove_from_watchlist(self, address: str):  # NEW: MempoolWatcher
+        self._watchset.discard(address.lower())  # NEW: MempoolWatcher
+
+    def stop(self):  # NEW: MempoolWatcher
+        self._running = False  # NEW: MempoolWatcher
+
+    def _format_alert(self, tx: dict, matched_address: str, direction: str) -> str:  # NEW: MempoolWatcher
+        label_info = self.enricher.lookup(tx.get("to", "") or "")  # type: ignore  # NEW: MempoolWatcher
+        to_label   = label_info.get("label") or tx.get("to", "")  # NEW: MempoolWatcher
+        gas_gwei   = int(tx.get("gasPrice", 0) or 0) / 1e9  # NEW: MempoolWatcher
+        value_eth  = int(tx.get("value", 0) or 0) / 1e18  # NEW: MempoolWatcher
+        return (  # NEW: MempoolWatcher
+            f"\n[MEMPOOL ALERT] {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n"  # NEW: MempoolWatcher
+            f"  Address  : {matched_address}  (direction: {direction.upper()})\n"  # NEW: MempoolWatcher
+            f"  To       : {tx.get('to', '')}  ({to_label})\n"  # NEW: MempoolWatcher
+            f"  Value    : {value_eth:.5f} ETH\n"  # NEW: MempoolWatcher
+            f"  Gas Price: {gas_gwei:.1f} gwei\n"  # NEW: MempoolWatcher
+            f"  Tx Hash  : {tx.get('hash', '')}\n"  # NEW: MempoolWatcher
+            f"  Status   : PENDING"  # NEW: MempoolWatcher
+        )  # NEW: MempoolWatcher
+
+    @property  # NEW: MempoolWatcher
+    def enricher(self) -> LabelEnricher:  # NEW: MempoolWatcher
+        return self._enricher  # NEW: MempoolWatcher
+
+    def _handle_tx(self, w3: Web3, tx_hash: str,  # NEW: MempoolWatcher
+                   on_alert, log_file: "str | None"):  # NEW: MempoolWatcher
+        try:  # NEW: MempoolWatcher
+            tx = w3.eth.get_transaction(tx_hash)  # NEW: MempoolWatcher
+            if not tx:  # NEW: MempoolWatcher
+                return  # NEW: MempoolWatcher
+            from_addr = (tx.get("from") or "").lower()  # NEW: MempoolWatcher
+            to_addr   = (tx.get("to")   or "").lower()  # NEW: MempoolWatcher
+            matched   = None  # NEW: MempoolWatcher
+            direction = None  # NEW: MempoolWatcher
+            if from_addr in self._watchset:  # NEW: MempoolWatcher
+                matched, direction = from_addr, "from"  # NEW: MempoolWatcher
+            elif to_addr in self._watchset:  # NEW: MempoolWatcher
+                matched, direction = to_addr, "to"  # NEW: MempoolWatcher
+            if not matched:  # NEW: MempoolWatcher
+                return  # NEW: MempoolWatcher
+            alert = self._format_alert(dict(tx), matched, direction)  # NEW: MempoolWatcher
+            if on_alert:  # NEW: MempoolWatcher
+                on_alert(dict(tx), matched, direction)  # NEW: MempoolWatcher
+            else:  # NEW: MempoolWatcher
+                print(alert)  # NEW: MempoolWatcher
+            if log_file:  # NEW: MempoolWatcher
+                try:  # NEW: MempoolWatcher
+                    with open(log_file, "a") as f:  # NEW: MempoolWatcher
+                        import json as _json  # NEW: MempoolWatcher
+                        f.write(_json.dumps({  # NEW: MempoolWatcher
+                            "ts": datetime.now(timezone.utc).isoformat(),  # NEW: MempoolWatcher
+                            "matched": matched, "direction": direction,  # NEW: MempoolWatcher
+                            "tx_hash": tx_hash,  # NEW: MempoolWatcher
+                        }) + "\n")  # NEW: MempoolWatcher
+                except Exception:  # NEW: MempoolWatcher
+                    pass  # NEW: MempoolWatcher
+        except Exception:  # NEW: MempoolWatcher
+            pass  # NEW: MempoolWatcher
+
+    def start(self, on_alert=None, log_file: str = None):  # NEW: MempoolWatcher
+        """  # NEW: MempoolWatcher
+        Blocking subscription loop. Reconnects with exponential backoff.  # NEW: MempoolWatcher
+        Run in a daemon thread: threading.Thread(target=watcher.start, daemon=True).start()  # NEW: MempoolWatcher
+        """  # NEW: MempoolWatcher
+        self._running  = True  # NEW: MempoolWatcher
+        attempt        = 0  # NEW: MempoolWatcher
+        print(f"[MempoolWatcher] Starting on {self._wss_url[:40]}... "  # NEW: MempoolWatcher
+              f"({len(self._watchset)} addresses)")  # NEW: MempoolWatcher
+
+        while self._running:  # NEW: MempoolWatcher
+            try:  # NEW: MempoolWatcher
+                w3 = Web3(Web3.WebsocketProvider(  # NEW: MempoolWatcher
+                    self._wss_url, websocket_timeout=60  # NEW: MempoolWatcher
+                ))  # NEW: MempoolWatcher
+                if not w3.is_connected():  # NEW: MempoolWatcher
+                    raise ConnectionError("WebSocket did not connect")  # NEW: MempoolWatcher
+
+                print("[MempoolWatcher] Connected. Subscribing to pending txs...")  # NEW: MempoolWatcher
+                attempt = 0  # reset on successful connect  # NEW: MempoolWatcher
+
+                sub = w3.eth.filter("pending")  # NEW: MempoolWatcher
+                while self._running:  # NEW: MempoolWatcher
+                    for tx_hash in sub.get_new_entries():  # NEW: MempoolWatcher
+                        if not self._running:  # NEW: MempoolWatcher
+                            break  # NEW: MempoolWatcher
+                        self._handle_tx(w3, tx_hash.hex() if hasattr(tx_hash, "hex") else tx_hash,  # NEW: MempoolWatcher
+                                        on_alert, log_file)  # NEW: MempoolWatcher
+                    time.sleep(0.1)  # NEW: MempoolWatcher
+
+            except Exception as e:  # NEW: MempoolWatcher
+                if not self._running:  # NEW: MempoolWatcher
+                    break  # NEW: MempoolWatcher
+                wait = self.BACKOFF_SEQUENCE[min(attempt, len(self.BACKOFF_SEQUENCE) - 1)]  # NEW: MempoolWatcher
+                print(f"[MempoolWatcher] Connection error (attempt {attempt + 1}): {e}")  # NEW: MempoolWatcher
+                print(f"[MempoolWatcher] Reconnecting in {wait}s...")  # NEW: MempoolWatcher
+                time.sleep(wait)  # NEW: MempoolWatcher
+                attempt += 1  # NEW: MempoolWatcher
+
+        print("[MempoolWatcher] Stopped.")  # NEW: MempoolWatcher
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("Usage: python multi_hop_tracer.py <address> [forward|backward] [depth] [min_eth] [chain]")

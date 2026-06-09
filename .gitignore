@@ -8,3 +8,11 @@ checkpoint_*.csv
 
 # Investigation folders
 0x*/
+
+# Generated / runtime — never commit
+__pycache__/
+*.pyc
+*.pyo
+logs/
+_cache/
+venv/

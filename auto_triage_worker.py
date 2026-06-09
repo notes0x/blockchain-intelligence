@@ -34,6 +34,7 @@ import sys
 import csv
 import json
 import time
+import random
 import fcntl
 import traceback
 from datetime import datetime, timezone
@@ -115,13 +116,28 @@ def main():
         print(f"[auto_triage_worker] Import error: {e}", file=sys.stderr)
         sys.exit(1)
 
-    try:
-        inv    = WalletInvestigator(chain=chain)
-        report = inv.investigate(address)
-    except Exception as e:
-        print(f"[auto_triage_worker] Investigation failed for {address}: {e}",
-              file=sys.stderr)
-        sys.exit(1)
+    MAX_RETRIES = 3
+    report = None
+    for attempt in range(MAX_RETRIES):
+        try:
+            inv    = WalletInvestigator(chain=chain)
+            report = inv.investigate(address)
+            break
+        except Exception as e:
+            if attempt == MAX_RETRIES - 1:
+                print(
+                    f"[auto_triage_worker] Investigation failed after "
+                    f"{MAX_RETRIES} attempts: {e}",
+                    file=sys.stderr
+                )
+                sys.exit(1)
+            wait = (2 ** attempt) + random.uniform(0, 1)
+            print(
+                f"[auto_triage_worker] Attempt {attempt + 1} failed: {e}. "
+                f"Retrying in {wait:.1f}s...",
+                file=sys.stderr
+            )
+            time.sleep(wait)
 
     completed_at  = datetime.now(timezone.utc)
     duration_secs = (completed_at - started_at).total_seconds()
@@ -167,8 +183,15 @@ def main():
 
     flag_rules   = " | ".join(f.get("rule", "") for f in flags if f.get("rule"))
     high_flags   = [f for f in flags if f.get("severity") in ("HIGH", "CRITICAL")]
-    eth_in       = volume.get("eth_in",           0.0)
-    eth_out      = volume.get("eth_out",          0.0)
+
+    # BUGFIX: Include both normal and internal ETH flows to prevent negative eth_retained
+    eth_in_normal    = volume.get("eth_in",            0.0)
+    eth_in_internal  = volume.get("internal_eth_in",   0.0)
+    eth_out_normal   = volume.get("eth_out",           0.0)
+    eth_out_internal = volume.get("internal_eth_out",  0.0)
+
+    eth_in_total     = eth_in_normal + eth_in_internal
+    eth_out_total    = eth_out_normal + eth_out_internal
     total_out    = (bs.get("to_known_cex", 0) + bs.get("to_known_defi", 0) +
                     bs.get("to_known_bridge", 0) + bs.get("to_known_mixer", 0) +
                     bs.get("to_unknown", 0))
@@ -189,9 +212,9 @@ def main():
         "balance_eth":         round(bs.get("current_balance", 0.0), 5),
         "nonce":               identity.get("nonce", ""),
         "wallet_age_days":     volume.get("active_days", ""),
-        "eth_in":              round(eth_in, 5),
-        "eth_out":             round(eth_out, 5),
-        "eth_retained":        round(eth_in - eth_out, 5),
+        "eth_in":              round(eth_in_total, 5),
+        "eth_out":             round(eth_out_total, 5),
+        "eth_retained":        round(eth_in_total - eth_out_total, 5),
         "to_known_mixer":      round(bs.get("to_known_mixer", 0.0), 5),
         "to_unknown":          round(unknown_out, 5),
         "unknown_ratio_pct":   round(unknown_pct, 1),

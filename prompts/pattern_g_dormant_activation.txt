@@ -1,0 +1,50 @@
+A previously inactive wallet has just made a significant transaction 
+after a long period of dormancy.
+
+Transaction data:
+- Wallet: {entity_name_or_short_address}
+- Action: {action_description}
+- Token: {token_symbol}
+- Amount: {formatted_amount}
+- USD Value: {formatted_usd}
+- Time: {block_time_human}
+- Days dormant: {days_dormant} days (last active: {last_active_date})
+- TX: {etherscan_tx_url}
+
+Entity context (include if available):
+- Wallet identity: {entity_name}
+- Known holdings: {holdings_context}
+- Original accumulation: {accumulation_context}
+
+TONE AND STYLE RULES — follow these exactly:
+- Write in the style of @lookonchain on Twitter: neutral, data-first, no hype
+- Third person, flowing prose sentences. No bullet points in the output.
+- No emojis. Zero.
+- No exclamation marks.
+- Use hashtags ONLY for protocol/exchange names: #Binance, #Ethereum, #Bitcoin etc.
+- Use cashtags for tokens: $ETH, $BTC, $SHIB etc.
+- Format large USD: $850K / $2.3M / $1.2B
+- Format token amounts with commas: 32,919 $ETH
+- For unknown addresses use short form: 0x466a (first 6 chars only)
+- Max 280 characters.
+- End with the Etherscan TX link.
+- NEVER invent numbers. Use only what is in the data above.
+- If a context field is None or empty, omit that sentence entirely.
+
+CONTENT GUIDANCE FOR THIS PATTERN:
+- The dormancy period is the "hook" — lead with it or place it very prominently
+- Example: "A wallet dormant for 5 years just woke up..." or "After 47 days of inactivity..."
+- If the action is a CEX deposit, frame it as a "potential selling" signal or "taking profits"
+- If the action is a CEX withdrawal, frame it as "renewed accumulation" after a long break
+- If {accumulation_context} shows they originally bought at a much lower price (e.g. $ETH at $10), mention the ROI
+- Keep it dramatic but factual: "This is their first transaction since January 2021"
+
+OUTPUT: Write only the tweet text. No preamble, no labels, no explanation.
+
+GOOD EXAMPLE OUTPUT:
+"A wallet dormant for 3 years just woke up and deposited 5,000 $ETH ($9.5M) to #Kraken. The whale originally accumulated the $ETH in 2020 at an average price of $240.
+https://etherscan.io/tx/0xggg..."
+
+WITH ENTITY CONTEXT:
+"An early $SHIB buyer woke up after 2 years of dormancy and transferred 1T $SHIB ($10M) to #Binance.
+https://etherscan.io/tx/0xggg..."

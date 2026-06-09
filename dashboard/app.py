@@ -36,6 +36,34 @@ try:
 except Exception:
     _KNOWN_LABELS = {}
 
+# Layer 2 imports — add project root to path
+_L2_ROOT = os.path.dirname(PROJECT_ROOT) if 'dashboard' in PROJECT_ROOT else PROJECT_ROOT
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+try:
+    # Ensure .env is loaded for core modules regardless of CWD
+    from dotenv import load_dotenv as _load_dotenv
+    _load_dotenv(os.path.join(PROJECT_ROOT, '.env'), override=False)
+except Exception:
+    pass
+
+try:
+    from core.database import db as l2_db
+    from core.config import config as l2_config
+    # entity_manager sets up a FileHandler(config.log_file) at module level.
+    # If app.py runs from dashboard/, the relative path resolves incorrectly.
+    # Fix it to absolute before any downstream import touches it.
+    if not os.path.isabs(l2_config.log_file):
+        l2_config.log_file = os.path.join(PROJECT_ROOT, l2_config.log_file)
+    os.makedirs(os.path.dirname(l2_config.log_file), exist_ok=True)
+    from tweet_generator import TweetGenerator
+    from signal_engine import SignalEvent
+    L2_AVAILABLE = True
+except Exception as _l2_err:
+    L2_AVAILABLE = False
+    print(f"[app.py] Layer 2 not available: {_l2_err}")
+
 
 def get_node_type(address: str) -> str:
     info = _KNOWN_LABELS.get(address.lower(), {})
@@ -519,6 +547,184 @@ def api_status():
         "alerts_exists": os.path.exists(ALERTS_CSV),
         "triage_exists": os.path.exists(TRIAGE_LOG),
     })
+
+
+# ── Layer 2 — signal endpoints ──────────────────────────────────────
+
+@app.get("/api/signals")
+def api_signals():
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+    try:
+        status_filter = request.args.get("status", "")
+        min_score     = request.args.get("min_score", "")
+        exchange_filter = request.args.get("exchange", "")
+
+        sql = """
+            SELECT
+                se.id,
+                se.pattern_type,
+                se.severity,
+                se.score,
+                se.tx_hash,
+                se.block_time,
+                se.from_address,
+                se.to_address,
+                se.token_symbol,
+                se.amount,
+                se.amount_usd,
+                se.from_entity_name,
+                se.to_entity_name,
+                se.tweet_status,
+                se.tweet_draft,
+                se.created_at,
+                se.context_json,
+                COALESCE(a.best_label, se.to_address) AS receiver_label,
+                a.is_cex_wallet,
+                e.name AS from_entity_name_full,
+                e.confidence AS from_entity_confidence
+            FROM signal_events se
+            LEFT JOIN addresses a ON se.to_address = a.address
+            LEFT JOIN entities e ON se.from_entity_id = e.id
+            WHERE se.tweet_status NOT IN ('ignored', 'published')
+            ORDER BY se.score DESC, se.created_at DESC
+            LIMIT 200
+        """
+        rows = l2_db.fetch_all(sql)
+
+        result = []
+        for row in rows:
+            r = dict(row)
+            # Parse context_json if stored as a string
+            if isinstance(r.get('context_json'), str):
+                try:
+                    r['context_json'] = json.loads(r['context_json'])
+                except Exception:
+                    r['context_json'] = {}
+            # Serialize datetime objects
+            for key in ('block_time', 'created_at'):
+                if r.get(key) and hasattr(r[key], 'isoformat'):
+                    r[key] = r[key].isoformat()
+            # Round amount_usd
+            if r.get('amount_usd') is not None:
+                try:
+                    r['amount_usd'] = round(float(r['amount_usd']), 2)
+                except Exception:
+                    pass
+            # Apply optional query param filters
+            if status_filter and r.get('tweet_status') != status_filter:
+                continue
+            if min_score:
+                try:
+                    if (r.get('score') or 0) < int(min_score):
+                        continue
+                except Exception:
+                    pass
+            if exchange_filter:
+                entity_name = (
+                    r.get('from_entity_name_full') or r.get('from_entity_name') or ''
+                ).lower()
+                if exchange_filter.lower() not in entity_name:
+                    continue
+            result.append(r)
+
+        return jsonify(result)
+    except Exception as e:
+        app.logger.error(f"[api_signals] {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.post("/api/signals/<int:signal_id>/generate")
+def api_signals_generate(signal_id: int):
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+    try:
+        row = l2_db.fetch_one(
+            "SELECT * FROM signal_events WHERE id = %s", (signal_id,)
+        )
+        if not row:
+            return jsonify({"error": f"Signal {signal_id} not found"}), 404
+
+        row = dict(row)
+
+        # Return existing draft without calling the API again
+        if row.get('tweet_status') in ('drafted', 'approved') and row.get('tweet_draft'):
+            return jsonify({
+                "signal_id": signal_id,
+                "tweet_draft": row['tweet_draft'],
+                "status": row['tweet_status'],
+            })
+
+        # Ensure context_json is a dict, not a string
+        if isinstance(row.get('context_json'), str):
+            try:
+                row['context_json'] = json.loads(row['context_json'])
+            except Exception:
+                row['context_json'] = {}
+
+        # Build SignalEvent using only fields the dataclass accepts
+        se_fields = set(SignalEvent.__dataclass_fields__.keys())
+        signal_event = SignalEvent(**{k: v for k, v in row.items() if k in se_fields})
+
+        app.logger.info(f"[api_signals_generate] Calling Claude API for signal {signal_id}")
+
+        generator = TweetGenerator()
+        # Fix prompt_dir to absolute path (app may run from dashboard/ subdir)
+        if not generator.prompts:
+            generator.prompt_dir = os.path.join(PROJECT_ROOT, "prompts")
+            generator.prompts = generator._load_prompts()
+
+        draft = generator.generate(signal_event)
+
+        if not draft:
+            # generator.generate() may still have saved the draft; check DB
+            updated = l2_db.fetch_one(
+                "SELECT tweet_draft, tweet_status FROM signal_events WHERE id = %s",
+                (signal_id,),
+            )
+            if updated and updated.get('tweet_draft'):
+                return jsonify({
+                    "signal_id": signal_id,
+                    "tweet_draft": updated['tweet_draft'],
+                    "status": updated.get('tweet_status') or 'drafted',
+                })
+            return jsonify({"error": "Tweet generation returned no draft"}), 500
+
+        # generator.generate() saves to DB, but double-check
+        check = l2_db.fetch_one(
+            "SELECT tweet_draft FROM signal_events WHERE id = %s", (signal_id,)
+        )
+        if not check or not check.get('tweet_draft'):
+            l2_db.execute(
+                "UPDATE signal_events SET tweet_draft = %s, tweet_status = 'drafted',"
+                " updated_at = NOW() WHERE id = %s",
+                (draft, signal_id),
+            )
+
+        return jsonify({
+            "signal_id": signal_id,
+            "tweet_draft": draft,
+            "status": "drafted",
+        })
+    except Exception as e:
+        app.logger.error(f"[api_signals_generate] signal {signal_id}: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.post("/api/signals/<int:signal_id>/ignore")
+def api_signals_ignore(signal_id: int):
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+    try:
+        l2_db.execute(
+            "UPDATE signal_events SET tweet_status = 'ignored', updated_at = NOW()"
+            " WHERE id = %s",
+            (signal_id,),
+        )
+        return jsonify({"signal_id": signal_id, "status": "ignored"})
+    except Exception as e:
+        app.logger.error(f"[api_signals_ignore] signal {signal_id}: {e}")
+        return jsonify({"error": str(e)}), 500
 
 
 # ── Serve built React app ────────────────────────────────────────────

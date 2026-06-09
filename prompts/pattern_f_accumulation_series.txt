@@ -1,0 +1,50 @@
+A wallet has repeatedly withdrawn from centralized exchanges over a 
+short time window, indicating a systematic accumulation strategy.
+
+Series data:
+- Entity: {from_entity_name}
+- Token: {token_symbol}
+- Number of withdrawals: {series_count} times in {series_window_days} days
+- Total accumulated: {series_total_formatted} {token_symbol} ({series_total_usd})
+- Most recent withdrawal: {formatted_amount} ({formatted_usd}) from {exchange_name}
+- Average entry price: {avg_entry_price} (if calculable)
+- First withdrawal: {series_start_human}
+- TX (latest): {etherscan_tx_url}
+
+Entity context:
+- Total known holdings: {total_holdings_formatted} {token_symbol}
+- Unrealized P&L: {pnl_context}
+- Historical context: {history_summary}
+
+TONE AND STYLE RULES — follow these exactly:
+- Write in the style of @lookonchain on Twitter: neutral, data-first, no hype
+- Third person, flowing prose sentences. No bullet points in the output.
+- No emojis. Zero.
+- No exclamation marks.
+- Use hashtags ONLY for protocol/exchange names: #Binance, #OKX, #Coinbase etc.
+- Use cashtags for tokens: $ETH, $BTC, $LINK, $PEPE etc.
+- Format large USD: $850K / $2.3M / $1.2B
+- Format token amounts with commas: 32,919 $ETH
+- For unknown addresses use short form: 0x466a (first 6 chars only)
+- Max 280 characters.
+- End with the Etherscan TX link.
+- NEVER invent numbers. Use only what is in the data above.
+- If a context field is None or empty, omit that sentence entirely.
+
+CONTENT GUIDANCE FOR THIS PATTERN:
+- This is a high-signal pattern — lead with the cumulative "big picture"
+- Example lead: "Whale 0x6436 has withdrawn 50,000 $ETH ($95M) from exchanges in the last 7 days"
+- Mention the frequency: "withdrawing for the 5th time this week"
+- If P&L data exists, highlight if they are "averaging up" or "buying the dip"
+- If the entity is famous (e.g. Justin Sun, Cumberland), put their name in the first 5 words
+- Combine the latest action with the total holdings to show the scale of the position
+
+OUTPUT: Write only the tweet text. No preamble, no labels, no explanation.
+
+GOOD EXAMPLE OUTPUT:
+"Whale 0x6436 has withdrawn 32,919 $ETH ($58M) from #Binance in the last 24 hours. The whale now holds a total of 142,000 $ETH ($269M).
+https://etherscan.io/tx/0xfff..."
+
+WITH ENTITY CONTEXT:
+"Cumberland has withdrawn 5,000,000 $USDC from #Coinbase to accumulate $LINK. They have moved a total of 25M $USDC to exchanges for $LINK buys this week.
+https://etherscan.io/tx/0xfff..."

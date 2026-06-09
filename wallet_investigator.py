@@ -293,12 +293,14 @@ KNOWN_LABELS = {
     # ── Railgun (ZK privacy protocol — Tornado Cash alternative) ─  # NEW: Feature1
     "0xfa7093cdd9ee6932b4eb2c9e1cde7ce00b1fa4b9": {"label": "Railgun Smart Wallet",        "category": "mixer"},  # NEW: Feature1
     "0x0355b7b8cb128fa5692729ab3aaa199c1753f726": {"label": "Railgun RelayAdapt",           "category": "mixer"},  # NEW: Feature1
+    "0x76e8c2e4e3470940c74902f15814c2361730076e": {"label": "Railgun Deployer",             "category": "mixer"},  # NEW: Feature1
 
     # ── Aztec Connect (ZK rollup — deprecated 2024) ───────────────  # NEW: Feature1
     "0xff1f2b4adb9df6fc8eafecdcbf96a2b351680455": {"label": "Aztec Connect RollupProcessor", "category": "mixer"},  # NEW: Feature1
 
     # ── Umbra Protocol (stealth address payments) ─────────────────  # NEW: Feature1
     "0xfb2dc580eed955b528407b4d36ffafe3da685401": {"label": "Umbra Stealth Payment",        "category": "mixer"},  # NEW: Feature1
+    "0x1ba6131349f28d88e04439c18d35f7935f11116f": {"label": "Umbra Stealth Key Registry",    "category": "mixer"},  # NEW: Feature1
 
     # ── Privacy Pools (Vitalik-endorsed ZK privacy) ───────────────  # NEW: Feature1
     "0x6818809eefce719e480a7526d76bd3e561526b46": {"label": "Privacy Pools Entrypoint",    "category": "mixer"},  # NEW: Feature1
@@ -318,6 +320,13 @@ KNOWN_LABELS = {
     "0xb25750fa55b302c9a3997f64d24c0b14afdd3165": {"label": "Sigma.win Fee Collector", "category": "high_risk"},
     "0x9baf69e38c079a911d9d6d606213247ab34e92ae": {"label": "Known Phishing Cluster", "category": "high_risk"},
 
+    # ── Privacy Protocols (Task 1) ──────────────────────────────────
+    "0xfa7093cdd9ee6932b4eb2c9e1cde7ce00b1fa4b9": {"label": "Railgun Proxy",                "category": "mixer"},
+    "0x0355b7b8cb128fa5692729ab3aaa199c1753f726": {"label": "Railgun Relay Adapt",           "category": "mixer"},
+    "0xff1f2b4adb9df6fc8eafecdcbf96a2b351680455": {"label": "Aztec Connect RollupProcessor", "category": "mixer"},
+    "0xfb2dc580eed955b528407b4d36ffafe3da685401": {"label": "Umbra Router",                 "category": "mixer"},
+    "0x1ba6131349f28d88e04439c18d35f7935f11116f": {"label": "Umbra Stealth Key Registry",    "category": "mixer"},
+    "0xf241d57c6debae225c0f2e6ea1529373c9a9c9fb": {"label": "Privacy Pools: deposit contract", "category": "mixer"},
 }
 
 KNOWN_SELECTORS = {
@@ -1239,67 +1248,67 @@ class GraphBuilder:
             ascending=False
         )
 
-    @staticmethod  # NEW: Feature6
-    def export_graph(  # NEW: Feature6
-        G: nx.DiGraph,  # NEW: Feature6
-        output_dir: str,  # NEW: Feature6
-        filename_stem: str,  # NEW: Feature6
-        formats: list = None,  # NEW: Feature6  default: ["gexf", "graphml"]
-        hops_df: "pd.DataFrame" = None,  # NEW: Feature6  merges eth_in/out/classification
-    ) -> list:  # NEW: Feature6  returns list of written file paths
-        """  # NEW: Feature6
-        Export a NetworkX DiGraph to GEXF and/or GraphML with full node  # NEW: Feature6
-        attribution for Gephi, Maltego, or i2 Analyst's Notebook.  # NEW: Feature6
-        """  # NEW: Feature6
-        if formats is None:  # NEW: Feature6
-            formats = ["gexf", "graphml"]  # NEW: Feature6
+    @staticmethod  # NEW: GraphExport
+    def export_graph(  # NEW: GraphExport
+        G: nx.DiGraph,  # NEW: GraphExport
+        output_dir: str,  # NEW: GraphExport
+        filename_stem: str,  # NEW: GraphExport
+        formats: list = None,  # NEW: GraphExport  default: ["gexf", "graphml"]
+        hops_df: "pd.DataFrame" = None,  # NEW: GraphExport  merges eth_in/out/classification
+    ) -> list:  # NEW: GraphExport  returns list of written file paths
+        """  # NEW: GraphExport
+        Export a NetworkX DiGraph to GEXF and/or GraphML with full node  # NEW: GraphExport
+        attribution for Gephi, Maltego, or i2 Analyst's Notebook.  # NEW: GraphExport
+        """  # NEW: GraphExport
+        if formats is None:  # NEW: GraphExport
+            formats = ["gexf", "graphml"]  # NEW: GraphExport
 
-        if G.number_of_nodes() == 0:  # NEW: Feature6
-            return []  # NEW: Feature6
+        if G.number_of_nodes() == 0:  # NEW: GraphExport
+            return []  # NEW: GraphExport
 
-        try:  # NEW: Feature6
-            os.makedirs(output_dir, exist_ok=True)  # NEW: Feature6
+        try:  # NEW: GraphExport
+            os.makedirs(output_dir, exist_ok=True)  # NEW: GraphExport
 
-            # Embed hop-level attributes onto graph nodes if hops_df provided  # NEW: Feature6
-            if hops_df is not None and not hops_df.empty:  # NEW: Feature6
-                hop_map = hops_df.set_index("address").to_dict(orient="index")  # NEW: Feature6
-                for node in G.nodes():  # NEW: Feature6
-                    hop = hop_map.get(node.lower(), {})  # NEW: Feature6
-                    G.nodes[node]["eth_in"]         = float(hop.get("eth_in", 0.0))  # NEW: Feature6
-                    G.nodes[node]["eth_out"]        = float(hop.get("eth_out", 0.0))  # NEW: Feature6
-                    G.nodes[node]["classification"] = str(hop.get("classification", ""))  # NEW: Feature6
-                    G.nodes[node]["cluster_id"]     = int(hop.get("cluster_id", -1))  # NEW: Feature6
+            # Embed hop-level attributes onto graph nodes if hops_df provided  # NEW: GraphExport
+            if hops_df is not None and not hops_df.empty:  # NEW: GraphExport
+                hop_map = hops_df.set_index("address").to_dict(orient="index")  # NEW: GraphExport
+                for node in G.nodes():  # NEW: GraphExport
+                    hop = hop_map.get(node.lower(), {})  # NEW: GraphExport
+                    G.nodes[node]["eth_in"]         = float(hop.get("eth_in", 0.0))  # NEW: GraphExport
+                    G.nodes[node]["eth_out"]        = float(hop.get("eth_out", 0.0))  # NEW: GraphExport
+                    G.nodes[node]["classification"] = str(hop.get("classification", ""))  # NEW: GraphExport
+                    G.nodes[node]["cluster_id"]     = int(hop.get("cluster_id", -1))  # NEW: GraphExport
 
-            # Ensure all nodes have base attributes (defaults for missing fields)  # NEW: Feature6
-            for node in G.nodes():  # NEW: Feature6
-                nd = G.nodes[node]  # NEW: Feature6
-                nd.setdefault("label",          "")  # NEW: Feature6
-                nd.setdefault("classification", "")  # NEW: Feature6
-                nd.setdefault("eth_in",         0.0)  # NEW: Feature6
-                nd.setdefault("eth_out",        0.0)  # NEW: Feature6
-                nd.setdefault("is_cex",         False)  # NEW: Feature6
-                nd.setdefault("is_mixer",       False)  # NEW: Feature6
-                nd.setdefault("is_sanctioned",  False)  # NEW: Feature6
-                nd.setdefault("cluster_id",     -1)  # NEW: Feature6
+            # Ensure all nodes have base attributes (defaults for missing fields)  # NEW: GraphExport
+            for node in G.nodes():  # NEW: GraphExport
+                nd = G.nodes[node]  # NEW: GraphExport
+                nd.setdefault("label",          "")  # NEW: GraphExport
+                nd.setdefault("classification", "")  # NEW: GraphExport
+                nd.setdefault("eth_in",         0.0)  # NEW: GraphExport
+                nd.setdefault("eth_out",        0.0)  # NEW: GraphExport
+                nd.setdefault("is_cex",         False)  # NEW: GraphExport
+                nd.setdefault("is_mixer",       False)  # NEW: GraphExport
+                nd.setdefault("is_sanctioned",  False)  # NEW: GraphExport
+                nd.setdefault("cluster_id",     -1)  # NEW: GraphExport
 
-            written = []  # NEW: Feature6
-            for fmt in formats:  # NEW: Feature6
-                path = os.path.join(output_dir, f"{filename_stem}.{fmt}")  # NEW: Feature6
-                if fmt == "gexf":  # NEW: Feature6
-                    nx.write_gexf(G, path)  # NEW: Feature6
-                elif fmt == "graphml":  # NEW: Feature6
-                    nx.write_graphml(G, path)  # NEW: Feature6
-                else:  # NEW: Feature6
-                    print(f"  [!!] Unknown graph format '{fmt}' — skipping")  # NEW: Feature6
-                    continue  # NEW: Feature6
-                written.append(path)  # NEW: Feature6
-                print(f"  [+] Graph exported ({fmt.upper()}): {path}")  # NEW: Feature6
+            written = []  # NEW: GraphExport
+            for fmt in formats:  # NEW: GraphExport
+                path = os.path.join(output_dir, f"{filename_stem}.{fmt}")  # NEW: GraphExport
+                if fmt == "gexf":  # NEW: GraphExport
+                    nx.write_gexf(G, path)  # NEW: GraphExport
+                elif fmt == "graphml":  # NEW: GraphExport
+                    nx.write_graphml(G, path)  # NEW: GraphExport
+                else:  # NEW: GraphExport
+                    print(f"  [!!] Unknown graph format '{fmt}' — skipping")  # NEW: GraphExport
+                    continue  # NEW: GraphExport
+                written.append(path)  # NEW: GraphExport
+                print(f"  [+] Graph exported ({fmt.upper()}): {path}")  # NEW: GraphExport
 
-            return written  # NEW: Feature6
+            return written  # NEW: GraphExport
 
-        except Exception as e:  # NEW: Feature6
-            print(f"  [!!] Graph export failed: {e} — skipping")  # NEW: Feature6
-            return []  # NEW: Feature6
+        except Exception as e:  # NEW: GraphExport
+            print(f"  [!!] Graph export failed: {e} — skipping")  # NEW: GraphExport
+            return []  # NEW: GraphExport
 
 
 # ─────────────────────────────────────────────────────────────────

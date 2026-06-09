@@ -1,12 +1,14 @@
 import { useState, useEffect, useCallback } from "react";
 import MonitorTab from "./components/MonitorTab.jsx";
 import TriageTab from "./components/TriageTab.jsx";
+import SignalsTab from "./components/SignalsTab.jsx";
 import InvestigateTab from "./components/InvestigateTab.jsx";
 import TraceTab from "./components/TraceTab.jsx";
 
 const TABS = [
   { id: "monitor",     label: "Monitor",     icon: "⚡" },
   { id: "triage",      label: "Triage",      icon: "📋" },
+  { id: "signals",     label: "Signals",     icon: "📡" },
   { id: "investigate", label: "Investigate",  icon: "🔍" },
   { id: "trace",       label: "Trace",        icon: "🕸" },
 ];
@@ -101,6 +103,11 @@ export default function App() {
         )}
         {activeTab === "triage" && (
           <TriageTab onInvestigate={(addr) => navigateTo("investigate", addr)} />
+        )}
+        {activeTab === "signals" && (
+          <SignalsTab
+            onInvestigate={(addr) => navigateTo("investigate", addr)}
+          />
         )}
         {activeTab === "investigate" && (
           <InvestigateTab
