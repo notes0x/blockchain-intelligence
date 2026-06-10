@@ -579,6 +579,11 @@ def api_signals():
                 se.tweet_draft,
                 se.created_at,
                 se.context_json,
+                -- NEW: CexDeposit — direction indicator for the frontend
+                CASE
+                    WHEN se.pattern_type = 'cex_deposit' THEN 'deposit'
+                    ELSE 'withdrawal'
+                END AS flow_direction,
                 COALESCE(a.best_label, se.to_address) AS receiver_label,
                 a.is_cex_wallet,
                 e.name AS from_entity_name_full,
@@ -639,16 +644,35 @@ def api_signals_generate(signal_id: int):
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
     try:
+        data = request.get_json(silent=True) or {}
+        analyst_notes = (data.get('analyst_notes') or '').strip()
+
         row = l2_db.fetch_one(
             "SELECT * FROM signal_events WHERE id = %s", (signal_id,)
         )
         if not row:
             return jsonify({"error": f"Signal {signal_id} not found"}), 404
 
+        if analyst_notes:
+            # Merge notes into context_json so the generator (and later reads)
+            # see them. COALESCE guards the NULL || jsonb = NULL trap.
+            l2_db.execute(
+                "UPDATE signal_events"
+                " SET context_json = COALESCE(context_json, '{}'::jsonb) || %s::jsonb,"
+                "     updated_at = NOW()"
+                " WHERE id = %s",
+                (json.dumps({"analyst_notes": analyst_notes}), signal_id),
+            )
+            # Re-fetch so SignalEvent gets the updated context_json
+            row = l2_db.fetch_one(
+                "SELECT * FROM signal_events WHERE id = %s", (signal_id,)
+            )
+
         row = dict(row)
 
-        # Return existing draft without calling the API again
-        if row.get('tweet_status') in ('drafted', 'approved') and row.get('tweet_draft'):
+        # Return existing draft without calling the API again — unless the
+        # analyst supplied notes, which means they want a fresh generation.
+        if not analyst_notes and row.get('tweet_status') in ('drafted', 'approved') and row.get('tweet_draft'):
             return jsonify({
                 "signal_id": signal_id,
                 "tweet_draft": row['tweet_draft'],
@@ -724,6 +748,126 @@ def api_signals_ignore(signal_id: int):
         return jsonify({"signal_id": signal_id, "status": "ignored"})
     except Exception as e:
         app.logger.error(f"[api_signals_ignore] signal {signal_id}: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+# NEW: RelatedAddressExpansion
+@app.get("/api/signals/wallet/<address>")
+def api_signals_wallet(address: str):
+    """All signals where the address appears as from_address or to_address,
+    last 30 days, newest first."""
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+    try:
+        sql = """
+            SELECT
+                se.id, se.pattern_type, se.score, se.block_time,
+                se.from_address, se.to_address, se.from_entity_name,
+                se.token_symbol, se.amount_usd, se.tweet_status,
+                se.tx_hash, se.created_at,
+                COALESCE(a.best_label, se.to_address) AS receiver_label,
+                a.address_type
+            FROM signal_events se
+            LEFT JOIN addresses a ON se.to_address = a.address
+            WHERE (
+                LOWER(se.from_address) = LOWER(%s)
+                OR LOWER(se.to_address) = LOWER(%s)
+            )
+              AND se.tweet_status != 'ignored'
+              AND se.created_at >= NOW() - INTERVAL '30 days'
+            ORDER BY se.created_at DESC
+            LIMIT 50
+        """
+        rows = l2_db.fetch_all(sql, (address, address))
+        result = []
+        for row in rows:
+            r = dict(row)
+            for key in ('block_time', 'created_at'):
+                if r.get(key) and hasattr(r[key], 'isoformat'):
+                    r[key] = r[key].isoformat()
+            if r.get('amount_usd') is not None:
+                try:
+                    r['amount_usd'] = round(float(r['amount_usd']), 2)
+                except Exception:
+                    pass
+            result.append(r)
+        return jsonify(result)
+    except Exception as e:
+        app.logger.error(f"[api_signals_wallet] {address}: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+# NEW: RelatedAddressExpansion
+@app.get("/api/signals/wallet/<address>/lifecycle")
+def api_signals_wallet_lifecycle(address: str):
+    """Structured lifecycle for a wallet: withdrawals received, deposits
+    made, net flow, and exchange interaction count over the last 30 days."""
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+    try:
+        sql = """
+            SELECT
+                se.id, se.pattern_type, se.score, se.block_time,
+                se.from_address, se.to_address,
+                se.from_entity_name, se.to_entity_name,
+                se.token_symbol, se.amount_usd, se.tweet_status,
+                se.tx_hash, se.created_at
+            FROM signal_events se
+            WHERE (
+                LOWER(se.from_address) = LOWER(%s)
+                OR LOWER(se.to_address) = LOWER(%s)
+            )
+              AND se.tweet_status != 'ignored'
+              AND se.created_at >= NOW() - INTERVAL '30 days'
+            ORDER BY se.created_at DESC
+        """
+        rows = l2_db.fetch_all(sql, (address, address))
+
+        addr_lower = address.lower()
+        withdrawals, deposits = [], []
+        exchanges = set()
+        timestamps = []
+
+        for row in rows:
+            r = dict(row)
+            for key in ('block_time', 'created_at'):
+                if r.get(key) and hasattr(r[key], 'isoformat'):
+                    r[key] = r[key].isoformat()
+            if r.get('amount_usd') is not None:
+                try:
+                    r['amount_usd'] = round(float(r['amount_usd']), 2)
+                except Exception:
+                    pass
+            ts = r.get('block_time') or r.get('created_at')
+            if ts:
+                timestamps.append(ts)
+
+            if r.get('pattern_type') == 'cex_deposit' and (r.get('from_address') or '').lower() == addr_lower:
+                deposits.append(r)
+                if r.get('to_entity_name'):
+                    exchanges.add(r['to_entity_name'])
+            elif (r.get('to_address') or '').lower() == addr_lower:
+                withdrawals.append(r)
+                if r.get('from_entity_name'):
+                    exchanges.add(r['from_entity_name'])
+
+        total_withdrawn = sum(w.get('amount_usd') or 0 for w in withdrawals)
+        total_deposited = sum(d.get('amount_usd') or 0 for d in deposits)
+
+        return jsonify({
+            "address": addr_lower,
+            "withdrawals": withdrawals,
+            "deposits": deposits,
+            "on_chain": [],  # future: DeFi/swap activity
+            "total_withdrawn_usd": round(total_withdrawn, 2),
+            "total_deposited_usd": round(total_deposited, 2),
+            "net_flow_usd": round(total_withdrawn - total_deposited, 2),
+            "first_seen": min(timestamps) if timestamps else None,
+            "last_seen": max(timestamps) if timestamps else None,
+            "exchange_count": len(exchanges),
+        })
+    except Exception as e:
+        app.logger.error(f"[api_signals_wallet_lifecycle] {address}: {e}")
         return jsonify({"error": str(e)}), 500
 
 

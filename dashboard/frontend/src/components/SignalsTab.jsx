@@ -14,7 +14,13 @@ const PATTERN_LABELS = {
   cex_defi:             "CEX → DeFi",
   accumulation_series:  "Accumulation",
   dormant_activation:   "Dormant Act.",
+  cex_deposit:          "CEX Deposit",
 };
+
+// The wallet of interest: receivers for withdrawals, senders for deposits.
+function walletOf(signal) {
+  return signal.pattern_type === "cex_deposit" ? signal.from_address : signal.to_address;
+}
 
 function humanPattern(p) {
   return PATTERN_LABELS[p] || (p || "").replace(/_/g, " ");
@@ -110,6 +116,34 @@ function ExchangeBadge({ name }) {
       marginRight:    "6px",
     }}>
       {b.label}
+    </span>
+  );
+}
+
+// ── Flow direction badge ──────────────────────────────────────────────
+
+function DirectionBadge({ direction }) {
+  const isDeposit = direction === "deposit";
+  return (
+    <span
+      title={isDeposit ? "Deposit — into exchange" : "Withdrawal — out of exchange"}
+      style={{
+        display:        "inline-flex",
+        alignItems:     "center",
+        justifyContent: "center",
+        width:          "16px",
+        height:         "16px",
+        borderRadius:   "2px",
+        fontFamily:     "var(--font-mono)",
+        fontSize:       "0.7rem",
+        fontWeight:     700,
+        flexShrink:     0,
+        color:          isDeposit ? "var(--accent-amber)" : "var(--accent-green)",
+        background:     isDeposit ? "rgba(232,152,32,0.1)"  : "rgba(52,199,89,0.1)",
+        border:         `1px solid ${isDeposit ? "rgba(232,152,32,0.3)" : "rgba(52,199,89,0.3)"}`,
+      }}
+    >
+      {isDeposit ? "→" : "←"}
     </span>
   );
 }
@@ -222,6 +256,25 @@ function FilterBar({ filters, setFilter, signals, onRefresh, loading }) {
             key={val}
             className={`filter-chip ${filters.status === val ? "filter-chip-active" : ""}`}
             onClick={() => setFilter("status", val)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div style={{ width: "1px", height: "16px", background: "var(--border-dim)" }} />
+
+      {/* Direction chips */}
+      <div style={{ display: "flex", gap: "2px" }}>
+        {[
+          { label: "ALL",         val: "all"        },
+          { label: "WITHDRAWALS", val: "withdrawal" },
+          { label: "DEPOSITS",    val: "deposit"    },
+        ].map(({ label, val }) => (
+          <button
+            key={val}
+            className={`filter-chip ${filters.direction === val ? "filter-chip-active" : ""}`}
+            onClick={() => setFilter("direction", val)}
           >
             {label}
           </button>
@@ -481,7 +534,7 @@ function AggregateStats({ signals }) {
 
 // ── Signal detail (right panel, row selected) ─────────────────────────
 
-function SignalDetail({ signal, onInvestigate, onGenerate, generating }) {
+function SignalDetail({ signal, onInvestigate, onGenerate, generating, showNotes, notes, onNotesChange, onGenerateWithNotes, onSkipNotes, lifecycle }) {
   const [copiedTweet, setCopiedTweet] = useState(false);
   const [revealText, setRevealText]   = useState("");
   const [revealing, setRevealing]     = useState(false);
@@ -534,7 +587,12 @@ function SignalDetail({ signal, onInvestigate, onGenerate, generating }) {
     </div>
   );
 
-  const exchangeName = signal.from_entity_name_full || signal.from_entity_name || "Unknown Exchange";
+  const isDeposit = signal.pattern_type === "cex_deposit" || signal.flow_direction === "deposit";
+  const ctxJson = typeof signal.context_json === "object" && signal.context_json ? signal.context_json : {};
+  // For deposits the exchange is on the TO side; withdrawal path unchanged
+  const exchangeName = isDeposit
+    ? (signal.to_entity_name || signal.receiver_label || "Unknown Exchange")
+    : (signal.from_entity_name_full || signal.from_entity_name || "Unknown Exchange");
   const receiverLabel = signal.receiver_label;
   const isKnown = receiverLabel && !/^0x[0-9a-fA-F]{40}$/i.test(receiverLabel);
 
@@ -571,37 +629,74 @@ function SignalDetail({ signal, onInvestigate, onGenerate, generating }) {
         )}
       </div>
 
+      {/* Cycle detected banner — deposit completing a withdrawal→deposit cycle */}
+      {isDeposit && ctxJson.cycle_detected && (
+        <div style={{
+          fontFamily:   "var(--font-mono)",
+          fontSize:     "var(--text-xs)",
+          color:        "var(--accent-amber)",
+          background:   "rgba(232,152,32,0.08)",
+          border:       "1px solid rgba(232,152,32,0.3)",
+          borderRadius: "2px",
+          padding:      "8px 10px",
+          lineHeight:   1.6,
+        }}>
+          ⟳ Lifecycle cycle detected — this wallet previously withdrew from{" "}
+          {ctxJson.prior_exchange || "an exchange"}
+          {ctxJson.days_between != null ? ` ${ctxJson.days_between} days ago` : ""}
+        </div>
+      )}
+
       {/* Addresses */}
       <div>
         <SectionLabel text="Addresses" />
         <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", letterSpacing: "0.05em", color: "var(--text-dim)", width: "40px" }}>FROM</span>
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.85rem", color: "var(--text-primary)", letterSpacing: "0.01em" }}>
-              {exchangeName}
-            </span>
-          </div>
-          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", letterSpacing: "0.05em", color: "var(--text-dim)", width: "40px" }}>TO</span>
-            <div style={{ "--accent-cyan": "#60A5FA" }}>
-              <CopyAddress address={signal.to_address} showFull />
-            </div>
-          </div>
-          {isKnown && (
-            <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-              <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", letterSpacing: "0.05em", color: "var(--text-dim)", width: "40px" }}>LABEL</span>
-              <span style={{
-                fontFamily:  "var(--font-mono)",
-                fontSize:    "var(--text-xs)",
-                color:       "var(--accent-amber)",
-                background:  "rgba(232,152,32,0.08)",
-                border:      "1px solid rgba(232,152,32,0.25)",
-                borderRadius: "2px",
-                padding:     "1px 6px",
-              }}>
-                {receiverLabel}
-              </span>
-            </div>
+          {isDeposit ? (
+            <>
+              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.6rem", letterSpacing: "0.05em", color: "var(--text-dim)", width: "110px", flexShrink: 0 }}>DEPOSITING WALLET</span>
+                <div style={{ "--accent-cyan": "#60A5FA" }}>
+                  <CopyAddress address={signal.from_address} showFull />
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.6rem", letterSpacing: "0.05em", color: "var(--text-dim)", width: "110px", flexShrink: 0 }}>DESTINATION EXCHANGE</span>
+                <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.85rem", color: "var(--text-primary)", letterSpacing: "0.01em" }}>
+                  {exchangeName}
+                </span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", letterSpacing: "0.05em", color: "var(--text-dim)", width: "40px" }}>FROM</span>
+                <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.85rem", color: "var(--text-primary)", letterSpacing: "0.01em" }}>
+                  {exchangeName}
+                </span>
+              </div>
+              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", letterSpacing: "0.05em", color: "var(--text-dim)", width: "40px" }}>TO</span>
+                <div style={{ "--accent-cyan": "#60A5FA" }}>
+                  <CopyAddress address={signal.to_address} showFull />
+                </div>
+              </div>
+              {isKnown && (
+                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                  <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", letterSpacing: "0.05em", color: "var(--text-dim)", width: "40px" }}>LABEL</span>
+                  <span style={{
+                    fontFamily:  "var(--font-mono)",
+                    fontSize:    "var(--text-xs)",
+                    color:       "var(--accent-amber)",
+                    background:  "rgba(232,152,32,0.08)",
+                    border:      "1px solid rgba(232,152,32,0.25)",
+                    borderRadius: "2px",
+                    padding:     "1px 6px",
+                  }}>
+                    {receiverLabel}
+                  </span>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -713,6 +808,97 @@ function SignalDetail({ signal, onInvestigate, onGenerate, generating }) {
         </button>
       </div>
 
+      {/* Analyst notes input — shown after first Generate click */}
+      {showNotes && (
+        <div>
+          <div style={{
+            fontFamily:    "var(--font-mono)",
+            fontSize:      "0.65rem",
+            letterSpacing: "0.1em",
+            color:         "var(--text-secondary)",
+            textTransform: "uppercase",
+            marginBottom:  "4px",
+          }}>
+            ANALYST NOTES (OPTIONAL)
+          </div>
+          <div style={{
+            fontFamily:   "var(--font-ui)",
+            fontSize:     "var(--text-xs)",
+            color:        "var(--text-dim)",
+            marginBottom: "8px",
+            lineHeight:   1.5,
+          }}>
+            Add anything you know about this wallet or transaction that the
+            system cannot detect automatically.
+          </div>
+          <textarea
+            value={notes}
+            onChange={(e) => onNotesChange(e.target.value)}
+            placeholder={isDeposit
+              ? "e.g. This wallet previously withdrew from Binance. Likely profit-taking after DeFi position. Connected to Jump Trading cluster."
+              : "e.g. This is a Kraken deposit address. The wallet previously received $50M from Coinbase last week. Receiver linked to Jump Trading cluster."}
+            rows={3}
+            style={{
+              width:        "100%",
+              boxSizing:    "border-box",
+              background:   "var(--bg-card)",
+              color:        "var(--text-primary)",
+              fontFamily:   "var(--font-mono)",
+              fontSize:     "var(--text-xs)",
+              lineHeight:   1.6,
+              border:       "1px solid var(--border-normal)",
+              borderRadius: "2px",
+              padding:      "8px 10px",
+              resize:       "vertical",
+              outline:      "none",
+              transition:   "border-color 0.12s",
+            }}
+            onFocus={(e) => { e.currentTarget.style.borderColor = "var(--accent-blue)"; }}
+            onBlur={(e) => { e.currentTarget.style.borderColor = "var(--border-normal)"; }}
+          />
+          <div style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
+            <button
+              onClick={onGenerateWithNotes}
+              disabled={generating}
+              style={{
+                flex:          1,
+                fontFamily:    "var(--font-mono)",
+                fontSize:      "var(--text-xs)",
+                letterSpacing: "0.08em",
+                fontWeight:    700,
+                background:    "var(--accent-blue)",
+                color:         "#fff",
+                border:        "none",
+                borderRadius:  "2px",
+                padding:       "8px 0",
+                cursor:        generating ? "not-allowed" : "pointer",
+                opacity:       generating ? 0.6 : 1,
+              }}
+            >
+              GENERATE TWEET
+            </button>
+            <button
+              onClick={onSkipNotes}
+              disabled={generating}
+              style={{
+                fontFamily:    "var(--font-mono)",
+                fontSize:      "var(--text-xs)",
+                letterSpacing: "0.06em",
+                color:         "var(--text-secondary)",
+                background:    "none",
+                border:        "1px solid var(--border-normal)",
+                borderRadius:  "2px",
+                padding:       "8px 14px",
+                cursor:        generating ? "not-allowed" : "pointer",
+                opacity:       generating ? 0.6 : 1,
+              }}
+            >
+              SKIP NOTES
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Generation error */}
       {signal._generateError && (
         <div style={{
@@ -732,6 +918,20 @@ function SignalDetail({ signal, onInvestigate, onGenerate, generating }) {
       {showDraft && (
         <div>
           <SectionLabel text="Tweet draft" />
+          {typeof signal.context_json === "object" && signal.context_json?.analyst_notes && (
+            <div
+              title={signal.context_json.analyst_notes}
+              style={{
+                fontFamily:   "var(--font-mono)",
+                fontSize:     "var(--text-xs)",
+                color:        "var(--accent-amber)",
+                marginBottom: "6px",
+                cursor:       "help",
+              }}
+            >
+              ✓ Analyst notes included in generation
+            </div>
+          )}
           <div style={{
             background:    "var(--bg-card)",
             border:        "1px solid var(--border-normal)",
@@ -781,20 +981,240 @@ function SignalDetail({ signal, onInvestigate, onGenerate, generating }) {
           </div>
         </div>
       )}
+
+      {/* Wallet lifecycle — bottom of the detail panel */}
+      <WalletLifecycle lifecycle={lifecycle} />
+    </div>
+  );
+}
+
+// ── Related activity (inside expanded drawer) ─────────────────────────
+
+function RelatedActivity({ wallet, related, loading, onSelectSignal }) {
+  const [showAll, setShowAll] = useState(false);
+
+  const walletLower = (wallet || "").toLowerCase();
+  const items = related || [];
+  const visible = showAll ? items : items.slice(0, 10);
+  const hiddenCount = items.length - visible.length;
+
+  function directionFor(rel) {
+    if ((rel.to_address || "").toLowerCase() === walletLower) {
+      // this wallet received funds = withdrawal from exchange
+      return { arrow: "← IN", color: "var(--accent-green)" };
+    }
+    // this wallet sent funds = deposit to exchange
+    return { arrow: "→ OUT", color: "var(--accent-amber)" };
+  }
+
+  function exchangeFor(rel) {
+    if (rel.pattern_type === "cex_deposit") {
+      const lbl = rel.receiver_label;
+      if (lbl && !/^0x[0-9a-fA-F]{40}$/i.test(lbl)) return lbl;
+      return "Exchange";
+    }
+    return rel.from_entity_name || "Unknown";
+  }
+
+  return (
+    <div style={{ marginTop: "12px" }}>
+      <div style={{
+        display:       "flex",
+        alignItems:    "center",
+        gap:           "8px",
+        fontFamily:    "var(--font-mono)",
+        fontSize:      "0.65rem",
+        letterSpacing: "0.1em",
+        color:         "var(--text-secondary)",
+        textTransform: "uppercase",
+        marginBottom:  "6px",
+        paddingBottom: "4px",
+        borderBottom:  "1px solid var(--border-dim)",
+      }}>
+        RELATED ACTIVITY
+        {!loading && (
+          <span style={{
+            fontFamily:   "var(--font-mono)",
+            fontSize:     "0.58rem",
+            color:        "var(--accent-amber)",
+            background:   "rgba(232,152,32,0.1)",
+            border:       "1px solid rgba(232,152,32,0.3)",
+            borderRadius: "2px",
+            padding:      "0 5px",
+          }}>
+            {items.length}
+          </span>
+        )}
+      </div>
+
+      {loading && (
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)" }}>
+          Fetching related activity...
+        </div>
+      )}
+
+      {!loading && items.length === 0 && (
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)" }}>
+          No other activity found for this wallet in the last 30 days
+        </div>
+      )}
+
+      {!loading && items.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+          {visible.map((rel) => {
+            const dir = directionFor(rel);
+            const exName = (exchangeFor(rel) || "").replace(/\.(com|io|exchange)$/i, "").slice(0, 14);
+            return (
+              <div
+                key={rel.id}
+                onClick={(e) => { e.stopPropagation(); onSelectSignal?.(rel.id); }}
+                className="intel-row"
+                style={{
+                  display:    "flex",
+                  alignItems: "center",
+                  gap:        "10px",
+                  fontFamily: "var(--font-mono)",
+                  fontSize:   "var(--text-xs)",
+                  padding:    "3px 6px",
+                  cursor:     "pointer",
+                  borderRadius: "2px",
+                }}
+              >
+                <span style={{
+                  fontSize:      "0.58rem",
+                  letterSpacing: "0.06em",
+                  color:         "var(--text-secondary)",
+                  border:        "1px solid var(--border-normal)",
+                  borderRadius:  "2px",
+                  padding:       "0 5px",
+                  textTransform: "uppercase",
+                  flexShrink:    0,
+                  width:         "108px",
+                  overflow:      "hidden",
+                  textOverflow:  "ellipsis",
+                  whiteSpace:    "nowrap",
+                  textAlign:     "center",
+                }}>
+                  {humanPattern(rel.pattern_type)}
+                </span>
+                <span style={{ color: "var(--text-primary)", width: "100px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flexShrink: 0 }}>
+                  {exName}
+                </span>
+                <span style={{ color: dir.color, width: "52px", flexShrink: 0, letterSpacing: "0.04em" }}>
+                  {dir.arrow}
+                </span>
+                <span style={{ color: "#FFFFFF", fontWeight: 600 }}>
+                  {formatUSD(rel.amount_usd)}
+                </span>
+                <span style={{ color: "var(--text-secondary)" }}>
+                  {rel.token_symbol}
+                </span>
+                <span style={{ color: "var(--text-dim)", marginLeft: "auto" }}>
+                  {relativeTime(rel.block_time || rel.created_at)}
+                </span>
+              </div>
+            );
+          })}
+          {hiddenCount > 0 && (
+            <button
+              onClick={(e) => { e.stopPropagation(); setShowAll(true); }}
+              style={{
+                fontFamily:   "var(--font-mono)",
+                fontSize:     "var(--text-xs)",
+                color:        "var(--accent-blue)",
+                background:   "none",
+                border:       "none",
+                cursor:       "pointer",
+                textAlign:    "left",
+                padding:      "3px 6px",
+              }}
+            >
+              + {hiddenCount} more — View all
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Wallet lifecycle summary (right detail panel) ─────────────────────
+
+function WalletLifecycle({ lifecycle }) {
+  if (!lifecycle) return null;
+
+  const withdrawn  = lifecycle.total_withdrawn_usd || 0;
+  const deposited  = lifecycle.total_deposited_usd || 0;
+  const netFlow    = lifecycle.net_flow_usd ?? (withdrawn - deposited);
+
+  const wdExchanges = new Set(
+    (lifecycle.withdrawals || []).map((w) => w.from_entity_name).filter(Boolean)
+  ).size;
+  const depExchanges = new Set(
+    (lifecycle.deposits || []).map((d) => d.to_entity_name).filter(Boolean)
+  ).size;
+
+  let verdict, verdictColor;
+  if (withdrawn > deposited * 1.2)      { verdict = "Accumulating";  verdictColor = "var(--accent-green)"; }
+  else if (deposited > withdrawn * 1.2) { verdict = "Distributing";  verdictColor = "var(--accent-amber)"; }
+  else                                  { verdict = "Neutral";       verdictColor = "var(--text-secondary)"; }
+
+  const rowStyle = {
+    display:    "flex",
+    alignItems: "baseline",
+    gap:        "8px",
+    fontFamily: "var(--font-mono)",
+    fontSize:   "var(--text-xs)",
+  };
+  const labelStyle = { color: "var(--text-dim)", width: "92px", flexShrink: 0 };
+
+  return (
+    <div>
+      <div style={{
+        fontFamily:    "var(--font-mono)",
+        fontSize:      "0.65rem",
+        letterSpacing: "0.1em",
+        color:         "var(--text-secondary)",
+        textTransform: "uppercase",
+        marginBottom:  "8px",
+        paddingBottom: "4px",
+        borderBottom:  "1px solid var(--border-dim)",
+      }}>
+        Wallet lifecycle (last 30 days)
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+        <div style={rowStyle}>
+          <span style={labelStyle}>← Withdrawn</span>
+          <span style={{ color: "var(--text-primary)" }}>
+            {formatUSD(withdrawn)} total from {wdExchanges} exchange{wdExchanges !== 1 ? "s" : ""}
+          </span>
+        </div>
+        <div style={rowStyle}>
+          <span style={labelStyle}>→ Deposited</span>
+          <span style={{ color: "var(--text-primary)" }}>
+            {formatUSD(deposited)} total to {depExchanges} exchange{depExchanges !== 1 ? "s" : ""}
+          </span>
+        </div>
+        <div style={rowStyle}>
+          <span style={labelStyle}>Net flow</span>
+          <span style={{ color: "#FFFFFF", fontWeight: 600 }}>{formatUSD(netFlow)}</span>
+          <span style={{ color: verdictColor, letterSpacing: "0.04em" }}>{verdict}</span>
+        </div>
+      </div>
     </div>
   );
 }
 
 // ── Inline expanded drawer ────────────────────────────────────────────
 
-function InlineDrawer({ signal, onInvestigate, onGenerate, generating, colCount }) {
+function InlineDrawer({ signal, onInvestigate, onGenerate, generating, colCount, related, loadingRelated, onSelectSignal }) {
   const showDraft = (signal.tweet_status === "drafted" || signal.tweet_status === "approved") && signal.tweet_draft;
 
   return (
     <tr style={{ background: "var(--bg-elevated)" }}>
       <td colSpan={colCount} style={{ padding: 0, borderBottom: "1px solid var(--border-normal)" }}>
+        <div style={{ padding: "12px 16px", display: "flex", flexDirection: "column" }}>
         <div style={{
-          padding:  "12px 16px",
           display:  "flex",
           gap:      "24px",
           flexWrap: "wrap",
@@ -857,8 +1277,18 @@ function InlineDrawer({ signal, onInvestigate, onGenerate, generating, colCount 
             </div>
           )}
 
-          {/* Actions */}
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginLeft: "auto" }}>
+        </div>
+
+        {/* Related activity — below tx details, above action buttons */}
+        <RelatedActivity
+          wallet={walletOf(signal)}
+          related={related}
+          loading={loadingRelated}
+          onSelectSignal={onSelectSignal}
+        />
+
+        {/* Actions */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "8px", marginTop: "12px" }}>
             <button
               onClick={(e) => { e.stopPropagation(); onGenerate(signal); }}
               disabled={generating}
@@ -900,7 +1330,7 @@ function InlineDrawer({ signal, onInvestigate, onGenerate, generating, colCount 
             >
               INVESTIGATE →
             </button>
-          </div>
+        </div>
         </div>
       </td>
     </tr>
@@ -917,7 +1347,12 @@ export default function SignalsTab({ onInvestigate }) {
   const [selectedId, setSelectedId]     = useState(null);
   const [expandedId, setExpandedId]     = useState(null);
   const [fadingIds, setFadingIds]       = useState(new Set());
-  const [filters, setFilters]           = useState({ minScore: 65, status: "pending", exchange: "" });
+  const [filters, setFilters]           = useState({ minScore: 65, status: "pending", exchange: "", direction: "all" });
+  const [notesById, setNotesById]       = useState({});   // analyst notes text, keyed by signal id
+  const [showNotesId, setShowNotesId]   = useState(null); // which signal's notes box is expanded
+  const [relatedById, setRelatedById]         = useState({});   // related signals array, keyed by signal id
+  const [loadingRelatedId, setLoadingRelatedId] = useState(null); // which signal is loading related activity
+  const [lifecycleByWallet, setLifecycleByWallet] = useState({}); // lifecycle payloads, keyed by wallet address
 
   const buildURL = useCallback((f) => {
     const p = new URLSearchParams();
@@ -947,29 +1382,99 @@ export default function SignalsTab({ onInvestigate }) {
     return () => clearInterval(id);
   }, [fetchSignals]);
 
+  // Fetch related activity + wallet lifecycle when a row is selected
+  useEffect(() => {
+    if (!selectedId) return;
+    const sig = signals.find((s) => s.id === selectedId);
+    if (!sig) return;
+    const wallet = walletOf(sig);
+    if (!wallet) return;
+
+    if (!relatedById[sig.id]) {
+      setLoadingRelatedId(sig.id);
+      fetch(`/api/signals/wallet/${wallet}`)
+        .then((r) => (r.ok ? r.json() : []))
+        .then((data) => {
+          const list = Array.isArray(data) ? data.filter((d) => d.id !== sig.id) : [];
+          setRelatedById((prev) => ({ ...prev, [sig.id]: list }));
+        })
+        .catch(() => setRelatedById((prev) => ({ ...prev, [sig.id]: [] })))
+        .finally(() => setLoadingRelatedId((cur) => (cur === sig.id ? null : cur)));
+    }
+
+    if (!lifecycleByWallet[wallet]) {
+      fetch(`/api/signals/wallet/${wallet}/lifecycle`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data && !data.error) {
+            setLifecycleByWallet((prev) => ({ ...prev, [wallet]: data }));
+          }
+        })
+        .catch(() => {});
+    }
+  }, [selectedId, signals, relatedById, lifecycleByWallet]);
+
+  // Clicking a related-activity item selects that signal in the table
+  const handleSelectRelated = useCallback((id) => {
+    setSelectedId(id);
+    setExpandedId(id);
+  }, []);
+
   function setFilter(key, val) {
     setFilters((prev) => ({ ...prev, [key]: val }));
   }
 
-  async function handleGenerate(signal) {
+  async function doGenerate(signal, notes) {
     setGeneratingId(signal.id);
     setSignals((prev) => prev.map((s) => s.id === signal.id ? { ...s, _generateError: null } : s));
     try {
-      const res  = await fetch(`/api/signals/${signal.id}/generate`, { method: "POST" });
+      const res = await fetch(`/api/signals/${signal.id}/generate`, {
+        method:  "POST",
+        headers: { "Content-Type": "application/json" },
+        body:    JSON.stringify({ analyst_notes: notes || "" }),
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Generation failed");
       setSignals((prev) => prev.map((s) =>
         s.id === signal.id
-          ? { ...s, tweet_draft: data.tweet_draft, tweet_status: "drafted", _generateError: null }
+          ? {
+              ...s,
+              tweet_draft:  data.tweet_draft,
+              tweet_status: "drafted",
+              _generateError: null,
+              // Mirror the server-side context_json merge so the
+              // "notes included" indicator shows without a refetch.
+              ...(notes
+                ? { context_json: { ...(typeof s.context_json === "object" && s.context_json ? s.context_json : {}), analyst_notes: notes } }
+                : {}),
+            }
           : s
       ));
       setSelectedId(signal.id);
       setExpandedId(signal.id);
+      setShowNotesId(null); // collapse notes box on success (text stays in notesById)
     } catch (e) {
       setSignals((prev) => prev.map((s) => s.id === signal.id ? { ...s, _generateError: e.message } : s));
     } finally {
       setGeneratingId(null);
     }
+  }
+
+  function handleGenerate(signal) {
+    if (showNotesId !== signal.id) {
+      // First click: expand the notes box (select the row so the
+      // right-panel detail showing the box is visible), don't generate yet.
+      setShowNotesId(signal.id);
+      setSelectedId(signal.id);
+      setExpandedId(signal.id);
+      return;
+    }
+    doGenerate(signal, notesById[signal.id] || "");
+  }
+
+  function handleSkipNotes(signal) {
+    setShowNotesId(null);
+    doGenerate(signal, "");
   }
 
   async function handleIgnore(signal) {
@@ -998,13 +1503,21 @@ export default function SignalsTab({ onInvestigate }) {
     }
   }
 
+  // Direction filter is applied client-side on the fetched set
+  const visibleSignals = useMemo(() => {
+    if (filters.direction === "all") return signals;
+    return signals.filter(
+      (s) => (s.flow_direction || "withdrawal") === filters.direction
+    );
+  }, [signals, filters.direction]);
+
   const receiverCounts = useMemo(() => {
-    return signals.reduce((acc, s) => { acc[s.to_address] = (acc[s.to_address] || 0) + 1; return acc; }, {});
-  }, [signals]);
+    return visibleSignals.reduce((acc, s) => { acc[s.to_address] = (acc[s.to_address] || 0) + 1; return acc; }, {});
+  }, [visibleSignals]);
 
-  const selectedSignal = signals.find((s) => s.id === selectedId) ?? null;
+  const selectedSignal = visibleSignals.find((s) => s.id === selectedId) ?? null;
 
-  const COL_COUNT = 9;
+  const COL_COUNT = 10;
 
   const thStyle = {
     fontFamily:    "var(--font-mono)",
@@ -1031,7 +1544,7 @@ export default function SignalsTab({ onInvestigate }) {
       <FilterBar
         filters={filters}
         setFilter={setFilter}
-        signals={signals}
+        signals={visibleSignals}
         onRefresh={() => fetchSignals(false)}
         loading={loading}
       />
@@ -1067,14 +1580,15 @@ export default function SignalsTab({ onInvestigate }) {
           )}
 
           {/* Empty */}
-          {!loading && !error && signals.length === 0 && <EmptyState />}
+          {!loading && !error && visibleSignals.length === 0 && <EmptyState />}
 
           {/* Table */}
-          {!loading && !error && signals.length > 0 && (
+          {!loading && !error && visibleSignals.length > 0 && (
             <div style={{ flex: 1, overflowY: "auto", overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
                 <colgroup>
                   <col style={{ width: "60px" }} />
+                  <col style={{ width: "26px" }} />
                   <col style={{ width: "130px" }} />
                   <col style={{ width: "16px" }} />
                   <col style={{ width: "126px" }} />
@@ -1087,6 +1601,7 @@ export default function SignalsTab({ onInvestigate }) {
                 <thead>
                   <tr>
                     <th style={thStyle}>SCORE</th>
+                    <th style={{ ...thStyle, padding: "7px 4px" }}></th>
                     <th style={thStyle}>FROM</th>
                     <th style={{ ...thStyle, padding: "7px 4px" }}></th>
                     <th style={thStyle}>RECEIVER</th>
@@ -1098,7 +1613,7 @@ export default function SignalsTab({ onInvestigate }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {signals.map((signal) => {
+                  {visibleSignals.map((signal) => {
                     const isSelected  = selectedId === signal.id;
                     const isExpanded  = expandedId === signal.id;
                     const isFading    = fadingIds.has(signal.id);
@@ -1126,6 +1641,11 @@ export default function SignalsTab({ onInvestigate }) {
                           {/* Score */}
                           <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
                             <ScoreBadge score={signal.score} size="sm" />
+                          </td>
+
+                          {/* Direction */}
+                          <td style={{ padding: "6px 4px", verticalAlign: "middle" }}>
+                            <DirectionBadge direction={signal.flow_direction || "withdrawal"} />
                           </td>
 
                           {/* From */}
@@ -1246,6 +1766,9 @@ export default function SignalsTab({ onInvestigate }) {
                             onGenerate={handleGenerate}
                             generating={isGenerating}
                             colCount={COL_COUNT}
+                            related={relatedById[signal.id]}
+                            loadingRelated={loadingRelatedId === signal.id}
+                            onSelectSignal={handleSelectRelated}
                           />
                         )}
                       </Fragment>
@@ -1270,9 +1793,15 @@ export default function SignalsTab({ onInvestigate }) {
               onInvestigate={onInvestigate}
               onGenerate={handleGenerate}
               generating={generatingId === selectedSignal.id}
+              showNotes={showNotesId === selectedSignal.id}
+              notes={notesById[selectedSignal.id] || ""}
+              onNotesChange={(text) => setNotesById((prev) => ({ ...prev, [selectedSignal.id]: text }))}
+              onGenerateWithNotes={() => doGenerate(selectedSignal, notesById[selectedSignal.id] || "")}
+              onSkipNotes={() => handleSkipNotes(selectedSignal)}
+              lifecycle={lifecycleByWallet[walletOf(selectedSignal)]}
             />
           ) : (
-            <AggregateStats signals={signals} />
+            <AggregateStats signals={visibleSignals} />
           )}
         </div>
       </div>

@@ -31,6 +31,29 @@ TONE AND STYLE RULES — follow these exactly:
 - NEVER invent numbers. Use only what is in the data above.
 - If a context field is None or empty, omit that sentence entirely.
 
+SENTENCE STRUCTURE RULE:
+- The exchange is always the actor. Lead with what the exchange did.
+- NEVER start with the receiver address or "An address received"
+- CORRECT: "A wallet withdrew $X from #Exchange"
+- CORRECT: "#Exchange sent $X to an unknown wallet"
+- WRONG: "0x1234 received $X from #Exchange"
+- WRONG: "An address received $X from #Exchange"
+
+NUMBER FORMAT RULE:
+- USD value leads: $32.4M
+- Token amount is secondary, in parentheses if included at all
+- Never repeat the same figure twice in different formats
+- CORRECT: "withdrew $32.4M $ETH"
+- CORRECT: "withdrew 19,205 $ETH (~$32.4M)"
+- WRONG: "withdrew $32.4M in $ETH (19,205 $ETH)"
+
+SIZE THRESHOLD RULE:
+- Below $10M: only post if the wallet or pattern is unusual
+- $10M-$50M: post if receiver is unknown or pattern is interesting
+- Above $50M: always worth posting
+- Coinbase Prime withdrawals: threshold is $20M minimum
+  (Prime is institutional — smaller flows are routine)
+
 CONTENT GUIDANCE FOR THIS PATTERN:
 - The dormancy period is the "hook" — lead with it or place it very prominently
 - Example: "A wallet dormant for 5 years just woke up..." or "After 47 days of inactivity..."

@@ -1,3 +1,14 @@
+# CHANGE LOG
+# 2026-06-10  NEW: CexDeposit — deposit scoring weights (cex_deposit,
+#             deposit_after_withdrawal, large_deposit_exit), deposit-specific
+#             scoring block in score(), and deposit prompt context keys in
+#             assemble_context().
+# 2026-06-10  NEW: CycleDetection — _build_cycle_context() connects a deposit
+#             signal to the wallet's most recent prior withdrawal signal
+#             (90-day window) and merges the cycle context into context_json
+#             before INSERT. Deposit prompt keys aligned with the v2
+#             pattern_cex_deposit.txt template (tx_hash, cycle_detected).
+
 import json
 import logging
 from typing import List, Dict, Optional, Tuple
@@ -54,6 +65,10 @@ class SignalEngine:
             'routine_cex_to_cex':      -25,
             'deposit_wallet_receiver': -30,
             'low_confidence_label':    -10,
+            # NEW: CexDeposit
+            'cex_deposit':              15,   # base bonus for deposit pattern
+            'deposit_after_withdrawal': 25,   # same wallet previously withdrew
+            'large_deposit_exit':       20,   # deposit > $10M suggests exit
         }
 
     def process_flow_event(self, event: FlowEvent) -> Optional[int]:
@@ -74,11 +89,20 @@ class SignalEngine:
 
         # 2. Score
         score, factors = self.score(event, from_entity, to_entity)
-        
+
         # 3. If above publish threshold, save signal
         if score >= config.publish_threshold:
             context = self.assemble_context(event, from_entity, to_entity, score, factors)
-            
+
+            # NEW: CycleDetection — if this deposit completes a capital flow
+            # cycle (prior withdrawal signal for the same wallet), merge the
+            # cycle context into context_json before INSERT so the tweet
+            # generator can connect the lifecycle.
+            if event.pattern_type == 'cex_deposit':
+                cycle_context = self._build_cycle_context(event.from_address)
+                if cycle_context:
+                    context = {**context, **cycle_context}
+
             sql = """
                 INSERT INTO signal_events 
                 (pattern_type, score, tx_hash, block_time, from_address, to_address, 
@@ -125,6 +149,54 @@ class SignalEngine:
             return res['id']
         
         return None
+
+    # NEW: CycleDetection
+    def _build_cycle_context(self, from_address: str) -> dict:
+        """
+        Check if this deposit completes a withdrawal→deposit cycle.
+        Returns context dict if cycle found, empty dict otherwise.
+        """
+        try:
+            with self.db.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("""
+                        SELECT
+                            id,
+                            from_entity_name,
+                            amount_usd,
+                            token_symbol,
+                            block_time,
+                            created_at
+                        FROM signal_events
+                        WHERE LOWER(to_address) = LOWER(%s)
+                          AND pattern_type != 'cex_deposit'
+                          AND created_at >= NOW() - INTERVAL '90 days'
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                    """, (from_address,))
+                    row = cur.fetchone()
+                    if row:
+                        created = row[5]
+                        # created_at is timestamptz (tz-aware) — naive
+                        # utcnow() subtraction would raise and silently
+                        # void every cycle via the except below
+                        if created is None:
+                            days = None
+                        elif created.tzinfo is not None:
+                            days = (datetime.now(timezone.utc) - created).days
+                        else:
+                            days = (datetime.utcnow() - created).days
+                        return {
+                            'cycle_detected': True,
+                            'prior_withdrawal_signal_id': row[0],
+                            'prior_exchange': row[1] or 'unknown exchange',
+                            'prior_amount_usd': float(row[2] or 0),
+                            'prior_token': row[3] or 'unknown',
+                            'days_between': days
+                        }
+        except Exception:
+            pass
+        return {}
 
     def score(self, event: FlowEvent, from_entity: Optional[Entity], to_entity: Optional[Entity]) -> Tuple[int, List[str]]:
         score = 0
@@ -177,6 +249,43 @@ class SignalEngine:
             score += self.weights['deposit_wallet_receiver']
             factors.append(f"{self.weights['deposit_wallet_receiver']}: receiver is deposit wallet")
 
+        # --- DEPOSIT-SPECIFIC SCORING --- # NEW: CexDeposit
+        if event.pattern_type == 'cex_deposit':
+            score += self.weights.get('cex_deposit', 0)
+            factors.append(f"+{self.weights['cex_deposit']}: cex_deposit")
+
+            # Bonus if USD value is large (exit signal).
+            # Note: FlowEvent carries total_amount_usd (not amount_usd).
+            if event.total_amount_usd >= 10_000_000:
+                score += self.weights.get('large_deposit_exit', 0)
+                factors.append(
+                    f"+{self.weights['large_deposit_exit']}: "
+                    f"large_deposit_exit (>=$10M)"
+                )
+
+            # Bonus if this wallet previously appeared as a
+            # withdrawal receiver (completing a lifecycle cycle)
+            try:
+                with self.db.get_connection() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("""
+                            SELECT COUNT(*) FROM signal_events
+                            WHERE LOWER(to_address) = LOWER(%s)
+                              AND pattern_type != 'cex_deposit'
+                              AND created_at >= NOW() - INTERVAL '90 days'
+                        """, (event.from_address,))
+                        prior = cur.fetchone()[0]
+                        if prior > 0:
+                            score += self.weights.get(
+                                'deposit_after_withdrawal', 0
+                            )
+                            factors.append(
+                                f"+{self.weights['deposit_after_withdrawal']}: "
+                                f"deposit_after_withdrawal ({prior} prior signals)"
+                            )
+            except Exception:
+                pass
+
         return max(0, min(100, score)), factors
 
     def assemble_context(self, event: FlowEvent, from_entity: Optional[Entity], to_entity: Optional[Entity], score: int, factors: List[str]) -> Dict:
@@ -215,6 +324,19 @@ class SignalEngine:
             'history_summary': self._summarize_history(history, event.token_symbol),
             'last_active_human': self._humanize_time(target_entity.last_active_at) if target_entity and hasattr(target_entity, 'last_active_at') else None
         }
+
+        # NEW: CexDeposit — keys consumed by prompts/pattern_cex_deposit.txt.
+        # cycle_detected defaults False; process_flow_event() overrides it
+        # (plus prior_exchange / prior_amount_usd / days_between) when
+        # _build_cycle_context() finds a prior withdrawal for this wallet.
+        if event.pattern_type == 'cex_deposit':
+            ctx['cex_name'] = ctx['exchange_name']
+            ctx['from_address'] = event.from_address
+            ctx['amount'] = f"{event.total_amount:,.0f}"
+            ctx['amount_usd_formatted'] = ctx['formatted_usd']
+            ctx['tx_hash'] = event.tx_hash
+            ctx['cycle_detected'] = False
+
         return ctx
 
     def _resolve_display_name(self, address: str, entity: Optional[Entity]) -> str:

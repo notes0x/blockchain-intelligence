@@ -109,7 +109,14 @@ class TweetGenerator:
                 # Extract pattern name from pattern_X.txt
                 # Example: pattern_a_cex_withdrawal_hold.txt -> cex_withdrawal_hold
                 parts = filename.replace(".txt", "").split("_")
-                pattern_name = "_".join(parts[2:])
+                # NEW: CexDeposit — targeted fix: only strip the second segment
+                # when it is a single-letter ordinal (pattern_a_*, pattern_b_*…).
+                # Unlettered files like pattern_cex_deposit.txt keep their full
+                # name and register as 'cex_deposit', not 'deposit'.
+                if len(parts) > 2 and len(parts[1]) == 1:
+                    pattern_name = "_".join(parts[2:])
+                else:
+                    pattern_name = "_".join(parts[1:])
                 
                 with open(os.path.join(self.prompt_dir, filename), "r") as f:
                     prompts[pattern_name] = f.read()
@@ -125,8 +132,24 @@ class TweetGenerator:
         class SafeDict(dict):
             def __missing__(self, key):
                 return "None"
-        
-        return template.format_map(SafeDict(context))
+
+        prompt = template.format_map(SafeDict(context))
+
+        # Append manually-verified analyst notes as input, not as licence
+        # to speculate — the no-invention instruction is critical.
+        analyst_notes = (context.get('analyst_notes') or '').strip()
+        if analyst_notes:
+            prompt += f"""
+
+ANALYST RESEARCH NOTES (use this information — it was verified manually):
+{analyst_notes}
+
+Incorporate the above context naturally into the tweet if it adds
+meaningful information. Do not invent anything beyond what is stated
+in the transaction data and analyst notes above.
+"""
+
+        return prompt
 
     def _extract_text(self, message) -> Optional[str]:
         """Extracts text content from Claude's message response."""

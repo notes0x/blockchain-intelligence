@@ -1,3 +1,13 @@
+# CHANGE LOG
+# 2026-06-10  NEW: CexDeposit — added _check_cex_deposit() and a cex_deposit
+#             branch in _classify_single_withdrawal(). Deposit rows
+#             (flow_direction == 'deposit') classify as cex_deposit
+#             regardless of other pattern checks; the FlowEvent is built
+#             with from_address = depositing wallet, to_address = exchange.
+# 2026-06-10  NEW: CexDeposit v2 — CEX_INTERNAL_SENDERS set + skip of
+#             exchange-internal deposit senders (cold wallet -> hot wallet
+#             flows are false positives, not external actors).
+
 import logging
 from typing import List, Dict, Set, Optional, Tuple
 from datetime import datetime, timedelta
@@ -5,6 +15,15 @@ from core.database import db
 from core.models import FlowEvent
 
 logger = logging.getLogger("flow_classifier")
+
+# NEW: CexDeposit — known CEX cold/operational wallets that are MISSING from
+# Dune's cex.addresses table. They send to exchange hot wallets (cold -> hot)
+# and would otherwise surface as false-positive deposit signals. Lesson from
+# manual investigation, 2026-06-10. Mirrored in the saved Dune query
+# (dune_connector.DEPOSIT_QUERY_SQL) as defense-in-depth.
+CEX_INTERNAL_SENDERS = {
+    "0xb166b43b24c2e42a12b2f788ae0efa536a914530",  # Coinbase cold wallet
+}
 
 class FlowClassifier:
     """
@@ -48,7 +67,24 @@ class FlowClassifier:
         # Parse from/to
         from_addr, exchange_name = self._parse_exchange_info(tx['exchange_wallet'])
         to_addr = tx['receiver'].lower()
-        
+
+        # NEW: CexDeposit — if flow_direction is 'deposit', classify as
+        # cex_deposit regardless of other pattern checks. The other checks
+        # below are withdrawal-centric (they treat tx['receiver'] as a CEX
+        # withdrawal receiver) and would misclassify deposit rows.
+        if self._check_cex_deposit(tx):
+            # NEW: CexDeposit — exchange-internal senders (a CEX's own
+            # wallets feeding its hot wallets) are not external actors.
+            # Skip them entirely: no FlowEvent, no signal.
+            sender = to_addr  # for deposit rows, tx['receiver'] carries the sender
+            if sender in self.cex_wallets or sender in CEX_INTERNAL_SENDERS:
+                logger.info(
+                    f"Skipping exchange-internal deposit from {sender} "
+                    f"(CEX cold/operational wallet)"
+                )
+                return None
+            return self._build_deposit_event(tx, from_addr, exchange_name)
+
         # 1. Check for Accumulation Series (3+ times in 7 days)
         if self._check_accumulation_series(to_addr, tx['block_time']):
              return self._build_event('accumulation_series', tx, from_addr, exchange_name)
@@ -83,6 +119,41 @@ class FlowClassifier:
         # Fix requires a follow-up DB query per receiver address.
         HOLD_WINDOW_HOURS = 4  # noqa: F841
         return self._build_event('cex_withdrawal_hold', tx, from_addr, exchange_name)
+
+    # NEW: CexDeposit
+    def _check_cex_deposit(self, tx: dict) -> bool:
+        """
+        Detect when a wallet deposits to a CEX.
+        The sender is the interesting party.
+        """
+        return tx.get('flow_direction') == 'deposit'
+
+    # NEW: CexDeposit
+    def _build_deposit_event(self, tx: dict, exchange_addr: str, exchange_name: str) -> FlowEvent:
+        """
+        Build a FlowEvent for a deposit TO a CEX. Direction is inverted vs
+        withdrawals: from_address = depositing wallet (the interesting party,
+        carried in tx['receiver'] after main.py standardisation),
+        to_address = the exchange wallet. signal_engine relies on
+        event.from_address being the depositor for prior-withdrawal lookups
+        and cycle detection.
+        """
+        meta = {'exchange_name': exchange_name, 'flow_direction': 'deposit'}
+
+        return FlowEvent(
+            pattern_type='cex_deposit',
+            transactions=[tx],
+            from_address=tx['receiver'].lower(),
+            to_address=exchange_addr,
+            from_label=tx.get('receiver_name'),
+            to_label=exchange_name,
+            token_symbol=tx['symbol'],
+            total_amount=tx['amount'],
+            total_amount_usd=tx['amount_usd'],
+            block_time=tx['block_time'],
+            tx_hash=tx['tx_hash'],
+            metadata=meta
+        )
 
     def _build_event(self, pattern: str, tx: dict, from_addr: str, exchange_name: str,
                     dex_involved: Optional[str] = None,

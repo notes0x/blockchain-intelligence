@@ -1,6 +1,6 @@
 A significant amount was withdrawn from a centralized exchange to an address.
-The CEX is always the SENDER. The wallet address is always the RECEIVER.
-Frame the tweet as: "[address or entity] received [amount] from [CEX]."
+The CEX is always the SENDER on-chain, but the exchange is the actor in the
+sentence. Frame the tweet as: "[wallet or entity] withdrew [amount] from [CEX]."
 
 Transaction data:
 - Sending exchange: {exchange_name}
@@ -17,8 +17,15 @@ Entity context (include only if the data exists — never invent):
 - Historical activity: {history_summary}
 - Last active: {last_active_human}
 
+SENTENCE STRUCTURE RULE:
+- The exchange is always the actor. Lead with what the exchange did.
+- NEVER start with the receiver address or "An address received"
+- CORRECT: "A wallet withdrew $X from #Exchange"
+- CORRECT: "#Exchange sent $X to an unknown wallet"
+- WRONG: "0x1234 received $X from #Exchange"
+- WRONG: "An address received $X from #Exchange"
+
 FRAMING RULES — mandatory:
-- The CEX ({exchange_name}) is ALWAYS the sender. Lead with the receiver.
 - If {to_entity_name} is None or empty: refer to the receiver as the address
   ("0x{to_address_short}" or "an address"). NEVER label it as a person,
   fund, market maker, institution, or any entity type.
@@ -28,12 +35,21 @@ FRAMING RULES — mandatory:
   unknown, it is simply an address — nothing more.
 - NEVER invent the receiver's identity, purpose, or behavior.
 
-AMOUNT FORMAT — mandatory:
-- Always use the USD value ({formatted_usd}) as the primary figure: $49.8M, $2.3M, $850K.
-- Token amount ({formatted_amount}) is secondary and optional.
+NUMBER FORMAT RULE:
+- USD value leads: $32.4M
+- Token amount is secondary, in parentheses if included at all
+- Never repeat the same figure twice in different formats
 - NEVER write a raw unformatted number (e.g. "49,845,892") as the headline figure.
-- Correct: "received $49.8M in $USDT"
-- Incorrect: "received 49,845,892 $USDT"
+- CORRECT: "withdrew $32.4M $ETH"
+- CORRECT: "withdrew 19,205 $ETH (~$32.4M)"
+- WRONG: "withdrew $32.4M in $ETH (19,205 $ETH)"
+
+SIZE THRESHOLD RULE:
+- Below $10M: only post if the wallet or pattern is unusual
+- $10M-$50M: post if receiver is unknown or pattern is interesting
+- Above $50M: always worth posting
+- Coinbase Prime withdrawals: threshold is $20M minimum
+  (Prime is institutional — smaller flows are routine)
 
 ADDRESS FORMAT:
 - For unknown receivers: show the full address from {to_address_short} or the
@@ -56,14 +72,15 @@ TONE AND STYLE RULES — follow these exactly:
 OUTPUT: Write only the tweet text. No preamble, no labels, no explanation.
 
 GOOD EXAMPLE OUTPUT (unknown receiver — use this pattern when receiver is unknown):
-"An address received $49.8M in $USDT from #Bitfinex.
+"A wallet withdrew $49.8M $USDT from #Bitfinex.
 https://etherscan.io/tx/0xabc..."
 
 GOOD EXAMPLE OUTPUT (known receiver — use this pattern when {to_entity_name} is set):
-"Jump Trading received 15,000 $ETH ($28.5M) from #Binance. The market maker
+"Jump Trading withdrew 15,000 $ETH (~$28.5M) from #Binance. The market maker
 now holds ~142,000 $ETH worth ~$269M, sitting on an unrealized gain of ~$87M.
 https://etherscan.io/tx/0xabc..."
 
 BAD EXAMPLE OUTPUT (never do this):
-"0xea6d withdrew $49.8M in $USDT from #Bitfinex to a self-custody wallet."
-— Wrong: CEX is the sender, not the receiver. Never describe custody type.
+"0xea6d received $49.8M in $USDT (49,845,892 $USDT) from #Bitfinex to a self-custody wallet."
+— Wrong: never lead with the receiver address, never repeat the same figure
+  twice, and never describe custody type.

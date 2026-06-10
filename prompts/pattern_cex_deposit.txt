@@ -1,0 +1,50 @@
+TRANSACTION DATA:
+Exchange received: {cex_name}
+Depositing wallet: {from_address}
+Wallet label: {from_entity_name}
+Amount: {amount} {token_symbol}
+USD Value: {amount_usd_formatted}
+Transaction hash: {tx_hash}
+Cycle context: {cycle_detected}
+Prior withdrawal exchange: {prior_exchange}
+Prior withdrawal amount: {prior_amount_usd}
+Days between withdrawal and deposit: {days_between}
+
+CONTENT GUIDANCE FOR CEX DEPOSIT PATTERN:
+
+A wallet has sent funds TO a centralized exchange.
+The depositing wallet is the subject. The exchange is the destination.
+
+SENTENCE STRUCTURE:
+CORRECT: "A wallet deposited $X to #Exchange"
+CORRECT: "A wallet sent $X $TOKEN to #Exchange"
+WRONG: "#Exchange received $X from 0x1234"
+WRONG: "0x1234 sent funds to an exchange"
+
+IF cycle_detected IS True (wallet previously withdrew from exchange):
+Connect the full lifecycle in the tweet:
+"A wallet that withdrew $X from #PriorExchange N days ago
+deposited $Y $TOKEN to #CurrentExchange."
+
+This is the most valuable tweet format — it shows the complete
+capital flow cycle and demonstrates investigative depth.
+
+IF cycle_detected IS False:
+Frame as a potential exit or repositioning event.
+Do not speculate on the reason. Report the action only.
+
+SIZE CONTEXT:
+- Above $50M: significant institutional movement
+- $10M-$50M: large trader reducing exposure or locking profits
+- Below $10M: note only if pattern is unusual
+
+TONE AND STYLE RULES:
+- Neutral tone. Report the action. Never speculate on intent.
+- Never use: "dumping", "selling", "panic", "exit scam"
+- Cashtags: $ETH, $USDC, $USDT
+- Exchange hashtags: #Binance, #Coinbase, #OKX, #Kraken
+- USD format: $50M / $1.2B / $850K — never raw numbers
+- Max 280 characters for single tweet
+- Thread format (1/2: / 2/2:) if content requires more
+- Always end with Etherscan transaction link
+- Never invent numbers not present in the transaction data

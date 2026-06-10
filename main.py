@@ -1,7 +1,14 @@
+# CHANGE LOG
+# 2026-06-10  NEW: CexDeposit — run_pipeline() now also fetches deposit
+#             (inflow) rows, standardises them to the withdrawal column
+#             format, classifies the combined set, and reports
+#             withdrawals_processed / deposits_processed in the summary.
+
 import time
 import sys
 import logging
 import click
+import pandas as pd  # NEW: CexDeposit
 import schedule
 from tabulate import tabulate
 from typing import Dict
@@ -68,14 +75,53 @@ def run_pipeline(hours: int = 24, min_usd: float = 500_000, dry_run: bool = Fals
         # 1. Fetch
         df = connector.fetch_latest(hours=hours, min_usd=min_usd)
         logger.info(f"Dune returned {len(df)} rows")
-        if df.empty:
+
+        # --- DEPOSIT DETECTION --- # NEW: CexDeposit
+        deposit_df = pd.DataFrame()
+        if config.dune_query_id_cex_deposits:
+            try:
+                deposit_df = connector.fetch_deposits(
+                    hours=hours,
+                    min_usd=min_usd
+                )
+                logger.info(
+                    f"Dune returned {len(deposit_df)} deposit rows"
+                )
+            except Exception as dep_err:
+                logger.warning(
+                    f"[main] Deposit fetch failed (non-blocking): "
+                    f"{dep_err}"
+                )
+
+        # NEW: CexDeposit — combine withdrawal and deposit DataFrames.
+        # Deposit rows already carry from_address (sender, the interesting
+        # party) and to_address (exchange) from fetch_deposits(); only the
+        # column names are standardised to the withdrawal schema here.
+        if not deposit_df.empty:
+            if 'sender' in deposit_df.columns:
+                deposit_df = deposit_df.rename(columns={
+                    'sender': 'receiver',
+                    'sender_name': 'receiver_name'
+                })
+            combined_df = pd.concat(
+                [df, deposit_df],
+                ignore_index=True
+            )
+            logger.info(
+                f"Combined: {len(df)} withdrawals + "
+                f"{len(deposit_df)} deposits = {len(combined_df)} total"
+            )
+        else:
+            combined_df = df
+
+        if combined_df.empty:
             logger.info("No new transactions to process.")
             return {}
 
         # 2. Ingest & Classify
-        # Note: dune_connector.ingest_results() usually handles the full chain 
+        # Note: dune_connector.ingest_results() usually handles the full chain
         # as per spec, but we'll follow the main.py run_pipeline spec from BRIEF Part 2.
-        transactions = df.to_dict('records')
+        transactions = combined_df.to_dict('records')
         flow_events = classifier.classify(transactions)
         logger.info(f"Classifier found {len(flow_events)} flow events")
 
@@ -127,7 +173,9 @@ def run_pipeline(hours: int = 24, min_usd: float = 500_000, dry_run: bool = Fals
         signals_pending = int(pending_res['c']) if pending_res else 0
 
         summary = {
-            'dune_rows': len(df),
+            'dune_rows': len(combined_df),
+            'withdrawals_processed': len(df),          # NEW: CexDeposit
+            'deposits_processed': len(deposit_df),     # NEW: CexDeposit
             'flow_events': len(flow_events),
             'signals_created': len(signal_ids),
             'signals_pending': signals_pending,

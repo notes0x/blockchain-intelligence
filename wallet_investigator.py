@@ -37,6 +37,9 @@ Usage:
 #               New dependency: pip install reportlab (already installed)
 # Feature 8  — MempoolWatcher class (WebSocket pending tx alerts, backoff
 #               reconnection); WalletInvestigator.get_watchlist() added
+# RiskLabelSupplement — known_labels_supplement.json (written by
+#               scripts/seed_risk_labels.py from Dune labels.owner_addresses)
+#               merged into KNOWN_LABELS at import; hardcoded entries win
 #
 # NOT TOUCHED: DataNormalizer, EtherscanClient._paginate(),
 #              PatternDetector, KNOWN_SELECTORS, existing risk flag logic,
@@ -328,6 +331,30 @@ KNOWN_LABELS = {
     "0x1ba6131349f28d88e04439c18d35f7935f11116f": {"label": "Umbra Stealth Key Registry",    "category": "mixer"},
     "0xf241d57c6debae225c0f2e6ea1529373c9a9c9fb": {"label": "Privacy Pools: deposit contract", "category": "mixer"},
 }
+
+# ── Supplement labels from Dune risk seed ─────────────────────────  # NEW: RiskLabelSupplement
+# Loaded from known_labels_supplement.json (written by
+# scripts/seed_risk_labels.py). Hardcoded entries above take priority.
+import json as _json  # NEW: RiskLabelSupplement
+import os as _os  # NEW: RiskLabelSupplement
+
+_supplement_path = _os.path.join(  # NEW: RiskLabelSupplement
+    _os.path.dirname(_os.path.abspath(__file__)),
+    'known_labels_supplement.json'
+)
+if _os.path.exists(_supplement_path):  # NEW: RiskLabelSupplement
+    try:
+        with open(_supplement_path) as _f:
+            _supplement = _json.load(_f)
+        # Only add addresses not already in KNOWN_LABELS
+        # (hardcoded entries take priority)
+        for _addr, _data in _supplement.items():
+            if _addr.lower() not in KNOWN_LABELS:
+                KNOWN_LABELS[_addr.lower()] = _data
+        print(f"[KNOWN_LABELS] Loaded {len(_supplement)} "
+              f"supplement labels from known_labels_supplement.json")
+    except Exception as _e:
+        print(f"[KNOWN_LABELS] Warning: could not load supplement: {_e}")
 
 KNOWN_SELECTORS = {
     "0xa9059cbb": "transfer(address,uint256)",

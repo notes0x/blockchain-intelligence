@@ -4,6 +4,18 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+# NEW: CexDeposit — fail-safe integer env parser. Placeholder or garbage
+# values (e.g. "your_new_query_id") must disable the feature, never crash
+# config import.
+def _safe_int_env(name: str, default: str = "0") -> int:
+    raw = os.getenv(name, default) or default
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        print(f"[config] WARN: {name}={raw!r} is not a valid integer — "
+              f"treating as unset")
+        return 0
+
 @dataclass
 class Config:
     # Database
@@ -21,6 +33,9 @@ class Config:
 
     # Dune Query IDs
     dune_query_id_cex_withdrawals: str = os.getenv("DUNE_QUERY_ID_CEX_WITHDRAWALS", "")
+    # NEW: CexDeposit — optional saved query for deposits; when unset (0),
+    # deposit detection is disabled and fetch_deposits() returns empty.
+    dune_query_id_cex_deposits: int = _safe_int_env("DUNE_QUERY_ID_CEX_DEPOSITS")
 
     # Thresholds
     min_usd: float = float(os.getenv("MIN_USD_THRESHOLD", "500000"))
@@ -51,6 +66,11 @@ class Config:
         missing = [var for var, value in required_vars.items() if not value]
         if missing:
             raise EnvironmentError(f"Missing required environment variables: {', '.join(missing)}")
+
+        # NEW: CexDeposit — optional, warn instead of failing
+        if not self.dune_query_id_cex_deposits:
+            print("[config] WARN: DUNE_QUERY_ID_CEX_DEPOSITS not set — "
+                  "deposit detection disabled")
 
 config = Config()
 config.validate()

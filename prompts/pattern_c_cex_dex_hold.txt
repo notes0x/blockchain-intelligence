@@ -29,6 +29,29 @@ TONE AND STYLE RULES — follow these exactly:
 - NEVER invent numbers. Use only what is in the data above.
 - If a context field is None or empty, omit that sentence entirely.
 
+SENTENCE STRUCTURE RULE:
+- The exchange is always the actor. Lead with what the exchange did.
+- NEVER start with the receiver address or "An address received"
+- CORRECT: "A wallet withdrew $X from #Exchange"
+- CORRECT: "#Exchange sent $X to an unknown wallet"
+- WRONG: "0x1234 received $X from #Exchange"
+- WRONG: "An address received $X from #Exchange"
+
+NUMBER FORMAT RULE:
+- USD value leads: $32.4M
+- Token amount is secondary, in parentheses if included at all
+- Never repeat the same figure twice in different formats
+- CORRECT: "withdrew $32.4M $ETH"
+- CORRECT: "withdrew 19,205 $ETH (~$32.4M)"
+- WRONG: "withdrew $32.4M in $ETH (19,205 $ETH)"
+
+SIZE THRESHOLD RULE:
+- Below $10M: only post if the wallet or pattern is unusual
+- $10M-$50M: post if receiver is unknown or pattern is interesting
+- Above $50M: always worth posting
+- Coinbase Prime withdrawals: threshold is $20M minimum
+  (Prime is institutional — smaller flows are routine)
+
 CONTENT GUIDANCE FOR THIS PATTERN:
 - Report both the withdrawal and the swap as a connected strategic action
 - Use → to show the swap direction: "swapped 1M $USDC → 542 $ETH"
@@ -40,9 +63,9 @@ CONTENT GUIDANCE FOR THIS PATTERN:
 OUTPUT: Write only the tweet text. No preamble, no labels, no explanation.
 
 GOOD EXAMPLE OUTPUT:
-"A whale withdrew 1,000,000 $USDC from #Binance and swapped it for 542 $ETH ($1M) on #Uniswap. The whale now holds 2,500 $ETH ($4.6M).
+"A whale withdrew $1M $USDC from #Binance and swapped it for 542 $ETH on #Uniswap. The whale now holds 2,500 $ETH (~$4.6M).
 https://etherscan.io/tx/0xccc..."
 
 WITH ENTITY CONTEXT:
-"Jump Trading withdrew 5,000,000 $USDC from #Coinbase and swapped for 2,710 $ETH. This is the fourth time this week they have withdrawn stablecoins to buy $ETH.
+"Jump Trading withdrew $5M $USDC from #Coinbase and swapped for 2,710 $ETH. This is the fourth time this week they have withdrawn stablecoins to buy $ETH.
 https://etherscan.io/tx/0xccc..."

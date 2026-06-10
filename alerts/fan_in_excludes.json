@@ -2735,6 +2735,78 @@
     "0x06b02a9dd0b83972eb0e190f9e0f1c73aba9f9df": {
       "reason": "auto_suppress:old_wallet:265d_old",
       "added": "2026-06-09T23:19:51.235495+00:00"
+    },
+    "0x990d3e1d9203b14c072a419c87edb982cda4391b": {
+      "reason": "auto_suppress:old_wallet:141d_old",
+      "added": "2026-06-09T23:54:51.504735+00:00"
+    },
+    "0x91db97100c8eae7750c7c2a6da375dffee28e6bb": {
+      "reason": "auto_suppress:old_wallet:173d_old",
+      "added": "2026-06-10T01:00:14.632906+00:00"
+    },
+    "0xc88d068d3c9b05927f27be856208464c0fcbaf71": {
+      "reason": "auto_suppress:old_wallet:158d_old",
+      "added": "2026-06-10T04:42:03.082287+00:00"
+    },
+    "0x08ce7ce793fb488dfb9c1e5907f9da222f92022c": {
+      "reason": "auto_suppress:old_wallet:119d_old",
+      "added": "2026-06-10T05:07:27.040137+00:00"
+    },
+    "0x79e24a2c610b01c3453d58dbc5326e9a1e86e3a3": {
+      "reason": "auto_suppress:old_wallet:338d_old",
+      "added": "2026-06-10T06:43:02.799412+00:00"
+    },
+    "0x92b9ac4a1ba205dcf69aa201c4a6cc4f39356890": {
+      "reason": "auto_suppress:old_wallet:194d_old",
+      "added": "2026-06-10T06:43:38.530962+00:00"
+    },
+    "0x7dfd07d43539fb7a0a8a0b2e91c85879e5912840": {
+      "reason": "auto_suppress:old_wallet:97d_old",
+      "added": "2026-06-10T07:08:03.059355+00:00"
+    },
+    "0xa3ae0282393c004bcf8fd2ff309dfe348cc197d9": {
+      "reason": "auto_suppress:old_wallet:293d_old",
+      "added": "2026-06-10T07:15:40.428252+00:00"
+    },
+    "0xd35dc42c3812ace3d313f8303114b731d428a0fa": {
+      "reason": "auto_suppress:old_wallet:3088d_old",
+      "added": "2026-06-10T07:21:05.919286+00:00"
+    },
+    "0xc7a3a67435b12a5d3a9000217a291f59d702be8b": {
+      "reason": "auto_suppress:old_wallet:389d_old",
+      "added": "2026-06-10T07:24:22.544590+00:00"
+    },
+    "0x5743c0fe812c0736f7586ea60653b7e7f8da0f86": {
+      "reason": "auto_suppress:old_wallet:960d_old",
+      "added": "2026-06-10T07:26:51.030180+00:00"
+    },
+    "0x36c11106814ef31b14eeb42391c39c95917f6019": {
+      "reason": "auto_suppress:high_volume:133_senders",
+      "added": "2026-06-10T07:40:30.071727+00:00"
+    },
+    "0xb7b9543625bc60bc98df00b1ebe618ccac19e71c": {
+      "reason": "auto_suppress:old_wallet:161d_old",
+      "added": "2026-06-10T07:46:04.144684+00:00"
+    },
+    "0x4ff7eb969e20c636769e64d77c76ccb85e0e7cd8": {
+      "reason": "auto_suppress:old_wallet:261d_old",
+      "added": "2026-06-10T10:57:26.727581+00:00"
+    },
+    "0x0698e89272470e9601a7036c1e128b67e5187233": {
+      "reason": "auto_suppress:old_wallet:763d_old",
+      "added": "2026-06-10T10:58:51.923479+00:00"
+    },
+    "0x8b4ec26384bf34b9a81d412a40913dcb107038b8": {
+      "reason": "auto_suppress:old_wallet:865d_old",
+      "added": "2026-06-10T11:24:16.399627+00:00"
+    },
+    "0x90426b45d2b1300f47b5ef9fd6985fae13edd5b3": {
+      "reason": "auto_suppress:high_volume:184_senders",
+      "added": "2026-06-10T11:42:38.101737+00:00"
+    },
+    "0x2a6e27d3c391f5472289d4658be9a6a5e53f7acd": {
+      "reason": "auto_suppress:old_wallet:191d_old",
+      "added": "2026-06-10T11:53:14.461654+00:00"
     }
   }
 }
