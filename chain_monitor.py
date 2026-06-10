@@ -190,6 +190,7 @@ ERC20_MINIMAL_ABI = [
 
 # ── Step 5 defaults ──────────────────────────────────────────────
 TRIAGE_DEFAULT_MAX_CONCURRENT = 3     # max simultaneous triage processes
+TRIAGE_WORKER_TIMEOUT         = 600   # seconds before a stuck worker is force-killed
 TRIAGE_WORKER_SCRIPT          = "auto_triage_worker.py"
 TRIAGE_REAP_INTERVAL_BLOCKS   = 1     # check for completed processes every N blocks
 
@@ -937,6 +938,23 @@ class TriageDispatcher:
         """
         still_running = []
         for proc, address, alert_id, start_ts in self._active:
+            elapsed = time.time() - start_ts
+
+            # Timeout guard: kill workers stuck beyond TRIAGE_WORKER_TIMEOUT.
+            # Root cause: investigate() fills the 64KB stdout pipe buffer,
+            # blocking print(); proc.poll() never returns None → eternal hang.
+            if elapsed > TRIAGE_WORKER_TIMEOUT:
+                print(
+                    f"  [!!] Step 5 timeout ({elapsed:.0f}s > {TRIAGE_WORKER_TIMEOUT}s) "
+                    f"— killing stuck worker {alert_id} ({address[:16]}...)"
+                )
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                self._completed += 1
+                continue
+
             ret = proc.poll()  # None = still running, int = exit code
             if ret is None:
                 still_running.append((proc, address, alert_id, start_ts))

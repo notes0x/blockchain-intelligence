@@ -110,9 +110,21 @@ def main():
     triggered_at = started_at.strftime("%Y-%m-%d %H:%M:%S UTC")
 
     # ── Run investigation ─────────────────────────────────────────
+    # CRITICAL: Redirect stdout to /dev/null during investigation.
+    # subprocess.Popen(stdout=PIPE) gives a 64 KB kernel pipe buffer.
+    # WalletInvestigator prints dozens of progress lines during pagination;
+    # on large wallets this fills the buffer, print() blocks, the worker
+    # hangs forever, and the parent never reaps it (deadlock).
+    # We restore the real stdout pipe only for the final JSON result line.
+    _pipe_stdout   = sys.stdout
+    _devnull_fh    = open(os.devnull, "w")
+    sys.stdout     = _devnull_fh
+
     try:
         from wallet_investigator import WalletInvestigator
     except ImportError as e:
+        sys.stdout = _pipe_stdout
+        _devnull_fh.close()
         print(f"[auto_triage_worker] Import error: {e}", file=sys.stderr)
         sys.exit(1)
 
@@ -125,6 +137,8 @@ def main():
             break
         except Exception as e:
             if attempt == MAX_RETRIES - 1:
+                sys.stdout = _pipe_stdout
+                _devnull_fh.close()
                 print(
                     f"[auto_triage_worker] Investigation failed after "
                     f"{MAX_RETRIES} attempts: {e}",
@@ -138,6 +152,10 @@ def main():
                 file=sys.stderr
             )
             time.sleep(wait)
+
+    # Restore the pipe stdout — everything below writes the JSON result
+    sys.stdout = _pipe_stdout
+    _devnull_fh.close()
 
     completed_at  = datetime.now(timezone.utc)
     duration_secs = (completed_at - started_at).total_seconds()
