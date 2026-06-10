@@ -23,11 +23,22 @@ function formatUTC() {
   return new Date().toUTCString().match(/\d{2}:\d{2}:\d{2}/)?.[0] ?? "--:--:--";
 }
 
+function tickerFmt(v) {
+  const n = parseFloat(v);
+  if (!n) return "";
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `$${(n / 1e3).toFixed(0)}K`;
+  return `$${n.toFixed(0)}`;
+}
+
 export default function App() {
   const [activeTab, setActiveTab]     = useState(getHashTab);
   const [status, setStatus]           = useState(null);
   const [utcTime, setUtcTime]         = useState(formatUTC);
   const [pendingCount, setPendingCount] = useState(0);
+
+  const [tickerSignals, setTickerSignals] = useState([]);
 
   const [prefilledAddress, setPrefilledAddress] = useState("");
   const [prefilledTab, setPrefilledTab]         = useState(null);
@@ -57,12 +68,16 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
-  // Pending signal count — every 30 s
+  // Pending signal count + ticker data — every 30 s
   useEffect(() => {
     const poll = () =>
       fetch("/api/signals?status=pending&min_score=65")
         .then((r) => r.json())
-        .then((d) => setPendingCount(Array.isArray(d) ? d.length : 0))
+        .then((d) => {
+          const arr = Array.isArray(d) ? d : [];
+          setPendingCount(arr.length);
+          setTickerSignals(arr.slice(0, 5));
+        })
         .catch(() => {});
     poll();
     const id = setInterval(poll, 30000);
@@ -170,6 +185,42 @@ export default function App() {
               </span>
             </div>
           )}
+
+          {/* Live signal ticker */}
+          {tickerSignals.length > 0 && (() => {
+            const tickerText = tickerSignals
+              .map((s) => {
+                const from = (s.from_entity_name || s.from_entity_name_full || "?")
+                  .replace(/\.(com|io|exchange)$/i, "");
+                const amt  = tickerFmt(s.amount_usd);
+                const tkn  = s.token_symbol ? ` ${s.token_symbol}` : "";
+                return `${from} → ${amt}${tkn}`;
+              })
+              .join("  ·  ");
+            const full     = tickerText + "     " + tickerText;
+            const duration = `${Math.max(12, Math.floor(tickerText.length * 0.18))}s`;
+            return (
+              <div style={{
+                width:                "280px",
+                overflow:             "hidden",
+                maskImage:            "linear-gradient(to right, transparent, black 12%, black 88%, transparent)",
+                WebkitMaskImage:      "linear-gradient(to right, transparent, black 12%, black 88%, transparent)",
+                flexShrink:           0,
+              }}>
+                <div style={{
+                  display:           "inline-block",
+                  whiteSpace:        "nowrap",
+                  animation:         `ticker ${duration} linear infinite`,
+                  fontFamily:        "var(--font-mono)",
+                  fontSize:          "11px",
+                  color:             "var(--text-dim)",
+                  letterSpacing:     "0.04em",
+                }}>
+                  {full}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* UTC clock */}
           <div style={{

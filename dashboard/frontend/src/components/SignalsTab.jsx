@@ -62,6 +62,58 @@ async function copyText(text) {
   }
 }
 
+// ── Exchange identity badges ──────────────────────────────────────────
+
+const EXCHANGE_BADGES = {
+  "Coinbase Prime": { bg: "#0052FF", text: "#fff", label: "CP" },
+  "Coinbase":       { bg: "#0052FF", text: "#fff", label: "CB" },
+  "Binance":        { bg: "#F0B90B", text: "#000", label: "BN" },
+  "Bitfinex":       { bg: "#16B157", text: "#fff", label: "BF" },
+  "OKX":            { bg: "#FFFFFF", text: "#000", label: "OK" },
+  "Bybit":          { bg: "#F7A600", text: "#000", label: "BB" },
+  "Kraken":         { bg: "#5741D9", text: "#fff", label: "KR" },
+  "KuCoin":         { bg: "#24AE8F", text: "#fff", label: "KC" },
+  "Gemini":         { bg: "#00DCFA", text: "#000", label: "GM" },
+};
+const BADGE_DEFAULT = { bg: "#334155", text: "#94A3B8", label: "?" };
+
+function getExchangeBadge(name) {
+  const n = (name || "").toLowerCase();
+  if (n.includes("coinbase prime") || n.includes("coinbase pri")) return EXCHANGE_BADGES["Coinbase Prime"];
+  if (n.includes("coinbase"))  return EXCHANGE_BADGES["Coinbase"];
+  if (n.includes("binance"))   return EXCHANGE_BADGES["Binance"];
+  if (n.includes("bitfinex"))  return EXCHANGE_BADGES["Bitfinex"];
+  if (n.startsWith("okx"))     return EXCHANGE_BADGES["OKX"];
+  if (n.includes("bybit"))     return EXCHANGE_BADGES["Bybit"];
+  if (n.includes("kraken"))    return EXCHANGE_BADGES["Kraken"];
+  if (n.includes("kucoin"))    return EXCHANGE_BADGES["KuCoin"];
+  if (n.includes("gemini"))    return EXCHANGE_BADGES["Gemini"];
+  return BADGE_DEFAULT;
+}
+
+function ExchangeBadge({ name }) {
+  const b = getExchangeBadge(name);
+  return (
+    <span style={{
+      display:        "inline-flex",
+      alignItems:     "center",
+      justifyContent: "center",
+      width:          "20px",
+      height:         "20px",
+      borderRadius:   "3px",
+      background:     b.bg,
+      color:          b.text,
+      fontFamily:     "var(--font-mono)",
+      fontSize:       "0.6rem",
+      fontWeight:     700,
+      flexShrink:     0,
+      marginRight:    "6px",
+    }}>
+      {b.label}
+    </span>
+  );
+}
+
 // ── Scanline loading ──────────────────────────────────────────────────
 
 function ScanlineLoading() {
@@ -278,8 +330,8 @@ function AggregateStats({ signals }) {
   const SectionLabel = ({ text }) => (
     <div style={{
       fontFamily:    "var(--font-mono)",
-      fontSize:      "0.60rem",
-      letterSpacing: "0.12em",
+      fontSize:      "0.65rem",
+      letterSpacing: "0.1em",
       color:         "var(--text-secondary)",
       textTransform: "uppercase",
       marginBottom:  "10px",
@@ -470,9 +522,10 @@ function SignalDetail({ signal, onInvestigate, onGenerate, generating }) {
   const SectionLabel = ({ text }) => (
     <div style={{
       fontFamily:    "var(--font-mono)",
-      fontSize:      "0.60rem",
-      letterSpacing: "0.12em",
+      fontSize:      "0.65rem",
+      letterSpacing: "0.1em",
       color:         "var(--text-secondary)",
+      textTransform: "uppercase",
       marginBottom:  "8px",
       paddingBottom: "4px",
       borderBottom:  "1px solid var(--border-dim)",
@@ -508,7 +561,7 @@ function SignalDetail({ signal, onInvestigate, onGenerate, generating }) {
 
       {/* Amount */}
       <div>
-        <div style={{ fontFamily: "var(--font-mono)", fontSize: "1.5rem", fontWeight: 700, color: "var(--text-primary)", lineHeight: 1 }}>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "1.75rem", fontWeight: 700, color: "#FFFFFF", lineHeight: 1, letterSpacing: "-0.02em" }}>
           {formatUSD(signal.amount_usd)}
         </div>
         {signal.amount && signal.token_symbol && (
@@ -523,18 +576,20 @@ function SignalDetail({ signal, onInvestigate, onGenerate, generating }) {
         <SectionLabel text="Addresses" />
         <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
           <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "#64748b", width: "40px" }}>FROM</span>
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-secondary)", letterSpacing: "0.02em" }}>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", letterSpacing: "0.05em", color: "var(--text-dim)", width: "40px" }}>FROM</span>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.85rem", color: "var(--text-primary)", letterSpacing: "0.01em" }}>
               {exchangeName}
             </span>
           </div>
           <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "#64748b", width: "40px" }}>TO</span>
-            <CopyAddress address={signal.to_address} showFull />
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", letterSpacing: "0.05em", color: "var(--text-dim)", width: "40px" }}>TO</span>
+            <div style={{ "--accent-cyan": "#60A5FA" }}>
+              <CopyAddress address={signal.to_address} showFull />
+            </div>
           </div>
           {isKnown && (
             <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-              <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "#64748b", width: "40px" }}>LABEL</span>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", letterSpacing: "0.05em", color: "var(--text-dim)", width: "40px" }}>LABEL</span>
               <span style={{
                 fontFamily:  "var(--font-mono)",
                 fontSize:    "var(--text-xs)",
@@ -953,17 +1008,17 @@ export default function SignalsTab({ onInvestigate }) {
 
   const thStyle = {
     fontFamily:    "var(--font-mono)",
-    fontSize:      "0.60rem",
-    letterSpacing: "0.08em",
+    fontSize:      "0.65rem",
+    letterSpacing: "0.1em",
     color:         "var(--text-secondary)",
     textTransform: "uppercase",
     padding:       "7px 10px",
     textAlign:     "left",
-    fontWeight:    600,
+    fontWeight:    500,
     userSelect:    "none",
     whiteSpace:    "nowrap",
     background:    "var(--bg-elevated)",
-    borderBottom:  "1px solid var(--border-normal)",
+    borderBottom:  "1px solid var(--border-dim)",
     position:      "sticky",
     top:           0,
     zIndex:        5,
@@ -1020,9 +1075,9 @@ export default function SignalsTab({ onInvestigate }) {
               <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
                 <colgroup>
                   <col style={{ width: "60px" }} />
-                  <col style={{ width: "110px" }} />
+                  <col style={{ width: "130px" }} />
                   <col style={{ width: "16px" }} />
-                  <col style={{ width: "146px" }} />
+                  <col style={{ width: "126px" }} />
                   <col style={{ width: "56px" }} />
                   <col style={{ width: "80px" }} />
                   <col style={{ width: "120px" }} />
@@ -1062,8 +1117,8 @@ export default function SignalsTab({ onInvestigate }) {
                             height:        "44px",
                             opacity:       isFading ? 0 : 1,
                             transition:    "opacity 0.25s",
-                            background:    isSelected ? "rgba(232,152,32,0.05)" : undefined,
-                            borderLeft:    isSelected ? "2px solid var(--accent-amber)" : "2px solid transparent",
+                            background:    isSelected ? "var(--bg-elevated)" : undefined,
+                            borderLeft:    isSelected ? "3px solid #F59E0B" : "2px solid transparent",
                             borderBottom:  "1px solid var(--border-dim)",
                             cursor:        "pointer",
                           }}
@@ -1075,15 +1130,18 @@ export default function SignalsTab({ onInvestigate }) {
 
                           {/* From */}
                           <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
-                            <div style={{
-                              fontFamily:  "var(--font-mono)",
-                              fontSize:    "var(--text-xs)",
-                              color:       "var(--text-secondary)",
-                              overflow:    "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace:  "nowrap",
-                            }}>
-                              {exName.slice(0, 12)}
+                            <div style={{ display: "flex", alignItems: "center" }}>
+                              <ExchangeBadge name={exName} />
+                              <div style={{
+                                fontFamily:  "var(--font-mono)",
+                                fontSize:    "var(--text-xs)",
+                                color:       "var(--text-primary)",
+                                overflow:    "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace:  "nowrap",
+                              }}>
+                                {exName.slice(0, 9)}
+                              </div>
                             </div>
                           </td>
 
@@ -1130,7 +1188,7 @@ export default function SignalsTab({ onInvestigate }) {
 
                           {/* Amount */}
                           <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
-                            <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "#f1f5f9", fontWeight: 600 }}>
+                            <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.95rem", color: "#FFFFFF", fontWeight: 600 }}>
                               {formatUSD(signal.amount_usd)}
                             </div>
                           </td>
@@ -1140,7 +1198,7 @@ export default function SignalsTab({ onInvestigate }) {
                             <div style={{
                               fontFamily:   "var(--font-mono)",
                               fontSize:     "0.65rem",
-                              color:        "#cbd5e1",
+                              color:        "var(--text-primary)",
                               overflow:     "hidden",
                               textOverflow: "ellipsis",
                               whiteSpace:   "nowrap",
