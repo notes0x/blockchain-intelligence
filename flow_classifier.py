@@ -7,6 +7,10 @@
 # 2026-06-10  NEW: CexDeposit v2 — CEX_INTERNAL_SENDERS set + skip of
 #             exchange-internal deposit senders (cold wallet -> hot wallet
 #             flows are false positives, not external actors).
+# 2026-06-11  NEW: CexToCexMembership — extracted _check_cex_to_cex() and
+#             _name_suggests_cex(); Pattern B now also fires when the
+#             receiver address is in self.cex_wallets, not only when
+#             receiver_name contains 'Deposit'/'Exchange'.
 
 import logging
 from typing import List, Dict, Set, Optional, Tuple
@@ -94,8 +98,9 @@ class FlowClassifier:
             return self._build_event('dormant_activation', tx, from_addr, exchange_name)
 
         # 3. Check for CEX to CEX (Directly to another CEX deposit wallet)
-        if tx.get('receiver_name') and ('Deposit' in tx['receiver_name'] or 'Exchange' in tx['receiver_name']):
-             return self._build_event('cex_to_cex', tx, from_addr, exchange_name, 
+        # NEW: CexToCexMembership — also matches receivers in cex_wallets
+        if self._check_cex_to_cex(tx.get('receiver_name'), to_addr):
+             return self._build_event('cex_to_cex', tx, from_addr, exchange_name,
                                      metadata={'to_is_deposit_wallet': True})
 
         # 4a. Check for CEX -> DEX -> CEX round-trip (Pattern D)
@@ -119,6 +124,27 @@ class FlowClassifier:
         # Fix requires a follow-up DB query per receiver address.
         HOLD_WINDOW_HOURS = 4  # noqa: F841
         return self._build_event('cex_withdrawal_hold', tx, from_addr, exchange_name)
+
+    # NEW: CexToCexMembership
+    def _name_suggests_cex(self, receiver_name: Optional[str]) -> bool:
+        """True when the Dune receiver_name marks a CEX-owned wallet."""
+        return bool(receiver_name) and (
+            'Deposit' in receiver_name or 'Exchange' in receiver_name
+        )
+
+    # NEW: CexToCexMembership
+    def _check_cex_to_cex(self, receiver_name: Optional[str],
+                          receiver_address: str) -> bool:
+        """
+        Pattern B: withdrawal lands directly on another CEX-owned wallet.
+        Fires on either signal — a CEX-flavoured Dune receiver_name, or
+        membership of the receiver address in the cex_wallets set loaded
+        from the DB in __init__.
+        """
+        return (
+            self._name_suggests_cex(receiver_name)
+            or receiver_address.lower() in self.cex_wallets
+        )
 
     # NEW: CexDeposit
     def _check_cex_deposit(self, tx: dict) -> bool:

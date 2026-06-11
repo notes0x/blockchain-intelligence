@@ -1,0 +1,203 @@
+[1m============================= test session starts ==============================[0m
+platform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0 -- /home/digitalhub/work/venv/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/digitalhub/work/notebooks/py_analysis/.claude/worktrees/test-suite
+configfile: pytest.ini
+plugins: mock-3.15.1, anyio-4.12.0
+[1mcollecting ... [0mcollected 184 items
+
+tests/test_api_endpoints.py::TestLayer2Availability::test_l2_imports_succeeded [32mPASSED[0m[33m [  0%][0m
+tests/test_api_endpoints.py::TestSignalsEndpoint::test_returns_200_with_json_array [32mPASSED[0m[33m [  1%][0m
+tests/test_api_endpoints.py::TestSignalsEndpoint::test_empty_db_returns_empty_array [32mPASSED[0m[33m [  1%][0m
+tests/test_api_endpoints.py::TestSignalsEndpoint::test_datetimes_serialized_and_context_parsed [32mPASSED[0m[33m [  2%][0m
+tests/test_api_endpoints.py::TestSignalsEndpoint::test_min_score_filter [32mPASSED[0m[33m [  2%][0m
+tests/test_api_endpoints.py::TestSignalsEndpoint::test_db_error_returns_json_500 [32mPASSED[0m[33m [  3%][0m
+tests/test_api_endpoints.py::TestSystemStatusEndpoint::test_returns_200_with_correct_structure [32mPASSED[0m[33m [  3%][0m
+tests/test_api_endpoints.py::TestSystemStatusEndpoint::test_queue_depth_from_db [32mPASSED[0m[33m [  4%][0m
+tests/test_api_endpoints.py::TestSystemStatusEndpoint::test_db_down_still_returns_200 [32mPASSED[0m[33m [  4%][0m
+tests/test_api_endpoints.py::TestSignalIgnoreEndpoint::test_ignore_returns_200 [32mPASSED[0m[33m [  5%][0m
+tests/test_api_endpoints.py::TestSignalIgnoreEndpoint::test_ignore_db_error_returns_json_500 [32mPASSED[0m[33m [  5%][0m
+tests/test_api_endpoints.py::TestWalletSignalsEndpoint::test_returns_200_with_json_array [32mPASSED[0m[33m [  6%][0m
+tests/test_api_endpoints.py::TestWalletSignalsEndpoint::test_rows_serialized [32mPASSED[0m[33m [  7%][0m
+tests/test_api_endpoints.py::TestWalletSignalsEndpoint::test_db_error_returns_json_500 [32mPASSED[0m[33m [  7%][0m
+tests/test_api_endpoints.py::TestErrorsAreJsonNotHtml::test_unknown_trace_job_404_json [32mPASSED[0m[33m [  8%][0m
+tests/test_api_endpoints.py::TestErrorsAreJsonNotHtml::test_investigate_without_address_400_json [32mPASSED[0m[33m [  8%][0m
+tests/test_api_endpoints.py::TestErrorsAreJsonNotHtml::test_trace_without_address_400_json [32mPASSED[0m[33m [  9%][0m
+tests/test_api_endpoints.py::TestErrorsAreJsonNotHtml::test_missing_file_404_json [32mPASSED[0m[33m [  9%][0m
+tests/test_api_endpoints.py::TestErrorsAreJsonNotHtml::test_unknown_investigate_stream_404_json [32mPASSED[0m[33m [ 10%][0m
+tests/test_api_endpoints.py::TestStatusEndpoint::test_legacy_status_route [32mPASSED[0m[33m [ 10%][0m
+tests/test_dune_connector.py::TestInterface::test_fetch_deposits_exists_and_callable [32mPASSED[0m[33m [ 11%][0m
+tests/test_dune_connector.py::TestInterface::test_fetch_latest_exists_and_callable [32mPASSED[0m[33m [ 11%][0m
+tests/test_dune_connector.py::TestInterface::test_deposit_reference_sql_excludes_cold_wallet [32mPASSED[0m[33m [ 12%][0m
+tests/test_dune_connector.py::TestFetchLatest::test_adds_withdrawal_flow_direction [32mPASSED[0m[33m [ 13%][0m
+tests/test_dune_connector.py::TestFetchLatest::test_derives_from_and_to_address [32mPASSED[0m[33m [ 13%][0m
+tests/test_dune_connector.py::TestFetchLatest::test_empty_results_return_dataframe [32mPASSED[0m[33m [ 14%][0m
+tests/test_dune_connector.py::TestFetchLatest::test_min_usd_filter_applied [32mPASSED[0m[33m [ 14%][0m
+tests/test_dune_connector.py::TestFetchLatest::test_exponential_backoff_2_4_then_raises [32mPASSED[0m[33m [ 15%][0m
+tests/test_dune_connector.py::TestFetchDeposits::test_adds_deposit_flow_direction [32mPASSED[0m[33m [ 15%][0m
+tests/test_dune_connector.py::TestFetchDeposits::test_derives_from_and_to_address [32mPASSED[0m[33m [ 16%][0m
+tests/test_dune_connector.py::TestFetchDeposits::test_empty_results_return_dataframe [32mPASSED[0m[33m [ 16%][0m
+tests/test_dune_connector.py::TestFetchDeposits::test_unset_query_id_returns_empty_df_without_api_call [32mPASSED[0m[33m [ 17%][0m
+tests/test_dune_connector.py::TestFetchDeposits::test_failed_state_triggers_retry_then_raises [32mPASSED[0m[33m [ 17%][0m
+tests/test_dune_connector.py::TestFetchDeposits::test_exponential_backoff_2_4_then_raises [32mPASSED[0m[33m [ 18%][0m
+tests/test_dune_connector.py::TestIngestResults::test_empty_dataframe_short_circuits [32mPASSED[0m[33m [ 19%][0m
+tests/test_dune_connector.py::TestIngestResults::test_parse_exchange_from_wallet_col [32mPASSED[0m[33m [ 19%][0m
+tests/test_dune_connector.py::TestIngestResults::test_parse_exchange_unknown_format [32mPASSED[0m[33m [ 20%][0m
+tests/test_enrichment.py::TestDuneLabelLookup::test_returns_list [32mPASSED[0m[33m  [ 20%][0m
+tests/test_enrichment.py::TestDuneLabelLookup::test_returns_empty_list_when_no_labels [32mPASSED[0m[33m [ 21%][0m
+tests/test_enrichment.py::TestDuneLabelLookup::test_db_error_returns_empty_list [32mPASSED[0m[33m [ 21%][0m
+tests/test_enrichment.py::TestDuneLabelLookup::test_null_confidence_defaults [32mPASSED[0m[33m [ 22%][0m
+tests/test_enrichment.py::TestStageOrder::test_dune_runs_before_etherscan [32mPASSED[0m[33m [ 22%][0m
+tests/test_enrichment.py::TestStageOrder::test_full_stage_order_dune_etherscan_arkham [32mPASSED[0m[33m [ 23%][0m
+tests/test_enrichment.py::TestStageOrder::test_arkham_skipped_when_key_empty [32mPASSED[0m[33m [ 23%][0m
+tests/test_enrichment.py::TestStageOrder::test_etherscan_skipped_when_key_empty [32mPASSED[0m[33m [ 24%][0m
+tests/test_enrichment.py::TestStageOrder::test_no_findings_returns_empty_dict [32mPASSED[0m[33m [ 25%][0m
+tests/test_enrichment.py::TestResolveBestLabel::test_full_priority_order [32mPASSED[0m[33m [ 25%][0m
+tests/test_enrichment.py::TestResolveBestLabel::test_pairwise_priority[present0-etherscan] [32mPASSED[0m[33m [ 26%][0m
+tests/test_enrichment.py::TestResolveBestLabel::test_pairwise_priority[present1-arkham] [32mPASSED[0m[33m [ 26%][0m
+tests/test_enrichment.py::TestResolveBestLabel::test_pairwise_priority[present2-dune] [32mPASSED[0m[33m [ 27%][0m
+tests/test_enrichment.py::TestResolveBestLabel::test_pairwise_priority[present3-investigator] [32mPASSED[0m[33m [ 27%][0m
+tests/test_enrichment.py::TestResolveBestLabel::test_pairwise_priority[present4-etherscan] [32mPASSED[0m[33m [ 28%][0m
+tests/test_enrichment.py::TestResolveBestLabel::test_unknown_source_ranks_last [32mPASSED[0m[33m [ 28%][0m
+tests/test_enrichment.py::TestEnricherLegacy::test_arkham_lookup_success [32mPASSED[0m[33m [ 29%][0m
+tests/test_enrichment.py::TestEnricherLegacy::test_etherscan_lookup_success [32mPASSED[0m[33m [ 29%][0m
+tests/test_enrichment.py::TestEnricherLegacy::test_get_or_create_entity_exists [32mPASSED[0m[33m [ 30%][0m
+tests/test_enrichment.py::TestEnricherLegacy::test_resolve_best_label_priority [32mPASSED[0m[33m [ 30%][0m
+tests/test_entity_manager.py::TestAddEntity::test_returns_integer_entity_id [32mPASSED[0m[33m [ 31%][0m
+tests/test_entity_manager.py::TestAddEntity::test_invalid_entity_type_raises [32mPASSED[0m[33m [ 32%][0m
+tests/test_entity_manager.py::TestAddEntity::test_all_valid_types_accepted[exchange] [32mPASSED[0m[33m [ 32%][0m
+tests/test_entity_manager.py::TestAddEntity::test_all_valid_types_accepted[market_maker] [32mPASSED[0m[33m [ 33%][0m
+tests/test_entity_manager.py::TestAddEntity::test_all_valid_types_accepted[institution] [32mPASSED[0m[33m [ 33%][0m
+tests/test_entity_manager.py::TestAddEntity::test_all_valid_types_accepted[whale] [32mPASSED[0m[33m [ 34%][0m
+tests/test_entity_manager.py::TestAddEntity::test_all_valid_types_accepted[protocol] [32mPASSED[0m[33m [ 34%][0m
+tests/test_entity_manager.py::TestAddEntity::test_all_valid_types_accepted[fund] [32mPASSED[0m[33m [ 35%][0m
+tests/test_entity_manager.py::TestAddEntity::test_all_valid_types_accepted[retail] [32mPASSED[0m[33m [ 35%][0m
+tests/test_entity_manager.py::TestAddEntity::test_all_valid_types_accepted[unknown] [32mPASSED[0m[33m [ 36%][0m
+tests/test_entity_manager.py::TestAssignAddress::test_does_not_raise_on_valid_inputs [32mPASSED[0m[33m [ 36%][0m
+tests/test_entity_manager.py::TestAssignAddress::test_address_lowercased_before_write [32mPASSED[0m[33m [ 37%][0m
+tests/test_entity_manager.py::TestAssignAddress::test_writes_addresses_and_labels [32mPASSED[0m[33m [ 38%][0m
+tests/test_entity_manager.py::TestResolveAddress::test_does_not_raise_on_valid_inputs [32mPASSED[0m[33m [ 38%][0m
+tests/test_entity_manager.py::TestResolveAddress::test_address_lowercased_before_write [32mPASSED[0m[33m [ 39%][0m
+tests/test_entity_manager.py::TestWriteInvestigationToDb::test_minimal_report_returns_summary [32mPASSED[0m[33m [ 39%][0m
+tests/test_entity_manager.py::TestWriteInvestigationToDb::test_address_lowercased_before_write [32mPASSED[0m[33m [ 40%][0m
+tests/test_entity_manager.py::TestWriteInvestigationToDb::test_creates_entity_when_missing [32mPASSED[0m[33m [ 40%][0m
+tests/test_entity_manager.py::TestWriteInvestigationToDb::test_sanctions_flag_drives_category [32mPASSED[0m[33m [ 41%][0m
+tests/test_entity_manager.py::TestWriteInvestigationToDb::test_mixer_flag_drives_category [32mPASSED[0m[33m [ 41%][0m
+tests/test_entity_manager.py::TestWriteInvestigationToDb::test_failure_returns_empty_dict_never_raises [32mPASSED[0m[33m [ 42%][0m
+tests/test_entity_manager.py::TestWriteInvestigationToDb::test_signal_event_id_wires_update [32mPASSED[0m[33m [ 42%][0m
+tests/test_entity_manager.py::TestEntityManagerClass::test_get_entity_by_address_lowercases_lookup [32mPASSED[0m[33m [ 43%][0m
+tests/test_flow_classifier.py::TestPatternA::test_withdrawal_classifies_as_hold [32mPASSED[0m[33m [ 44%][0m
+tests/test_flow_classifier.py::TestPatternA::test_hold_event_fields [32mPASSED[0m[33m [ 44%][0m
+tests/test_flow_classifier.py::TestPatternB::test_receiver_name_deposit_wallet [32mPASSED[0m[33m [ 45%][0m
+tests/test_flow_classifier.py::TestPatternB::test_receiver_name_exchange [32mPASSED[0m[33m [ 45%][0m
+tests/test_flow_classifier.py::TestPatternB::test_receiver_in_cex_wallets_set [33mXFAIL[0m'/'Exchange'. Membership of the bare receiver address
+in cex_wallets is loaded but never consulted on the withdrawal path —
+needs a `to_addr in self.cex_wallets` check in
+_classify_single_withdrawal.)[33m                                            [ 46%][0m
+tests/test_flow_classifier.py::TestPatternC::test_receiver_in_dex_contracts [32mPASSED[0m[33m [ 46%][0m
+tests/test_flow_classifier.py::TestPatternD::test_prior_dex_activity_completes_cycle [32mPASSED[0m[33m [ 47%][0m
+tests/test_flow_classifier.py::TestPatternD::test_db_error_fails_safe_to_hold [32mPASSED[0m[33m [ 47%][0m
+tests/test_flow_classifier.py::TestPatternE::test_receiver_in_defi_seed_set [32mPASSED[0m[33m [ 48%][0m
+tests/test_flow_classifier.py::TestPatternF::test_three_withdrawals_in_seven_days [32mPASSED[0m[33m [ 48%][0m
+tests/test_flow_classifier.py::TestPatternF::test_two_withdrawals_not_enough [32mPASSED[0m[33m [ 49%][0m
+tests/test_flow_classifier.py::TestPatternG::test_dormant_over_30_days [32mPASSED[0m[33m [ 50%][0m
+tests/test_flow_classifier.py::TestPatternG::test_recently_active_not_dormant [32mPASSED[0m[33m [ 50%][0m
+tests/test_flow_classifier.py::TestCexDeposit::test_deposit_always_classifies_as_cex_deposit [32mPASSED[0m[33m [ 51%][0m
+tests/test_flow_classifier.py::TestCexDeposit::test_deposit_skips_other_pattern_checks [32mPASSED[0m[33m [ 51%][0m
+tests/test_flow_classifier.py::TestCexDeposit::test_internal_cold_wallet_sender_is_skipped [32mPASSED[0m[33m [ 52%][0m
+tests/test_flow_classifier.py::TestCexDeposit::test_known_cex_wallet_sender_is_skipped [32mPASSED[0m[33m [ 52%][0m
+tests/test_flow_classifier.py::TestClassifyPlumbing::test_empty_input_returns_empty_list [32mPASSED[0m[33m [ 53%][0m
+tests/test_flow_classifier.py::TestClassifyPlumbing::test_events_sorted_by_usd_descending [32mPASSED[0m[33m [ 53%][0m
+tests/test_flow_classifier.py::TestClassifyPlumbing::test_iso_string_block_time_normalized [32mPASSED[0m[33m [ 54%][0m
+tests/test_flow_classifier.py::TestFlowClassifierLegacy::test_accumulation_series [32mPASSED[0m[33m [ 54%][0m
+tests/test_flow_classifier.py::TestFlowClassifierLegacy::test_cex_dex_hold [32mPASSED[0m[33m [ 55%][0m
+tests/test_flow_classifier.py::TestFlowClassifierLegacy::test_cex_to_cex [32mPASSED[0m[33m [ 55%][0m
+tests/test_flow_classifier.py::TestFlowClassifierLegacy::test_cex_withdrawal_hold [32mPASSED[0m[33m [ 56%][0m
+tests/test_flow_classifier.py::TestFlowClassifierLegacy::test_dormant_activation [32mPASSED[0m[33m [ 57%][0m
+tests/test_signal_engine.py::TestScoreEntityAndSize::test_confirmed_entity_50m_scores_90 [32mPASSED[0m[33m [ 57%][0m
+tests/test_signal_engine.py::TestScoreEntityAndSize::test_unknown_entity_50m_scores_25 [32mPASSED[0m[33m [ 58%][0m
+tests/test_signal_engine.py::TestScoreEntityAndSize::test_both_entities_known_bonus [32mPASSED[0m[33m [ 58%][0m
+tests/test_signal_engine.py::TestScoreEntityAndSize::test_inferred_entity_weight [32mPASSED[0m[33m [ 59%][0m
+tests/test_signal_engine.py::TestScoreEntityAndSize::test_usd_size_bands[50000000-45] [32mPASSED[0m[33m [ 59%][0m
+tests/test_signal_engine.py::TestScoreEntityAndSize::test_usd_size_bands[10000000-30] [32mPASSED[0m[33m [ 60%][0m
+tests/test_signal_engine.py::TestScoreEntityAndSize::test_usd_size_bands[2000000-20] [32mPASSED[0m[33m [ 60%][0m
+tests/test_signal_engine.py::TestScoreEntityAndSize::test_usd_size_bands[600000-10] [32mPASSED[0m[33m [ 61%][0m
+tests/test_signal_engine.py::TestScoreEntityAndSize::test_usd_size_bands[100000-0] [32mPASSED[0m[33m [ 61%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_never_negative [32mPASSED[0m[33m [ 62%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_never_above_100 [32mPASSED[0m[33m [ 63%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[cex_withdrawal_hold-0] [32mPASSED[0m[33m [ 63%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[cex_withdrawal_hold-1] [32mPASSED[0m[33m [ 64%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[cex_withdrawal_hold-600000] [32mPASSED[0m[33m [ 64%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[cex_withdrawal_hold-50000000] [32mPASSED[0m[33m [ 65%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[cex_to_cex-0] [32mPASSED[0m[33m [ 65%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[cex_to_cex-1] [32mPASSED[0m[33m [ 66%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[cex_to_cex-600000] [32mPASSED[0m[33m [ 66%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[cex_to_cex-50000000] [32mPASSED[0m[33m [ 67%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[dormant_activation-0] [32mPASSED[0m[33m [ 67%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[dormant_activation-1] [32mPASSED[0m[33m [ 68%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[dormant_activation-600000] [32mPASSED[0m[33m [ 69%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[dormant_activation-50000000] [32mPASSED[0m[33m [ 69%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[accumulation_series-0] [32mPASSED[0m[33m [ 70%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[accumulation_series-1] [32mPASSED[0m[33m [ 70%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[accumulation_series-600000] [32mPASSED[0m[33m [ 71%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[accumulation_series-50000000] [32mPASSED[0m[33m [ 71%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[cex_deposit-0] [32mPASSED[0m[33m [ 72%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[cex_deposit-1] [32mPASSED[0m[33m [ 72%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[cex_deposit-600000] [32mPASSED[0m[33m [ 73%][0m
+tests/test_signal_engine.py::TestScoreClamping::test_clamp_holds_across_grid[cex_deposit-50000000] [32mPASSED[0m[33m [ 73%][0m
+tests/test_signal_engine.py::TestDepositScoring::test_cex_deposit_adds_15 [32mPASSED[0m[33m [ 74%][0m
+tests/test_signal_engine.py::TestDepositScoring::test_deposit_after_withdrawal_adds_25 [32mPASSED[0m[33m [ 75%][0m
+tests/test_signal_engine.py::TestDepositScoring::test_large_deposit_exit_bonus [32mPASSED[0m[33m [ 75%][0m
+tests/test_signal_engine.py::TestDepositScoring::test_deposit_db_error_fails_safe [32mPASSED[0m[33m [ 76%][0m
+tests/test_signal_engine.py::TestScoreWeights::test_all_score_weight_keys_present [32mPASSED[0m[33m [ 76%][0m
+tests/test_signal_engine.py::TestScoreWeights::test_key_weight_values [32mPASSED[0m[33m [ 77%][0m
+tests/test_signal_engine.py::TestPatternFactors::test_dormant_activation_bonus [32mPASSED[0m[33m [ 77%][0m
+tests/test_signal_engine.py::TestPatternFactors::test_accumulation_series_bonus [32mPASSED[0m[33m [ 78%][0m
+tests/test_signal_engine.py::TestInfrastructureFilter::test_infrastructure_address_returns_none [32mPASSED[0m[33m [ 78%][0m
+tests/test_signal_engine.py::TestSignalEngineLegacy::test_assemble_context_keys [32mPASSED[0m[33m [ 79%][0m
+tests/test_signal_engine.py::TestSignalEngineLegacy::test_score_confirmed_whale [32mPASSED[0m[33m [ 79%][0m
+tests/test_signal_engine.py::TestSignalEngineLegacy::test_score_unknown_routine [32mPASSED[0m[33m [ 80%][0m
+tests/test_triage_alerts.py::TestModuleLevelImports::test_score_address_importable_and_callable [32mPASSED[0m[33m [ 80%][0m
+tests/test_triage_alerts.py::TestModuleLevelImports::test_score_address_is_module_level [32mPASSED[0m[33m [ 81%][0m
+tests/test_triage_alerts.py::TestFlagScores::test_required_flag_scores[SANCTIONS_HIT-100] [32mPASSED[0m[33m [ 82%][0m
+tests/test_triage_alerts.py::TestFlagScores::test_required_flag_scores[MIXER_INTERACTION-50] [32mPASSED[0m[33m [ 82%][0m
+tests/test_triage_alerts.py::TestFlagScores::test_required_flag_scores[SPOOF_TOKEN_SENDER-45] [32mPASSED[0m[33m [ 83%][0m
+tests/test_triage_alerts.py::TestFlagScores::test_required_flag_scores[PASSTHROUGH_PATTERN-35] [32mPASSED[0m[33m [ 83%][0m
+tests/test_triage_alerts.py::TestFlagScores::test_all_scores_positive_ints [32mPASSED[0m[33m [ 84%][0m
+tests/test_triage_alerts.py::TestPriorityThresholds::test_threshold_values [32mPASSED[0m[33m [ 84%][0m
+tests/test_triage_alerts.py::TestPriorityThresholds::test_priority_label_bands[100-CRITICAL] [32mPASSED[0m[33m [ 85%][0m
+tests/test_triage_alerts.py::TestPriorityThresholds::test_priority_label_bands[90-CRITICAL] [32mPASSED[0m[33m [ 85%][0m
+tests/test_triage_alerts.py::TestPriorityThresholds::test_priority_label_bands[89-HIGH] [32mPASSED[0m[33m [ 86%][0m
+tests/test_triage_alerts.py::TestPriorityThresholds::test_priority_label_bands[60-HIGH] [32mPASSED[0m[33m [ 86%][0m
+tests/test_triage_alerts.py::TestPriorityThresholds::test_priority_label_bands[59-ELEVATED] [32mPASSED[0m[33m [ 87%][0m
+tests/test_triage_alerts.py::TestPriorityThresholds::test_priority_label_bands[35-ELEVATED] [32mPASSED[0m[33m [ 88%][0m
+tests/test_triage_alerts.py::TestPriorityThresholds::test_priority_label_bands[34-REVIEW] [32mPASSED[0m[33m [ 88%][0m
+tests/test_triage_alerts.py::TestPriorityThresholds::test_priority_label_bands[15-REVIEW] [32mPASSED[0m[33m [ 89%][0m
+tests/test_triage_alerts.py::TestPriorityThresholds::test_priority_label_bands[14-LOW] [32mPASSED[0m[33m [ 89%][0m
+tests/test_triage_alerts.py::TestPriorityThresholds::test_priority_label_bands[0-LOW] [32mPASSED[0m[33m [ 90%][0m
+tests/test_triage_alerts.py::TestScoreAddress::test_sanctions_hit_scores_critical [32mPASSED[0m[33m [ 90%][0m
+tests/test_triage_alerts.py::TestScoreAddress::test_clean_old_wallet_scores_zero [32mPASSED[0m[33m [ 91%][0m
+tests/test_triage_alerts.py::TestScoreAddress::test_mixer_destination_bonus [32mPASSED[0m[33m [ 91%][0m
+tests/test_triage_alerts.py::TestScoreAddress::test_unknown_ratio_80pct [32mPASSED[0m[33m [ 92%][0m
+tests/test_triage_alerts.py::TestScoreAddress::test_fan_in_context_scores [32mPASSED[0m[33m [ 92%][0m
+tests/test_triage_alerts.py::TestScoreAddress::test_fresh_wallet_signals [32mPASSED[0m[33m [ 93%][0m
+tests/test_triage_alerts.py::TestScoreAddress::test_returns_breakdown_list [32mPASSED[0m[33m [ 94%][0m
+tests/test_triage_alerts.py::TestPositionalCsvParsing::test_matching_header_and_rows [32mPASSED[0m[33m [ 94%][0m
+tests/test_triage_alerts.py::TestPositionalCsvParsing::test_old_header_new_rows_uses_row_schema [32mPASSED[0m[33m [ 95%][0m
+tests/test_triage_alerts.py::TestPositionalCsvParsing::test_deduplicates_keeping_highest_sender_count [32mPASSED[0m[33m [ 95%][0m
+tests/test_triage_alerts.py::TestPositionalCsvParsing::test_invalid_addresses_dropped [32mPASSED[0m[33m [ 96%][0m
+tests/test_triage_alerts.py::TestPositionalCsvParsing::test_addresses_lowercased [32mPASSED[0m[33m [ 96%][0m
+tests/test_triage_alerts.py::TestPositionalCsvParsing::test_min_senders_filter [32mPASSED[0m[33m [ 97%][0m
+tests/test_triage_alerts.py::TestPositionalCsvParsing::test_missing_file_exits [32mPASSED[0m[33m [ 97%][0m
+tests/test_tweet_generator.py::TestTweetGenerator::test_build_user_prompt_handles_missing_keys [32mPASSED[0m[33m [ 98%][0m
+tests/test_tweet_generator.py::TestTweetGenerator::test_generate_success [32mPASSED[0m[33m [ 98%][0m
+tests/test_tweet_generator.py::TestTweetGenerator::test_validate_draft_length [32mPASSED[0m[33m [ 99%][0m
+tests/test_tweet_generator.py::TestTweetGenerator::test_validate_draft_missing_cashtag [32mPASSED[0m[33m [100%][0m
+
+[33m=============================== warnings summary ===============================[0m
+../../../../../venv/lib/python3.12/site-packages/websockets/legacy/__init__.py:6
+  /home/digitalhub/work/venv/lib/python3.12/site-packages/websockets/legacy/__init__.py:6: DeprecationWarning: websockets.legacy is deprecated; see https://websockets.readthedocs.io/en/stable/howto/upgrade.html for upgrade instructions
+    warnings.warn(  # deprecated in 14.0 - 2024-11-09
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+[33m================== [32m183 passed[0m, [33m[1m1 xfailed[0m, [33m[1m1 warning[0m[33m in 3.82s[0m[33m ===================[0m
