@@ -1,12 +1,14 @@
 import { useState, useEffect, useCallback } from "react";
+import ControlTab     from "./components/ControlTab.jsx";
 import MonitorTab     from "./components/MonitorTab.jsx";
 import TriageTab      from "./components/TriageTab.jsx";
 import SignalsTab     from "./components/SignalsTab.jsx";
 import InvestigateTab from "./components/InvestigateTab.jsx";
 import TraceTab       from "./components/TraceTab.jsx";
-import { MonitorIcon, ChecklistIcon, SignalIcon, SearchIcon, NetworkIcon } from "./components/Icons.jsx";
+import { TerminalIcon, MonitorIcon, ChecklistIcon, SignalIcon, SearchIcon, NetworkIcon } from "./components/Icons.jsx";
 
 const TABS = [
+  { id: "control",     label: "Control",     Icon: TerminalIcon },
   { id: "monitor",     label: "Monitor",     Icon: MonitorIcon },
   { id: "triage",      label: "Triage",      Icon: ChecklistIcon },
   { id: "signals",     label: "Signals",     Icon: SignalIcon },
@@ -16,7 +18,8 @@ const TABS = [
 
 function getHashTab() {
   const hash = window.location.hash.replace("#", "");
-  return TABS.find((t) => t.id === hash)?.id ?? "monitor";
+  // Control is the default tab when no (or an unknown) hash is present
+  return TABS.find((t) => t.id === hash)?.id ?? "control";
 }
 
 function formatUTC() {
@@ -305,6 +308,7 @@ export default function App() {
 
         {/* Main content */}
         <main style={{ flex: 1, overflow: "hidden" }}>
+          {activeTab === "control" && <ControlTab />}
           {activeTab === "monitor" && (
             <MonitorTab onInvestigate={(addr) => navigateTo("investigate", addr)} />
           )}

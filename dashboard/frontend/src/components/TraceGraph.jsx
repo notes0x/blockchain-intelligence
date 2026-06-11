@@ -17,12 +17,13 @@ import { Rnd } from "react-rnd";
 function nodeColor(address, seedAddress, nodeType) {
   if ((address || "").toLowerCase() === (seedAddress || "").toLowerCase()) return "#00BCD4";
   switch (nodeType) {
-    case "mixer":     return "#EF4444";
-    case "cex":       return "#3B82F6";
-    case "defi":      return "#8B5CF6";
-    case "bridge":    return "#F97316";
-    case "high_risk": return "#DC2626";
-    default:          return "#6B7280";
+    case "mixer":      return "#EF4444";
+    case "cex":        return "#3B82F6";
+    case "defi":       return "#8B5CF6";
+    case "bridge":     return "#F97316";
+    case "high_risk":  return "#DC2626";
+    case "sanctioned": return "#F59E0B";
+    default:           return "#6B7280";
   }
 }
 
@@ -33,7 +34,27 @@ const LEGEND_ITEMS = [
   { color: "#8B5CF6", label: "DeFi" },
   { color: "#F97316", label: "Bridge" },
   { color: "#DC2626", label: "High risk" },
+  { color: "#F59E0B", label: "Sanctioned" },
   { color: "#6B7280", label: "Unknown" },
+];
+
+// Edge amounts are ETH (trace weights), not USD — format accordingly
+function formatEdgeAmount(weight, symbol = "ETH") {
+  const w = parseFloat(weight) || 0;
+  if (w >= 1_000_000) return `${(w / 1_000_000).toFixed(1)}M ${symbol}`;
+  if (w >= 1_000)     return `${(w / 1_000).toFixed(1)}K ${symbol}`;
+  if (w >= 1)         return `${w.toFixed(2)} ${symbol}`;
+  return `${w.toFixed(4)} ${symbol}`;
+}
+
+const MARK_COLORS = { suspicious: "#EF4444", verified: "#22C55E" };
+
+const CATEGORY_FILTERS = [
+  { id: "cex",     label: "CEX",     color: "#3B82F6" },
+  { id: "defi",    label: "DeFi",    color: "#8B5CF6" },
+  { id: "bridge",  label: "Bridge",  color: "#F97316" },
+  { id: "mixer",   label: "Mixer",   color: "#EF4444" },
+  { id: "unknown", label: "Unknown", color: "#6B7280" },
 ];
 
 function Legend({ direction }) {
@@ -77,7 +98,7 @@ function CollapseIcon() {
   );
 }
 
-export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, direction = "forward" }) {
+export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward" }) {
   const svgRef = useRef(null);
   const svgExpandRef = useRef(null);
   const containerRef = useRef(null);
@@ -85,6 +106,101 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   const [expanded, setExpanded] = useState(false);
   const [labels, setLabels] = useState({}); // {labelId: {x, y, text}, ...}
   const labelIdRef = useRef(0);
+
+  // ── Context menu + category filters + analyst marks ──────────────
+  const [contextMenu, setContextMenu] = useState({ visible: false, x: 0, y: 0, nodeId: null, nodeLabel: null });
+  const [copiedMenu, setCopiedMenu] = useState(false);
+  // Category filter toggles persist across sessions (analyst preference)
+  const [hiddenCategories, setHiddenCategories] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem("trace_hidden_categories") || "[]")); }
+    catch { return new Set(); }
+  });
+  const hiddenCatsRef = useRef(hiddenCategories);
+  const selRef = useRef(null); // D3 selections of the most recently built graph
+
+  const marksKey = `trace_marks_${(seedAddress || "").toLowerCase()}`;
+
+  function loadMarks() {
+    try { return JSON.parse(localStorage.getItem(marksKey) || "{}"); }
+    catch { return {}; }
+  }
+
+  // Recolor a node live and persist the analyst's verdict
+  function markNode(addr, mark) {
+    const marks = loadMarks();
+    if (mark) marks[addr] = mark; else delete marks[addr];
+    localStorage.setItem(marksKey, JSON.stringify(marks));
+    const s = selRef.current;
+    if (s) {
+      s.node
+        .filter((d) => d.id === addr)
+        .attr("fill", mark ? MARK_COLORS[mark] : nodeColor(addr, seedAddress, s.nodeTypeMap.get(addr) || "unknown"));
+    }
+  }
+
+  // Hide/show by category without rebuilding the graph
+  function applyCategoryFilters() {
+    const s = selRef.current;
+    if (!s) return;
+    const hidden = hiddenCatsRef.current;
+    const isHidden = (id) => {
+      if ((id || "").toLowerCase() === s.seed) return false; // seed always visible
+      const t = s.nodeTypeMap.get(id) || "unknown";
+      return hidden.has(t);
+    };
+    const nodeDisplay = (d) => (isHidden(d.id) ? "none" : null);
+    const linkDisplay = (d) => {
+      const sid = typeof d.source === "object" ? d.source.id : d.source;
+      const tid = typeof d.target === "object" ? d.target.id : d.target;
+      return isHidden(sid) || isHidden(tid) ? "none" : null;
+    };
+    s.node.attr("display", nodeDisplay);
+    s.label.attr("display", nodeDisplay);
+    s.labelRect.attr("display", nodeDisplay);
+    s.badge?.attr("display", nodeDisplay);
+    s.sanctText?.attr("display", nodeDisplay);
+    s.link.attr("display", linkDisplay);
+    s.edgeLabel.attr("display", linkDisplay);
+  }
+
+  function toggleCategory(cat) {
+    setHiddenCategories((prev) => {
+      const next = new Set(prev);
+      if (next.has(cat)) next.delete(cat); else next.add(cat);
+      hiddenCatsRef.current = next;
+      try { localStorage.setItem("trace_hidden_categories", JSON.stringify([...next])); } catch {}
+      applyCategoryFilters();
+      return next;
+    });
+  }
+
+  function closeMenu() {
+    setContextMenu((m) => (m.visible ? { ...m, visible: false } : m));
+    setCopiedMenu(false);
+  }
+
+  // Close menu on click-elsewhere / Escape
+  useEffect(() => {
+    if (!contextMenu.visible) return;
+    const onClick = () => closeMenu();
+    const onKey = (e) => { if (e.key === "Escape") closeMenu(); };
+    document.addEventListener("click", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [contextMenu.visible]);
+
+  // Add an annotation label (existing react-rnd feature) at the menu position
+  function addLabelAtMenu() {
+    const container = (expanded ? containerExpandRef : containerRef).current;
+    const rect = container?.getBoundingClientRect();
+    const x = rect ? Math.max(0, contextMenu.x - rect.left) : 100;
+    const y = rect ? Math.max(0, contextMenu.y - rect.top) : 100;
+    const newId = `label_${labelIdRef.current++}`;
+    setLabels((prev) => ({ ...prev, [newId]: { x, y, text: "", isEditing: true } }));
+  }
 
   // Load labels from localStorage on mount
   useEffect(() => {
@@ -161,13 +277,20 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       }
     }
 
-    // FIX 3: Pin seed node to exact center before simulation starts
-    // Verify seed node is found by comparing lowercased addresses
+    // FIX 3: Pin seed node to exact center before simulation starts —
+    // but ONLY for the initial layout. If the analyst dragged the seed,
+    // its position was restored from localStorage above (fx/fy set) and
+    // must be honored; re-pinning to center on every rebuild made the
+    // seed snap back and impossible to reposition.
     const seedNode = graphNodes.find((n) => n.id.toLowerCase() === seed);
     if (seedNode) {
-      seedNode.fx = width / 2;
-      seedNode.fy = height / 2;
-      console.log(`[TraceGraph] Seed node found and pinned to center (${width / 2}, ${height / 2}):`, seedNode.id);
+      if (seedNode.fx == null || seedNode.fy == null) {
+        seedNode.fx = width / 2;
+        seedNode.fy = height / 2;
+        console.log(`[TraceGraph] Seed node pinned to center (${width / 2}, ${height / 2}):`, seedNode.id);
+      } else {
+        console.log(`[TraceGraph] Seed node restored at saved position (${seedNode.fx.toFixed(1)}, ${seedNode.fy.toFixed(1)}):`, seedNode.id);
+      }
     } else {
       console.warn(`[TraceGraph] WARNING: Seed node NOT found for ${seed}. Available nodes:`, graphNodes.map(n => n.id.toLowerCase()).slice(0, 5));
     }
@@ -210,6 +333,17 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         .on("zoom", (event) => g.attr("transform", event.transform))
     );
 
+    // Right-click on empty canvas: suppress browser menu, close ours.
+    // Node-level contextmenu handlers stopPropagation, so this only
+    // fires off-node.
+    svg.on("contextmenu", (event) => {
+      event.preventDefault();
+      closeMenu();
+    });
+
+    // Analyst verdict marks (suspicious/verified) persisted per seed
+    const marks = loadMarks();
+
     // Professional fund-flow layout: stable hierarchical arrangement
     // - Seed pinned to center
     // - Strong link forces keep related nodes together
@@ -230,12 +364,26 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .attr("stroke-width", (d) => wScale(d.weight))
       .attr("marker-end", "url(#arrow)");
 
+    // ENHANCEMENT 2: hover tooltip with full amount + tx hash (if present)
+    link.append("title").text((d) => {
+      const e = edges.find((x) => x.from === (typeof d.source === "object" ? d.source.id : d.source)
+                              && x.to === (typeof d.target === "object" ? d.target.id : d.target));
+      const tx = e?.tx_hash ? `\n${e.tx_hash}` : "";
+      return `${d.weight} ${e?.token || "ETH"}${tx}`;
+    });
+
+    // ENHANCEMENT 2: formatted edge amount labels with a dark halo so
+    // they stay readable over edges (SVG text has no background fill)
     const edgeLabel = g.append("g").selectAll("text").data(links).join("text")
-      .attr("fill", "#64748b")
-      .attr("font-size", 9)
+      .attr("fill", "#64748B")
+      .attr("font-size", 10)
       .attr("font-family", "monospace")
       .attr("text-anchor", "middle")
-      .text((d) => d.weight.toFixed(3));
+      .attr("stroke", "#0D0F17")
+      .attr("stroke-width", 3)
+      .attr("paint-order", "stroke")
+      .style("pointer-events", "none")
+      .text((d) => formatEdgeAmount(d.weight));
 
     let draggedNodeId = null;
     let lastAlpha = null;
@@ -289,12 +437,28 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     const node = g.append("g").selectAll("circle").data(graphNodes).join("circle")
       .attr("r", (d) => rScale(d.totalEth))
-      .attr("fill", (d) => nodeColor(d.id, seedAddress, nodeTypeMap.get(d.id) || "unknown")) // Fix 2
+      .attr("fill", (d) =>
+        MARK_COLORS[marks[d.id]] ||
+        nodeColor(d.id, seedAddress, nodeTypeMap.get(d.id) || "unknown")) // Fix 2 + analyst marks
       .attr("fill-opacity", 0.85)
-      .attr("stroke", "#0f1524")
-      .attr("stroke-width", 1.5)
+      // ENHANCEMENT 5: sanctioned nodes get a prominent orange border
+      .attr("stroke", (d) => (nodeTypeMap.get(d.id) === "sanctioned" ? "#F97316" : "#0f1524"))
+      .attr("stroke-width", (d) => (nodeTypeMap.get(d.id) === "sanctioned" ? 3 : 1.5))
       .style("cursor", "pointer")
       .on("click", (_, d) => onNodeClick?.(d.id))
+      // ENHANCEMENT 1: right-click context menu
+      .on("contextmenu", (event, d) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setCopiedMenu(false);
+        setContextMenu({
+          visible: true,
+          x: event.clientX,
+          y: event.clientY,
+          nodeId: d.id,
+          nodeLabel: labelMap.get(d.id) || "",
+        });
+      })
       .call(
         d3.drag()
           .on("start", (event, d) => {
@@ -336,6 +500,14 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               .attr("x", d.x - 35)
               .attr("y", d.y + rScale(d.totalEth) - 5);
 
+            // Keep risk decorations attached while dragging
+            badge.filter(n => n.id === d.id)
+              .attr("x", d.x + rScale(d.totalEth) * 0.85)
+              .attr("y", d.y - rScale(d.totalEth) * 0.85 + 4);
+            sanctText.filter(n => n.id === d.id)
+              .attr("x", d.x)
+              .attr("y", d.y + rScale(d.totalEth) + 22);
+
             // Log every 10th drag event to avoid spam
             if (!window.__dragCounter) window.__dragCounter = 0;
             if (window.__dragCounter++ % 10 === 0) {
@@ -371,7 +543,52 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           })
       );
 
-    node.append("title").text((d) => `${d.id}\n${d.totalEth.toFixed(4)} ETH flow`);
+    // ENHANCEMENT 3: full address, entity label, and category in the tooltip
+    node.append("title").text((d) => {
+      const known = labelMap.get(d.id);
+      const cat = (nodeTypeMap.get(d.id) || "unknown").toUpperCase();
+      const mark = marks[d.id] ? `\n[${marks[d.id].toUpperCase()}]` : "";
+      return `${d.id}\n${known || "(unlabeled)"}\n${cat}${mark}\n${d.totalEth.toFixed(4)} ETH flow`;
+    });
+
+    // ENHANCEMENT 5: red exclamation badge on high_risk nodes
+    const badge = g.append("g").selectAll("text")
+      .data(graphNodes.filter((d) => nodeTypeMap.get(d.id) === "high_risk"))
+      .join("text")
+      .attr("fill", "#EF4444")
+      .attr("font-size", 12)
+      .attr("font-weight", 700)
+      .attr("font-family", "monospace")
+      .attr("text-anchor", "middle")
+      .attr("stroke", "#0D0F17")
+      .attr("stroke-width", 2)
+      .attr("paint-order", "stroke")
+      .style("pointer-events", "none")
+      .text("!");
+
+    // ENHANCEMENT 5: "SANCTIONED" tag under sanctioned node labels
+    const sanctText = g.append("g").selectAll("text")
+      .data(graphNodes.filter((d) => nodeTypeMap.get(d.id) === "sanctioned"))
+      .join("text")
+      .attr("fill", "#F97316")
+      .attr("font-size", 7)
+      .attr("font-weight", 700)
+      .attr("font-family", "monospace")
+      .attr("letter-spacing", "0.08em")
+      .attr("text-anchor", "middle")
+      .style("pointer-events", "none")
+      .text("SANCTIONED");
+
+    // ENHANCEMENT 5: pulsing border on mixer nodes — alternate stroke color
+    // (CSS animation can't reach individual SVG sim nodes cleanly)
+    const mixerSel = node.filter((d) => nodeTypeMap.get(d.id) === "mixer");
+    let pulseOn = false;
+    const pulseTimer = mixerSel.empty() ? null : setInterval(() => {
+      pulseOn = !pulseOn;
+      mixerSel
+        .attr("stroke", pulseOn ? "#EF4444" : "#7F1D1D")
+        .attr("stroke-width", 3);
+    }, 1500);
 
     // Store custom labels in a map (can be edited by user)
     const customLabels = new Map();
@@ -428,18 +645,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         }
       });
 
-    let tickCount = 0;
-    sim.on("tick", () => {
-      if (tickCount === 0) {
-        console.log("[D3 Sim] Simulation started", { alpha: sim.alpha() });
-      }
-      if (tickCount % 20 === 0 && draggedNodeId) {
-        const draggedNode = graphNodes.find(n => n.id === draggedNodeId);
-        if (draggedNode) {
-          console.log(`[D3 Sim] TICK ${tickCount}: dragged node ${draggedNodeId.slice(0,6)} at (${draggedNode.x.toFixed(1)}, ${draggedNode.y.toFixed(1)}), fx=${draggedNode.fx?.toFixed(1)}, fy=${draggedNode.fy?.toFixed(1)}`);
-        }
-      }
-      tickCount++;
+    // All position updates in one place so both the tick handler and the
+    // seed whole-graph drag can repaint everything identically
+    function redrawAll() {
       // Clip line endpoints to node boundaries so arrowhead tip lands exactly at the node edge
       link
         .attr("x1", (d) => {
@@ -474,9 +682,26 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         .attr("x", (d) => d.x - 35)
         .attr("y", (d) => d.y + rScale(d.totalEth) - 5);
       label.attr("x", (d) => d.x).attr("y", (d) => d.y);
-    });
+      // ENHANCEMENT 5: keep risk decorations attached to their nodes
+      badge
+        .attr("x", (d) => d.x + rScale(d.totalEth) * 0.85)
+        .attr("y", (d) => d.y - rScale(d.totalEth) * 0.85 + 4);
+      sanctText
+        .attr("x", (d) => d.x)
+        .attr("y", (d) => d.y + rScale(d.totalEth) + 22);
+    }
 
-    return () => sim.stop();
+    sim.on("tick", redrawAll);
+
+    // Register selections so context-menu marks and category filters can
+    // update the live graph without a rebuild
+    selRef.current = { node, link, label, labelRect, edgeLabel, badge, sanctText, nodeTypeMap, seed };
+    applyCategoryFilters();
+
+    return () => {
+      sim.stop();
+      if (pulseTimer) clearInterval(pulseTimer);
+    };
   }
 
   // Draw on the normal SVG
@@ -755,8 +980,131 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     );
   };
 
+  // ── Category filter overlay (bottom-left of graph canvas) ─────────
+  const FilterBar = () => (
+    <div style={{ position: "absolute", bottom: "10px", left: "10px", zIndex: 20, display: "flex", gap: "4px" }}>
+      {CATEGORY_FILTERS.map(({ id, label, color }) => {
+        const hidden = hiddenCategories.has(id);
+        return (
+          <button
+            key={id}
+            onClick={() => toggleCategory(id)}
+            title={hidden ? `Show ${label} nodes` : `Hide ${label} nodes`}
+            style={{
+              fontFamily:    "monospace",
+              fontSize:      "10px",
+              letterSpacing: "0.06em",
+              fontWeight:    700,
+              padding:       "3px 9px",
+              borderRadius:  "2px",
+              cursor:        "pointer",
+              background:    hidden ? "transparent" : color,
+              color:         hidden ? "#64748B" : "#fff",
+              border:        `1px solid ${hidden ? "#334155" : color}`,
+            }}
+          >
+            {label.toUpperCase()}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  // ── Right-click context menu ───────────────────────────────────────
+  const MENU_W = 232, MENU_H = 268;
+  const menuX = contextMenu.x + MENU_W > window.innerWidth  ? contextMenu.x - MENU_W : contextMenu.x;
+  const menuY = contextMenu.y + MENU_H > window.innerHeight ? contextMenu.y - MENU_H : contextMenu.y;
+
+  const menuItemStyle = {
+    display:       "flex",
+    alignItems:    "center",
+    gap:           "8px",
+    width:         "100%",
+    textAlign:     "left",
+    background:    "none",
+    border:        "none",
+    color:         "#CBD5E1",
+    fontFamily:    "monospace",
+    fontSize:      "11px",
+    padding:       "6px 12px",
+    cursor:        "pointer",
+  };
+
+  const MenuItem = ({ onClick, children }) => (
+    <button
+      onClick={(e) => { e.stopPropagation(); onClick(); }}
+      style={menuItemStyle}
+      onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(59,130,246,0.12)"; }}
+      onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
+    >
+      {children}
+    </button>
+  );
+
+  const contextMenuEl = contextMenu.visible && (
+    <div
+      style={{
+        position:     "fixed",
+        left:         menuX,
+        top:          menuY,
+        zIndex:       10000,
+        minWidth:     `${MENU_W}px`,
+        background:   "var(--bg-elevated, #131722)",
+        border:       "1px solid var(--border-normal, #2A3142)",
+        borderRadius: "4px",
+        boxShadow:    "0 8px 24px rgba(0,0,0,0.55)",
+        paddingBottom: "4px",
+        overflow:     "hidden",
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <div style={{
+        fontFamily:   "monospace",
+        fontSize:     "11px",
+        color:        "#E2E8F0",
+        padding:      "8px 12px",
+        borderBottom: "1px solid var(--border-dim, #1E2433)",
+        background:   "rgba(255,255,255,0.03)",
+      }}>
+        {contextMenu.nodeId ? `${contextMenu.nodeId.slice(0, 6)}...${contextMenu.nodeId.slice(-4)}` : ""}
+        {contextMenu.nodeLabel && (
+          <span style={{ display: "block", color: "#F59E0B", fontSize: "10px", marginTop: "2px" }}>
+            {contextMenu.nodeLabel}
+          </span>
+        )}
+      </div>
+      <MenuItem onClick={() => { onNodeClick?.(contextMenu.nodeId); closeMenu(); }}>
+        🔍 Investigate address
+      </MenuItem>
+      <MenuItem onClick={() => { onTrace?.(contextMenu.nodeId, "forward"); closeMenu(); }}>
+        → Trace forward from here
+      </MenuItem>
+      <MenuItem onClick={() => { onTrace?.(contextMenu.nodeId, "backward"); closeMenu(); }}>
+        ← Trace backward from here
+      </MenuItem>
+      <MenuItem onClick={async () => {
+        try { await navigator.clipboard.writeText(contextMenu.nodeId); } catch {}
+        setCopiedMenu(true);
+        setTimeout(closeMenu, 800);
+      }}>
+        {copiedMenu ? "✓ Copied" : "📋 Copy address"}
+      </MenuItem>
+      <MenuItem onClick={() => { addLabelAtMenu(); closeMenu(); }}>
+        🏷 Add label
+      </MenuItem>
+      <MenuItem onClick={() => { markNode(contextMenu.nodeId, "suspicious"); closeMenu(); }}>
+        ⚠️ Mark suspicious
+      </MenuItem>
+      <MenuItem onClick={() => { markNode(contextMenu.nodeId, "verified"); closeMenu(); }}>
+        ✓ Mark verified
+      </MenuItem>
+    </div>
+  );
+
   return (
     <>
+      {contextMenuEl}
+
       {/* ── Full-screen overlay ──────────────────────────────────── */}
       {expanded && (
         <div className="fixed inset-0 z-50 flex flex-col" style={{ background: "#060a14" }}>
@@ -801,6 +1149,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
                 label={label}
               />
             ))}
+            <FilterBar />
           </div>
         </div>
       )}
@@ -851,6 +1200,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               label={label}
             />
           ))}
+          {edges && edges.length > 0 && <FilterBar />}
         </div>
 
         {(!edges || edges.length === 0) && (

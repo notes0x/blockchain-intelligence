@@ -4,15 +4,24 @@ Flask backend for Blockchain Intelligence Dashboard.
 Reads existing CSV output files and spawns investigation/trace subprocesses.
 Never imports from or modifies the existing toolkit scripts.
 """
+# CHANGE LOG
+# 2026-06-11  NEW: SelfHealingPipe — _ensure_monitor_pipe() now logs
+#             pipe-pane failures (previously swallowed) and skips quietly
+#             when the pipe is already attached; /api/system/status also
+#             calls it so a dropped pipe re-attaches on the next dashboard
+#             poll without manual intervention.
 
 import csv
 import json
 import os
+import re as _re
+import shutil
 import subprocess
 import sys
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
@@ -68,11 +77,12 @@ except Exception as _l2_err:
 def get_node_type(address: str) -> str:
     info = _KNOWN_LABELS.get(address.lower(), {})
     category = info.get("category", "").lower()
-    if category == "mixer":     return "mixer"
-    if category == "cex":       return "cex"
-    if category == "defi":      return "defi"
-    if category == "bridge":    return "bridge"
-    if category == "high_risk": return "high_risk"
+    if category == "mixer":      return "mixer"
+    if category == "cex":        return "cex"
+    if category == "defi":       return "defi"
+    if category == "bridge":     return "bridge"
+    if category == "high_risk":  return "high_risk"
+    if category == "sanctioned": return "sanctioned"  # NEW: TraceGraph risk indicator
     return "unknown"
 
 
@@ -88,6 +98,35 @@ CORS(app, resources={r"/api/*": {"origins": "*"}})
 jobs: dict = {}
 jobs_lock = threading.Lock()
 MAX_JOBS = 3
+
+# NEW: AnsiColors — server-side ANSI stripper. Applied only to the pipeline,
+# enrichment, and triage SSE streams (plain text suffices there). The monitor
+# and investigate/trace streams keep their escape codes; the frontend renders
+# them as colors with ansi-to-html.
+_ANSI_ESCAPE = _re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
+
+
+def strip_ansi(text: str) -> str:
+    return _ANSI_ESCAPE.sub('', text)
+
+# System process state — NEW: ControlTab
+# The chain monitor runs in a tmux session so it outlives the Flask process;
+# its "job id" is the sentinel string 'tmux:monitor', never a jobs{} entry.
+# Pipeline / enrichment / triage are short-lived spawn_job() subprocesses.
+_monitor_job_id = None
+_monitor_start_time = None
+_pipeline_job_id = None
+_enrich_job_id = None
+_triage_job_id = None
+_last_pipeline_summary = None
+
+MONITOR_TMUX_SESSION = "monitor"
+# Dashboard-managed window inside the session. Targeting a dedicated window
+# (not the session's active pane) matters: the analyst keeps an interactive
+# shell in this session, and stop must never kill their shell.
+MONITOR_TMUX_WINDOW = "chainmon"
+MONITOR_TMUX_TARGET = f"{MONITOR_TMUX_SESSION}:{MONITOR_TMUX_WINDOW}"
+MONITOR_LOG = os.path.join(PROJECT_ROOT, "logs", "monitor.log")
 
 # Positional schema for alerts CSV (actual file has 33 cols; we map all)
 ALERT_SCHEMA = [
@@ -184,8 +223,10 @@ def spawn_job(cmd: list[str], meta: dict) -> str:
     return job_id
 
 
-def sse_stream(job_id: str):
-    """Generator that yields SSE events from a job's stdout buffer."""
+def sse_stream(job_id: str, strip: bool = False):
+    """Generator that yields SSE events from a job's stdout buffer.
+    strip=True removes ANSI escape codes server-side (pipeline, enrichment,
+    triage); default False preserves them for client-side color rendering."""
     sent = 0
     while True:
         with jobs_lock:
@@ -198,7 +239,8 @@ def sse_stream(job_id: str):
 
         new_lines = current_lines[sent:]
         for line in new_lines:
-            yield f"data: {json.dumps({'line': line})}\n\n"
+            out = strip_ansi(line) if strip else line  # NEW: AnsiColors
+            yield f"data: {json.dumps({'line': out})}\n\n"
             sent += 1
 
         if status != "running" and sent >= len(current_lines):
@@ -869,6 +911,474 @@ def api_signals_wallet_lifecycle(address: str):
     except Exception as e:
         app.logger.error(f"[api_signals_wallet_lifecycle] {address}: {e}")
         return jsonify({"error": str(e)}), 500
+
+
+# ── System control — NEW: ControlTab ───────────────────────────────
+# The Control tab replaces day-to-day terminal commands: start/stop the
+# chain monitor (tmux), run the pipeline, enrichment, and manual triage
+# (spawn_job subprocesses), and stream their output over SSE.
+
+def _monitor_process_info():
+    """(pid, started_at_iso, uptime_seconds) of any running chain_monitor.py
+    process, however it was started. (None, None, None) when absent.
+    Process truth, not tmux truth: the 'monitor' session can exist as an
+    idle analyst shell long after the monitor itself has died."""
+    try:
+        import psutil
+        for proc in psutil.process_iter(["pid", "cmdline", "create_time"]):
+            cmdline = proc.info.get("cmdline") or []
+            if any("chain_monitor.py" in str(c) for c in cmdline):
+                created = datetime.fromtimestamp(
+                    proc.info["create_time"], tz=timezone.utc
+                )
+                uptime = int((datetime.now(timezone.utc) - created).total_seconds())
+                return proc.info["pid"], created.isoformat(), uptime
+    except Exception:
+        pass
+    return None, None, None
+
+
+def _monitor_is_running() -> bool:
+    pid, _, _ = _monitor_process_info()
+    return pid is not None
+
+
+def _monitor_window_exists() -> bool:
+    """True when the dashboard-managed window monitor:chainmon exists."""
+    try:
+        result = subprocess.run(
+            ['tmux', 'list-windows', '-t', MONITOR_TMUX_SESSION,
+             '-F', '#{window_name}'],
+            capture_output=True, text=True
+        )
+        return result.returncode == 0 and MONITOR_TMUX_WINDOW in result.stdout.split()
+    except Exception:
+        return False
+
+
+def _ensure_monitor_pipe():
+    """Attach tmux pipe-pane on the managed window so monitor output lands
+    in MONITOR_LOG. -o makes this idempotent (no-op when a pipe is open).
+    Does nothing when the monitor is not dashboard-managed."""
+    if not _monitor_window_exists():
+        return
+    try:
+        # NEW: SelfHealingPipe — skip quietly when a pipe is already
+        # attached so the frequently polled status route does not spam
+        # the Flask log with attach messages.
+        check = subprocess.run(
+            ['tmux', 'list-panes', '-t', MONITOR_TMUX_TARGET,
+             '-F', '#{pane_pipe}'],
+            capture_output=True, text=True
+        )
+        if check.returncode == 0 and '1' in check.stdout.split():
+            return
+        os.makedirs(os.path.dirname(MONITOR_LOG), exist_ok=True)
+        result = subprocess.run(
+            ['tmux', 'pipe-pane', '-o', '-t', MONITOR_TMUX_TARGET,
+             f'cat >> {MONITOR_LOG}'],
+            capture_output=True
+        )
+        # NEW: SelfHealingPipe — surface silent pipe-pane failures in the
+        # Flask log instead of swallowing them.
+        if result.returncode != 0:
+            print(f"[app] pipe-pane failed: "
+                  f"{result.stderr.decode(errors='replace').strip()}", flush=True)
+        else:
+            print("[app] pipe-pane attached successfully", flush=True)
+    except Exception:
+        pass
+
+
+def _start_monitor(catchup_blocks=600):
+    """Start chain_monitor.py in the dashboard-managed tmux window
+    monitor:chainmon (creating the session if needed, joining the
+    analyst's existing session otherwise). Returns (job_id, error)."""
+    global _monitor_job_id, _monitor_start_time
+
+    if _monitor_is_running():
+        return None, "Monitor already running"
+
+    if not shutil.which('tmux'):
+        return None, "tmux not found — install with: sudo apt install tmux"
+
+    monitor_cmd = [
+        sys.executable, '-u',
+        os.path.join(PROJECT_ROOT, 'chain_monitor.py'),
+        '--catchup-blocks', str(catchup_blocks),
+        '--auto-triage'
+    ]
+
+    session_exists = subprocess.run(
+        ['tmux', 'has-session', '-t', MONITOR_TMUX_SESSION],
+        capture_output=True
+    ).returncode == 0
+
+    if session_exists:
+        # Remove a leftover dead managed window, then add ours without
+        # stealing focus from an attached analyst (-d).
+        if _monitor_window_exists():
+            subprocess.run(['tmux', 'kill-window', '-t', MONITOR_TMUX_TARGET],
+                           capture_output=True)
+        cmd = ['tmux', 'new-window', '-d', '-t', f'{MONITOR_TMUX_SESSION}:',
+               '-n', MONITOR_TMUX_WINDOW, '-c', PROJECT_ROOT] + monitor_cmd
+    else:
+        cmd = ['tmux', 'new-session', '-d', '-s', MONITOR_TMUX_SESSION,
+               '-n', MONITOR_TMUX_WINDOW, '-c', PROJECT_ROOT] + monitor_cmd
+
+    result = subprocess.run(cmd, capture_output=True)
+    if result.returncode != 0:
+        return None, f"tmux error: {result.stderr.decode(errors='replace').strip()}"
+
+    _ensure_monitor_pipe()
+    _monitor_job_id = 'tmux:monitor'
+    _monitor_start_time = datetime.now(timezone.utc)
+    return 'tmux:monitor', None
+
+
+def _stop_monitor() -> bool:
+    """Kill only the dashboard-managed window — never the analyst's
+    shell or an unmanaged monitor process."""
+    global _monitor_job_id, _monitor_start_time
+    if not _monitor_window_exists():
+        return False
+    result = subprocess.run(
+        ['tmux', 'kill-window', '-t', MONITOR_TMUX_TARGET],
+        capture_output=True
+    )
+    _monitor_job_id = None
+    _monitor_start_time = None
+    return result.returncode == 0
+
+
+def _monitor_sse_stream(last_n_lines=50):
+    """SSE generator tailing MONITOR_LOG. Never ends while the monitor
+    runs; emits a ':' heartbeat every 15 s of silence so proxies do not
+    close the stream, and a done event when the tmux session dies."""
+    try:
+        with open(MONITOR_LOG, encoding="utf-8", errors="replace") as ctx:
+            for line in ctx.readlines()[-last_n_lines:]:
+                yield f"data: {json.dumps({'line': line.rstrip()})}\n\n"
+    except FileNotFoundError:
+        pass
+
+    last_beat = time.time()
+    last_check = time.time()
+    f = None
+    try:
+        while True:
+            if f is None:
+                try:
+                    f = open(MONITOR_LOG, encoding="utf-8", errors="replace")
+                    f.seek(0, 2)  # follow new lines only
+                except FileNotFoundError:
+                    pass
+            line = f.readline() if f else ""
+            if line:
+                yield f"data: {json.dumps({'line': line.rstrip()})}\n\n"
+                last_beat = time.time()
+                continue
+            now = time.time()
+            if now - last_check > 5:
+                last_check = now
+                if not _monitor_is_running():
+                    yield f"data: {json.dumps({'done': True, 'status': 'stopped'})}\n\n"
+                    return
+            if now - last_beat > 15:
+                yield ":\n\n"  # SSE comment heartbeat
+                last_beat = now
+            time.sleep(0.1)
+    finally:
+        if f:
+            f.close()
+
+
+def _job_state(job_id):
+    """(running, started_at) for a spawn_job id, (False, None) if unknown."""
+    if not job_id:
+        return False, None
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job:
+            return False, None
+        return job["status"] == "running", job.get("started_at")
+
+
+def _parse_pipeline_summary():
+    """Extract the most recent 'Pipeline complete: {...}' dict from the
+    pipeline job's output lines. Cached in _last_pipeline_summary so it
+    survives until the next run."""
+    global _last_pipeline_summary
+    if not _pipeline_job_id:
+        return _last_pipeline_summary
+    with jobs_lock:
+        job = jobs.get(_pipeline_job_id)
+        lines = list(job["lines"]) if job else []
+    for line in reversed(lines):
+        m = _re.search(r"Pipeline complete: (\{.*\})", line)
+        if m:
+            try:
+                import ast
+                _last_pipeline_summary = ast.literal_eval(m.group(1))
+            except Exception:
+                pass
+            break
+    return _last_pipeline_summary
+
+
+@app.get("/api/system/status")
+def api_system_status():
+    _ensure_monitor_pipe()  # NEW: SelfHealingPipe — re-attach dropped pipe
+    pid, started_at, uptime = _monitor_process_info()
+    monitor_running = pid is not None
+
+    try:
+        last_alert_count = len(read_alerts_csv())
+    except Exception:
+        last_alert_count = 0
+
+    pipeline_running, pipeline_started = _job_state(_pipeline_job_id)
+    enrich_running, _ = _job_state(_enrich_job_id)
+    triage_running, _ = _job_state(_triage_job_id)
+
+    queue_depth = 0
+    pending_count = 0
+    if L2_AVAILABLE:
+        try:
+            row = l2_db.fetch_one(
+                "SELECT COUNT(*) AS c FROM enrichment_jobs WHERE status = 'queued'"
+            )
+            queue_depth = int(row['c']) if row else 0
+        except Exception:
+            pass
+        try:
+            row = l2_db.fetch_one(
+                "SELECT COUNT(*) AS c FROM signal_events WHERE tweet_status = 'pending'"
+            )
+            pending_count = int(row['c']) if row else 0
+        except Exception:
+            pass
+
+    return jsonify({
+        "monitor": {
+            "running": monitor_running,
+            "pid": pid,
+            "started_at": started_at,
+            "uptime_seconds": uptime,
+            "last_alert_count": last_alert_count,
+            "job_id": "tmux:monitor" if monitor_running else None,
+            # False when the monitor runs outside the dashboard-managed
+            # tmux window — STOP is refused in that case.
+            "managed": _monitor_window_exists(),
+        },
+        "pipeline": {
+            "running": pipeline_running,
+            "job_id": _pipeline_job_id,
+            "last_run_at": pipeline_started,
+            "last_run_summary": None if pipeline_running else _parse_pipeline_summary(),
+        },
+        "enrichment": {
+            "running": enrich_running,
+            "job_id": _enrich_job_id,
+            "queue_depth": queue_depth,
+        },
+        "triage": {
+            "running": triage_running,
+            "job_id": _triage_job_id,
+            "pending_count": pending_count,
+        },
+    })
+
+
+@app.post("/api/system/monitor/start")
+def api_system_monitor_start():
+    data = request.get_json(silent=True) or {}
+    try:
+        catchup_blocks = int(data.get("catchup_blocks") or 600)
+    except (TypeError, ValueError):
+        catchup_blocks = 600
+
+    job_id, err = _start_monitor(catchup_blocks)
+    if err:
+        status = 409 if "already running" in err.lower() else 500
+        return jsonify({"error": err}), status
+    return jsonify({"job_id": job_id, "status": "started"})
+
+
+@app.post("/api/system/monitor/stop")
+def api_system_monitor_stop():
+    if not _monitor_is_running():
+        return jsonify({"status": "not_running"})
+    if not _monitor_window_exists():
+        return jsonify({
+            "error": "Monitor is running but was not started by the dashboard "
+                     "— stop it from the terminal or tmux window where it was launched"
+        }), 409
+    ok = _stop_monitor()
+    return jsonify({"status": "stopped" if ok else "error"})
+
+
+@app.get("/api/system/monitor/stream/<path:job_id>")
+def api_system_monitor_stream(job_id: str):
+    # job_id is the 'tmux:monitor' sentinel — the stream always tails the
+    # monitor log regardless of its value.
+    _ensure_monitor_pipe()
+    return Response(
+        stream_with_context(_monitor_sse_stream()),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@app.post("/api/system/pipeline/run")
+def api_system_pipeline_run():
+    global _pipeline_job_id
+    data = request.get_json(silent=True) or {}
+    try:
+        hours = int(data.get("hours") or 24)
+    except (TypeError, ValueError):
+        hours = 24
+    try:
+        min_usd = float(data.get("min_usd") or 500000)
+    except (TypeError, ValueError):
+        min_usd = 500000.0
+    dry_run = bool(data.get("dry_run"))
+
+    running, _ = _job_state(_pipeline_job_id)
+    if running:
+        return jsonify({"error": "Pipeline already running"}), 409
+
+    cmd = [
+        sys.executable, "-u",
+        os.path.join(PROJECT_ROOT, "main.py"),
+        "run",
+        "--hours", str(hours),
+        "--min-usd", str(min_usd),
+    ]
+    if dry_run:
+        cmd.append("--dry-run")
+
+    job_id = spawn_job(cmd, {
+        "type": "pipeline",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "hours": hours, "min_usd": min_usd, "dry_run": dry_run,
+    })
+    _pipeline_job_id = job_id
+    return jsonify({"job_id": job_id, "status": "started"})
+
+
+@app.get("/api/system/pipeline/stream/<job_id>")
+def api_system_pipeline_stream(job_id: str):
+    if job_id not in jobs:
+        return jsonify({"error": "job not found"}), 404
+    return Response(
+        stream_with_context(sse_stream(job_id, strip=True)),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@app.post("/api/system/enrich")
+def api_system_enrich():
+    global _enrich_job_id
+    data = request.get_json(silent=True) or {}
+    try:
+        batch = int(data.get("batch") or 20)
+    except (TypeError, ValueError):
+        batch = 20
+
+    running, _ = _job_state(_enrich_job_id)
+    if running:
+        return jsonify({"error": "Enrichment already running"}), 409
+
+    cmd = [
+        sys.executable, "-u",
+        os.path.join(PROJECT_ROOT, "main.py"),
+        "enrich",
+        "--batch", str(batch),
+    ]
+    job_id = spawn_job(cmd, {
+        "type": "enrich",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "batch": batch,
+    })
+    _enrich_job_id = job_id
+    return jsonify({"job_id": job_id, "status": "started"})
+
+
+@app.get("/api/system/enrich/stream/<job_id>")
+def api_system_enrich_stream(job_id: str):
+    if job_id not in jobs:
+        return jsonify({"error": "job not found"}), 404
+    return Response(
+        stream_with_context(sse_stream(job_id, strip=True)),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@app.post("/api/system/triage")
+def api_system_triage():
+    global _triage_job_id
+    data = request.get_json(silent=True) or {}
+    skip_known = data.get("skip_known", True)
+    try:
+        min_eth = float(data.get("min_eth") or 1.0)
+    except (TypeError, ValueError):
+        min_eth = 1.0
+
+    running, _ = _job_state(_triage_job_id)
+    if running:
+        return jsonify({"error": "Triage already running"}), 409
+
+    cmd = [
+        sys.executable, "-u",
+        os.path.join(PROJECT_ROOT, "triage_alerts.py"),
+        "--skip-known" if skip_known else "",
+        "--min-eth", str(min_eth),
+    ]
+    cmd = [c for c in cmd if c]  # filter out empty strings
+
+    job_id = spawn_job(cmd, {
+        "type": "triage",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "skip_known": bool(skip_known), "min_eth": min_eth,
+    })
+    _triage_job_id = job_id
+    return jsonify({"job_id": job_id, "status": "started"})
+
+
+@app.get("/api/system/triage/stream/<job_id>")
+def api_system_triage_stream(job_id: str):
+    if job_id not in jobs:
+        return jsonify({"error": "job not found"}), 404
+    return Response(
+        stream_with_context(sse_stream(job_id, strip=True)),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@app.post("/api/system/cancel/<job_id>")
+def api_system_cancel(job_id: str):
+    status = _cancel_job(job_id)
+    return jsonify({"status": status})
 
 
 # ── Serve built React app ────────────────────────────────────────────

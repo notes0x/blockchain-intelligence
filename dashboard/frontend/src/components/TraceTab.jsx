@@ -10,6 +10,18 @@ function isValidAddress(addr) {
   return /^0x[0-9a-fA-F]{40}$/.test(addr.trim());
 }
 
+// ENHANCEMENT 1 (merge traces): dedupe-append new results onto the graph
+function mergeEdges(prev, next) {
+  const key = (e) => `${e.from}|${e.to}|${e.weight}|${e.tx_hash || ""}`;
+  const seen = new Set(prev.map(key));
+  return [...prev, ...next.filter((e) => !seen.has(key(e)))];
+}
+
+function mergeNodeLists(prev, next) {
+  const seen = new Set(prev.map((n) => n.id));
+  return [...prev, ...next.filter((n) => !seen.has(n.id))];
+}
+
 function colorLine(line) {
   if (/error|exception|traceback|fail/i.test(line)) return "text-red-400";
   if (/warning|warn/i.test(line)) return "text-yellow-400";
@@ -66,6 +78,17 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   const [view, setView] = useState("graph"); // "graph" | "logs"
   const [restoredFrom, setRestoredFrom] = useState(null); // { address, completedAt } or null
 
+  // ENHANCEMENT 1 (merge traces): the graph keeps its ORIGINAL seed when a
+  // context-menu trace merges new hops in; the form address can differ.
+  const [graphSeed, setGraphSeed] = useState(() => job?.address ?? "");
+  const mergeRef = useRef(false);
+  const edgesRef = useRef([]);
+  const traceNodesRef = useRef([]);
+  const graphSeedRef = useRef(graphSeed);
+  useEffect(() => { edgesRef.current = edges; }, [edges]);
+  useEffect(() => { traceNodesRef.current = traceNodes; }, [traceNodes]);
+  useEffect(() => { graphSeedRef.current = graphSeed; }, [graphSeed]);
+
   // NEW: Restore trace from localStorage on mount
   useEffect(() => {
     const saved = localStorage.getItem('blockchain_last_trace');
@@ -82,6 +105,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
         setLogLines(state.lines || []);
         setStreamDone(true);
         setView("graph");
+        setGraphSeed(state.address || "");
         setRestoredFrom({ address: state.address, completedAt: state.completedAt });
       } catch (e) {
         console.error("[TraceTab] Failed to restore trace from localStorage:", e);
@@ -97,21 +121,24 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     }
   }, [prefillAddress]);
 
-  async function handleRun() {
-    const addr = address.trim();
+  async function runTrace(addr, dir, merge = false) {
     if (!addr) { setError("Enter an address."); return; }
     if (!isValidAddress(addr)) { setError("Invalid Ethereum address."); return; }
 
-    // NEW: Clear localStorage when starting a new trace
-    localStorage.removeItem('blockchain_last_trace');
-    setRestoredFrom(null);
+    mergeRef.current = merge;
+    if (!merge) {
+      // NEW: Clear localStorage when starting a new trace
+      localStorage.removeItem('blockchain_last_trace');
+      setRestoredFrom(null);
+      setEdges([]);
+      setTraceNodes([]);
+      setGraphSeed(addr);
+    }
 
     setError(null);
     setJobId(null);
     setStreaming(false);
     setStreamDone(false);
-    setEdges([]);
-    setTraceNodes([]);
     setLogLines([]);
     setView("graph");
     onJobStart?.(null);
@@ -120,16 +147,28 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       const res = await fetch("/api/trace", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address: addr, direction, depth, min_eth: parseFloat(minEth) || 0.1, chain }),
+        body: JSON.stringify({ address: addr, direction: dir, depth, min_eth: parseFloat(minEth) || 0.1, chain }),
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error || "Server error"); return; }
-      onJobStart?.({ jobId: data.job_id, address: addr, chain, direction, depth, minEth });
+      onJobStart?.({ jobId: data.job_id, address: addr, chain, direction: dir, depth, minEth });
       setJobId(data.job_id);
       setStreaming(true);
     } catch (e) {
       setError(e.message);
     }
+  }
+
+  function handleRun() {
+    runTrace(address.trim(), direction, false);
+  }
+
+  // ENHANCEMENT 1: launched from the graph's right-click menu — pre-fill
+  // the form, auto-submit, and MERGE results into the existing graph
+  function handleTraceFrom(addr, dir) {
+    setAddress(addr);
+    setDirection(dir);
+    runTrace(addr, dir, true);
   }
 
   async function handleCancel() {
@@ -164,19 +203,37 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
 
             // Only accept result if it has edges; retry if empty
             if (d.edges && d.edges.length > 0) {
-              setEdges(d.edges);
-              const nodesWithoutPositions = d.nodes || [];
-              setTraceNodes(nodesWithoutPositions);
+              // ENHANCEMENT 1: merge mode appends new hops to the existing
+              // graph (dedup by edge identity / node id) instead of replacing
+              const merge = mergeRef.current;
+              const newEdges = merge ? mergeEdges(edgesRef.current, d.edges) : d.edges;
+              const newNodes = merge
+                ? mergeNodeLists(traceNodesRef.current, d.nodes || [])
+                : (d.nodes || []);
+              setEdges(newEdges);
+              setTraceNodes(newNodes);
               setEdgesLoading(false);
+              // Carry over previously dragged node positions so a merge
+              // does not scatter the analyst's arranged layout
+              const posMap = new Map();
+              try {
+                const prevSaved = JSON.parse(localStorage.getItem('blockchain_last_trace') || 'null');
+                (prevSaved?.nodes || []).forEach(n => {
+                  if (n.x !== undefined && n.y !== undefined) posMap.set(n.id, [n.x, n.y]);
+                });
+              } catch {}
               // NEW: Save trace state to localStorage for persistence across refreshes
               const traceState = {
-                address: address.trim(),
+                address: graphSeedRef.current || address.trim(),
                 direction,
                 depth,
                 minEth: parseFloat(minEth) || 0.1,
                 chain,
-                edges: d.edges,
-                nodes: nodesWithoutPositions.map(n => ({ ...n, x: undefined, y: undefined })),
+                edges: newEdges,
+                nodes: newNodes.map(n => {
+                  const p = posMap.get(n.id);
+                  return { ...n, x: p?.[0], y: p?.[1] };
+                }),
                 lines: logLines,
                 completedAt: new Date().toISOString(),
               };
@@ -564,9 +621,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
               : <TraceGraph
                   edges={edges}
                   nodes={traceNodes}
-                  seedAddress={address.trim()}
+                  seedAddress={graphSeed || address.trim()}
                   direction={direction}
                   onNodeClick={(addr) => onInvestigate?.(addr)}
+                  onTrace={handleTraceFrom}
                 />
         )}
 

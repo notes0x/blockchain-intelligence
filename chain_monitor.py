@@ -80,6 +80,9 @@ Dependencies
 #           against @0xUnihax0r drain case (0xF7cFFC27: 0d old, 11 txs/35min,
 #           10.2 ETH via contract-call inflows). Adds LIME-colored terminal
 #           alert with age, nonce, velocity, and ETH signal fields.
+# 2026-06-11 — RpcRetry: boot-time RPC check in ChainMonitor.__init__ now
+#           retries 3x with exponential backoff (1s, 2s) before exiting, so a
+#           transient network blip at launch no longer kills the monitor.
 # =============================================================================
 
 import os
@@ -3176,8 +3179,25 @@ class ChainMonitor:
         self.verbose   = verbose
 
         self.w3 = Web3(Web3.HTTPProvider(http_url, request_kwargs={"timeout": 30}))
-        if not self.w3.is_connected():
-            raise ConnectionError(f"Cannot connect to RPC: {http_url}")
+        # NEW: RpcRetry — boot-time connection check retries through transient
+        # network blips (1s/2s backoff) instead of dying on the first attempt.
+        MAX_RPC_RETRIES = 3
+        for attempt in range(MAX_RPC_RETRIES):
+            try:
+                if self.w3.is_connected():
+                    print(f"[+] Connected to RPC (attempt {attempt + 1})")
+                    break
+                else:
+                    raise ConnectionError("is_connected() returned False")
+            except Exception as e:
+                if attempt == MAX_RPC_RETRIES - 1:
+                    print(f"[!] RPC connection failed after "
+                          f"{MAX_RPC_RETRIES} attempts: {e}")
+                    sys.exit(1)
+                wait = 2 ** attempt  # 1s, 2s, 4s
+                print(f"[!] RPC not ready (attempt {attempt + 1}): {e}. "
+                      f"Retrying in {wait}s...")
+                time.sleep(wait)
 
         self.logger = AlertLogger(output_dir)
         self.state  = StateManager(output_dir)

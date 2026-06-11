@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import AnsiToHtml from "ansi-to-html";
+
+function escapeHtml(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
 
 /**
  * LiveStream — renders an SSE endpoint as a scrolling terminal.
+ * ANSI escape codes in incoming lines are converted to colored HTML
+ * spans (ansi-to-html), so chain_monitor output renders like a real
+ * terminal. Lines are stored as {raw, html}: raw drives the keyword
+ * color heuristic, html is what gets rendered.
  * Props:
  *   url        — SSE endpoint URL
  *   active     — start streaming when true
@@ -14,12 +23,24 @@ export default function LiveStream({ url, active, onDone, maxLines = 2000 }) {
   const [status, setStatus] = useState(null);
   const bottomRef = useRef(null);
   const esRef = useRef(null);
+  const convRef = useRef(null);
 
   useEffect(() => {
     if (!active || !url) return;
     setLines([]);
     setDone(false);
     setStatus(null);
+
+    // Fresh converter per stream: stream:true carries color state across
+    // lines, so conversion happens once at arrival (never on re-render)
+    // and never shares state with another stream.
+    convRef.current = new AnsiToHtml({
+      fg: "#E2E8F0",        // default foreground (matches --text-primary)
+      bg: "#0D0F17",        // default background (matches --bg-page)
+      newline: false,
+      escapeXML: true,
+      stream: true,
+    });
 
     const es = new EventSource(url);
     esRef.current = es;
@@ -28,8 +49,14 @@ export default function LiveStream({ url, active, onDone, maxLines = 2000 }) {
       try {
         const msg = JSON.parse(evt.data);
         if (msg.line !== undefined) {
+          let html;
+          try {
+            html = convRef.current.toHtml(msg.line);
+          } catch {
+            html = escapeHtml(msg.line);
+          }
           setLines((prev) => {
-            const next = [...prev, msg.line];
+            const next = [...prev, { raw: msg.line, html }];
             return next.length > maxLines ? next.slice(-maxLines) : next;
           });
         }
@@ -95,16 +122,27 @@ export default function LiveStream({ url, active, onDone, maxLines = 2000 }) {
 
       {/* Terminal body */}
       <div
-        className="overflow-y-auto p-4 space-y-0.5 font-mono text-xs"
-        style={{ height: "420px", background: "#060a14" }}
+        className="overflow-y-auto space-y-0.5"
+        style={{
+          height:      "420px",
+          background:  "#0D0F17",
+          fontFamily:  "var(--font-mono)",
+          fontSize:    "0.75rem",
+          lineHeight:  1.6,
+          padding:     "12px 16px",
+          whiteSpace:  "pre-wrap",   // preserve chain_monitor's indentation
+          wordBreak:   "break-all",
+        }}
       >
         {lines.length === 0 && !done && (
           <div className="text-slate-600 animate-pulse">Waiting for output…</div>
         )}
         {lines.map((line, i) => (
-          <div key={i} className={`terminal-line ${colorLine(line)}`}>
-            {line || " "}
-          </div>
+          <div
+            key={i}
+            className={`terminal-line ${colorLine(line.raw)}`}
+            dangerouslySetInnerHTML={{ __html: line.html || " " }}
+          />
         ))}
         <div ref={bottomRef} />
       </div>

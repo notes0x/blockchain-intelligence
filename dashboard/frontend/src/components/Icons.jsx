@@ -214,6 +214,32 @@ export function RefreshIcon({ size = 12 }) {
   );
 }
 
+export function PowerIcon({ size = 12 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <path d="M6 1v4" strokeLinecap="round" />
+      <path d="M3.2 3.2a4 4 0 105.6 0" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function StopIcon({ size = 12 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <rect x="2.5" y="2.5" width="7" height="7" rx="0.5" />
+    </svg>
+  );
+}
+
+export function TerminalIcon({ size = 12 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <rect x="1" y="1.5" width="10" height="9" rx="0.5" />
+      <path d="M3 4.5l2 1.5-2 1.5M6.5 8h2.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function SignalIcon({ size = 12 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
