@@ -16,3 +16,8 @@ __pycache__/
 logs/
 _cache/
 venv/
+
+# Live runtime state — machine-local, rewritten continuously by chain_monitor
+alerts/chain_monitor_state.json
+alerts/fan_in_excludes.json
+.claude/
