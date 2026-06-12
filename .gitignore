@@ -21,3 +21,27 @@ venv/
 alerts/chain_monitor_state.json
 alerts/fan_in_excludes.json
 .claude/
+
+# Test / build caches
+.pytest_cache/
+*.egg-info/
+.venv/
+
+# Trace resume state — regenerated per run
+checkpoints/
+
+# Frontend build
+dashboard/frontend/build/
+dashboard/frontend/node_modules/
+
+# Database dumps
+*.sql.bak
+*.dump
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Large data files (note: known_labels_supplement.json is currently
+# tracked in git — entry only takes effect if untracked)
+known_labels_supplement.json
