@@ -145,3 +145,41 @@ python wallet_investigator.py 0xHOPADDRESS
 | Optimism | `optimism` | ETH | Optimistic Etherscan | Paid plan required |
 | BNB Smart Chain | `bsc` | BNB | BscScan | Paid plan required |
 | Avalanche | `avalanche` | AVAX | Snowscan | Paid plan required |
+
+---
+
+## New in June 2026
+
+### Control Tab (dashboard)
+Start/stop chain monitor, run pipeline, enrichment, and triage
+from the browser. Navigate to http://localhost:5000/#control
+
+### Signals Tab (dashboard)
+Manual tweet generation with analyst notes. Navigate to
+http://localhost:5000/#signals
+Click "Generate Tweet" on any signal to add context and generate.
+
+### Automated Test Suite
+Run: `python -m pytest tests/ -v`
+184 tests, completes in ~5 seconds, requires no live services.
+
+### CEX Deposit Detection
+```bash
+python main.py run --hours 24 --min-usd 500000
+```
+Now detects both withdrawals and deposits. Deposit signals appear
+in the Signals tab with a → indicator.
+
+### Risk Label Database
+6,844 high-risk addresses loaded from Dune into KNOWN_LABELS.
+Refresh: `python scripts/seed_risk_labels.py`
+
+### Layer 1 → Layer 2 Write-back
+```bash
+python entity_manager.py address ingest-investigation \
+  --address 0xADDRESS \
+  --chain ethereum \
+  --entity-name "Label" \
+  --entity-type unknown \
+  --confidence 0.7
+```
