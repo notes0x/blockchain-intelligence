@@ -41,7 +41,3 @@ dashboard/frontend/node_modules/
 # OS files
 .DS_Store
 Thumbs.db
-
-# Large data files (note: known_labels_supplement.json is currently
-# tracked in git — entry only takes effect if untracked)
-known_labels_supplement.json
