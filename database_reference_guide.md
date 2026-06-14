@@ -10,10 +10,10 @@ how to safely add or update data, and a library of queries you'll use repeatedly
 
 ```bash
 # Password-based (used throughout this session)
-PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "YOUR SQL HERE;"
+PGPASSWORD=<your_local_password> psql -h localhost -U postgres -d onchain_intel -c "YOUR SQL HERE;"
 
 # Or interactive shell
-PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel
+PGPASSWORD=<your_local_password> psql -h localhost -U postgres -d onchain_intel
 ```
 
 Inside the interactive shell:
