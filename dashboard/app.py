@@ -277,6 +277,14 @@ def _cancel_job(job_id: str) -> str:
 
 # ── API routes ──────────────────────────────────────────────────────
 
+_ETH_ADDRESS_RE = _re.compile(r"^0x[0-9a-fA-F]{40}$")
+
+
+def is_valid_eth_address(addr: str) -> bool:
+    """True if addr is a well-formed 0x-prefixed 20-byte hex address."""
+    return bool(addr) and bool(_ETH_ADDRESS_RE.match(addr))
+
+
 @app.get("/api/alerts")
 def api_alerts():
     alerts = read_alerts_csv()
@@ -551,6 +559,8 @@ def api_trace_cancel(job_id: str):
 @app.get("/api/triage/files/<address>")
 def api_triage_files(address: str):
     """Return list of output files for a triaged address (by address, not job_id)."""
+    if not is_valid_eth_address(address):
+        return jsonify({"error": "invalid address format"}), 400
     short = f"{address[:8]}...{address[-4:]}" if len(address) > 12 else address
     out_dir = PROJECT_DIR / short
     files = []
@@ -803,6 +813,8 @@ def api_signals_ignore(signal_id: int):
 def api_signals_wallet(address: str):
     """All signals where the address appears as from_address or to_address,
     last 30 days, newest first."""
+    if not is_valid_eth_address(address):
+        return jsonify({"error": "invalid address format"}), 400
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
     try:
@@ -849,6 +861,8 @@ def api_signals_wallet(address: str):
 def api_signals_wallet_lifecycle(address: str):
     """Structured lifecycle for a wallet: withdrawals received, deposits
     made, net flow, and exchange interaction count over the last 30 days."""
+    if not is_valid_eth_address(address):
+        return jsonify({"error": "invalid address format"}), 400
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
     try:
