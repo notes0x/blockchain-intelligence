@@ -183,3 +183,16 @@ python entity_manager.py address ingest-investigation \
   --entity-type unknown \
   --confidence 0.7
 ```
+
+---
+
+## Known Issues
+
+### Duplicate log lines
+Every log line is printed twice (two timestamp formats, e.g. one with
+`,milliseconds` and one without). Cause: `setup_logging()` in `main.py`
+attaches handlers to the root logger more than once (it runs at import
+time and is not idempotent), so each record is emitted by duplicate
+handlers. Cosmetic only — does not affect pipeline behaviour or data.
+To be fixed in a future session (guard `setup_logging()` so it only
+adds handlers once).
