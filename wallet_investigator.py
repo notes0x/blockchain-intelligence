@@ -146,7 +146,7 @@ ETHERSCAN_ALLOWED_CHAINS = {"ethereum", "arbitrum", "polygon"}  # NEW: Feature5
 KNOWN_LABELS = {
     # ── Centralized Exchanges ─────────────────────────────────────
     "0x28c6c06298d514db089934071355e5743bf21d60": {"label": "Binance Hot Wallet 14",         "category": "cex"},
-    "0x21a31ee1afc51d94c2efccaa2092ad1028285549": {"label": "Binance Hot Wallet 20",         "category": "cex"},
+    "0x21a31ee1afc51d94c2efccaa2092ad1028285549": {"label": "Binance Hot Wallet 15",         "category": "cex"},
     "0xdfd5293d8e347dfe59e90efd55b2956a1343963d": {"label": "Binance Hot Wallet 6",          "category": "cex"},
     "0x0d0707963952f2fba59dd06f2b425ace40b492fe": {"label": "Gate.io Hot Wallet",            "category": "cex"},
     "0x2910543af39aba0cd09dbb2d50200b3e800a63d2": {"label": "Kraken Hot Wallet",             "category": "cex"},
