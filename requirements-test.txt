@@ -1,0 +1,5 @@
+# Test / dev dependencies. Install with:
+#   pip install -r requirements.txt -r requirements-test.txt
+# The Layer-2 suite (pytest tests/) needs no live services.
+pytest>=8.0.0
+pytest-mock>=3.14.0
