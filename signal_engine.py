@@ -1,4 +1,10 @@
 # CHANGE LOG
+# 2026-06-14  NEW: Idempotency — INSERT into signal_events now uses
+#             ON CONFLICT (tx_hash) DO NOTHING. process_flow_event() returns
+#             None (logging "already exists, skipping") instead of crashing on
+#             dict(None) when a signal for the tx already exists, and skips the
+#             enrichment enqueue on that path. Backs the
+#             signal_events_tx_hash_unique constraint added the same day.
 # 2026-06-10  NEW: CexDeposit — deposit scoring weights (cex_deposit,
 #             deposit_after_withdrawal, large_deposit_exit), deposit-specific
 #             scoring block in score(), and deposit prompt context keys in
@@ -45,6 +51,10 @@ class SignalEngine:
         self.db = db_conn or db
         self.em = entity_manager or EntityManager()
         self.weights = self._load_weights()
+        # NEW: Idempotency — per-instance count of signals skipped because a
+        # signal for the same tx_hash already existed (ON CONFLICT DO NOTHING).
+        # main.run_pipeline() reads this after the event loop for the summary.
+        self.skipped_duplicates = 0
 
     def _load_weights(self) -> Dict[str, int]:
         return {
@@ -103,12 +113,18 @@ class SignalEngine:
                 if cycle_context:
                     context = {**context, **cycle_context}
 
+            # NEW: Idempotency — ON CONFLICT (tx_hash) DO NOTHING makes
+            # re-running the pipeline over overlapping windows safe. The
+            # signal_events_tx_hash_unique constraint guarantees one signal
+            # per tx_hash; a conflict means the signal already exists and
+            # RETURNING yields no row (fetchone() -> None).
             sql = """
-                INSERT INTO signal_events 
-                (pattern_type, score, tx_hash, block_time, from_address, to_address, 
-                 token_symbol, amount, amount_usd, from_entity_id, to_entity_id, 
+                INSERT INTO signal_events
+                (pattern_type, score, tx_hash, block_time, from_address, to_address,
+                 token_symbol, amount, amount_usd, from_entity_id, to_entity_id,
                  from_entity_name, to_entity_name, context_json)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (tx_hash) DO NOTHING
                 RETURNING id
             """
             with self.db.get_connection() as conn:
@@ -123,8 +139,20 @@ class SignalEngine:
                         context['to_entity_name'],
                         json.dumps(context)
                     ))
-                    res = dict(cur.fetchone())
+                    row = cur.fetchone()  # NEW: Idempotency — None on conflict
                 conn.commit()
+
+            # NEW: Idempotency — signal for this tx_hash already exists; skip
+            # the enrichment enqueue and any further processing. This is the
+            # expected, non-error path on pipeline re-runs.
+            if row is None:
+                self.skipped_duplicates += 1  # NEW: Idempotency
+                logger.info(
+                    f"Signal for tx {event.tx_hash} already exists, skipping"
+                )
+                return None
+
+            res = dict(row)
 
             # NEW: EnrichmentQueue — enqueue receiver for Etherscan enrichment
             try:

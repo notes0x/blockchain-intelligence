@@ -1,4 +1,7 @@
 # CHANGE LOG
+# 2026-06-14  NEW: Idempotency — run_pipeline() summary now reports
+#             signals_skipped_duplicate (engine.skipped_duplicates), the count
+#             of signals skipped via ON CONFLICT (tx_hash) DO NOTHING on re-runs.
 # 2026-06-10  NEW: CexDeposit — run_pipeline() now also fetches deposit
 #             (inflow) rows, standardises them to the withdrawal column
 #             format, classifies the combined set, and reports
@@ -178,6 +181,7 @@ def run_pipeline(hours: int = 24, min_usd: float = 500_000, dry_run: bool = Fals
             'deposits_processed': len(deposit_df),     # NEW: CexDeposit
             'flow_events': len(flow_events),
             'signals_created': len(signal_ids),
+            'signals_skipped_duplicate': engine.skipped_duplicates,  # NEW: Idempotency
             'signals_pending': signals_pending,
         }
         

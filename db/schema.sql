@@ -158,7 +158,12 @@ CREATE TABLE signal_events (
     dune_query_id       VARCHAR(50),
     
     created_at          TIMESTAMPTZ  DEFAULT NOW(),
-    updated_at          TIMESTAMPTZ  DEFAULT NOW()
+    updated_at          TIMESTAMPTZ  DEFAULT NOW(),
+
+    -- One signal per on-chain tx. Backs the pipeline's idempotent
+    -- INSERT ... ON CONFLICT (tx_hash) DO NOTHING in signal_engine.py
+    -- so re-running over overlapping windows never creates duplicates.
+    CONSTRAINT signal_events_tx_hash_unique UNIQUE (tx_hash)
 );
 
 CREATE INDEX idx_signals_status    ON signal_events(tweet_status);
