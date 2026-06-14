@@ -25,7 +25,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
-from flask_cors import CORS
 
 # Path resolution: os.path anchored to the file's location so it works
 # regardless of the working directory when the server is started.
@@ -92,7 +91,9 @@ def get_node_label(address: str) -> str:
     return info.get("label", "")
 
 app = Flask(__name__, static_folder=str(FRONTEND_DIST), static_url_path="")
-CORS(app, resources={r"/api/*": {"origins": "*"}})
+# CORS intentionally omitted: the dashboard is same-origin in both dev
+# (vite proxies /api -> :5000) and prod (Flask serves the built SPA + API
+# on one port), so no Access-Control headers are needed. (audit Medium #3)
 
 # Job registry: job_id -> {type, process, lines, status, returncode, meta}
 jobs: dict = {}
