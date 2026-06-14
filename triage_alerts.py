@@ -247,9 +247,16 @@ def score_address(report: dict, alert_row: pd.Series) -> tuple[int, list[str]]:
         breakdown.append(f"{label}:+{points}")
 
     # ── 1. Risk flags ─────────────────────────────────────────────
+    # NEW: [FlagDedup] Each flag rule scores once per address regardless of how
+    # many transactions matched. Without this, a mixer wallet with 15k internal
+    # txs produces MIXER_INTERACTION_INTERNAL 15k times → score of 675,000.
+    seen_rules: set[str] = set()
     for flag in flags:
         rule = flag.get("rule", "")
-        pts  = FLAG_SCORES.get(rule, 0)
+        if rule in seen_rules:
+            continue
+        seen_rules.add(rule)
+        pts = FLAG_SCORES.get(rule, 0)
         if pts > 0:
             add(pts, rule)
 
@@ -583,7 +590,7 @@ def triage_address(
         # Risk flags
         "flag_count":          len(flags),
         "flag_high_count":     high_flag_count,
-        "flag_rules":          " | ".join(flag_rules),
+        "flag_rules":          " | ".join(dict.fromkeys(flag_rules)),  # NEW: [FlagDedup] dedup, order-preserving; flag_count above keeps the true count
         "score_breakdown":     " | ".join(breakdown),
         # Navigation
         "etherscan_url":       f"https://etherscan.io/address/{address}",

@@ -4,6 +4,15 @@ chain_monitor.py
 Near real-time Ethereum monitoring for blockchain intelligence.
 Detects suspected drainer and phishing wallets before they become publicly known.
 
+CHANGE LOG
+──────────
+2026-06-12  NEW: [VelocityMinEth]   Velocity alerts with < min_eth ETH received
+            in the window are suppressed silently (default 0.1, CLI flag
+            --velocity-min-eth, set 0 to disable). Filters zero-ETH bots/minters.
+2026-06-12  NEW: [AlertLogRotation] chain_monitor_alerts.csv rotates to
+            alerts/archive/chain_monitor_alerts_YYYY-MM-DD.csv after 10,000
+            rows; a fresh header-only hot file is started.
+
 STEP 1 — Known Address Monitor
     Alert when any address in KNOWN_LABELS matching configured categories transacts.
 
@@ -160,6 +169,7 @@ VEL_ETH_RETAIN_THRESHOLD      = 5.0   # ETH retained signal (young wallets)
 VEL_INTERNAL_RATIO_THRESHOLD  = 0.6   # contract-call inflow dominance
 VEL_HIGH_TX_COUNT             = 50    # total tx count signal (young wallets)
 VEL_MAX_NONCE                 = 500   # skip senders with nonce above this
+VEL_DEFAULT_MIN_ETH           = 0.1   # NEW: [VelocityMinEth] suppress alerts below this ETH inflow
 
 # ── Step 4 defaults ──────────────────────────────────────────────
 SPOOF_DEFAULT_MIN_RECIPIENTS  = 3     # unique recipients to trigger Part B
@@ -206,6 +216,8 @@ TRIAGE_CONF_SPOOF_RECIPIENTS  = 5     # SPOOF: min unique recipients
 
 # ── Alert CSV ────────────────────────────────────────────────────────
 ALERT_LOG_FILENAME = "chain_monitor_alerts.csv"
+ALERT_LOG_ROTATE_ROWS = 10_000        # NEW: [AlertLogRotation] rotate hot CSV after this many rows
+ALERT_LOG_ARCHIVE_DIRNAME = "archive" # NEW: [AlertLogRotation] subdir of output_dir for rotated files
 
 # Superset of all Step 1 + Step 2 columns.
 # Columns not applicable to an alert_type are written as empty string.
@@ -301,6 +313,7 @@ class AlertLogger:
         self.output_dir = output_dir
         self.csv_path   = os.path.join(output_dir, ALERT_LOG_FILENAME)
         self._seq       = 0
+        self._rows_in_file = 0  # NEW: [AlertLogRotation] rows in the current hot file
         self._init_csv()
 
     def _init_csv(self):
@@ -311,6 +324,7 @@ class AlertLogger:
             try:
                 existing  = pd.read_csv(self.csv_path)
                 self._seq = len(existing)
+                self._rows_in_file = len(existing)  # NEW: [AlertLogRotation]
                 print(f"[+] Alert log resumed  : {self.csv_path} ({self._seq} existing)")
             except Exception:
                 pd.DataFrame(columns=ALERT_COLUMNS).to_csv(self.csv_path, index=False)
@@ -322,7 +336,34 @@ class AlertLogger:
         alert["alert_id"]  = alert_id
         row = {col: alert.get(col, "") for col in ALERT_COLUMNS}
         pd.DataFrame([row]).to_csv(self.csv_path, mode="a", header=False, index=False)
+        # NEW: [AlertLogRotation] keep the hot file small — archive after N rows
+        self._rows_in_file += 1
+        if self._rows_in_file >= ALERT_LOG_ROTATE_ROWS:
+            self._rotate()
         return alert_id
+
+    def _rotate(self):
+        """
+        NEW: [AlertLogRotation]
+        Rename the hot CSV to {output_dir}/archive/chain_monitor_alerts_YYYY-MM-DD.csv
+        and start a fresh header-only hot file. Fail-safe: on any error the hot
+        file is left untouched and rotation retries on the next write.
+        """
+        try:
+            archive_dir = os.path.join(self.output_dir, ALERT_LOG_ARCHIVE_DIRNAME)
+            os.makedirs(archive_dir, exist_ok=True)
+            stamp  = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            target = os.path.join(archive_dir, f"chain_monitor_alerts_{stamp}.csv")
+            if os.path.exists(target):
+                # second rotation on the same UTC day — disambiguate with time
+                stamp  = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M%S")
+                target = os.path.join(archive_dir, f"chain_monitor_alerts_{stamp}.csv")
+            os.replace(self.csv_path, target)
+            pd.DataFrame(columns=ALERT_COLUMNS).to_csv(self.csv_path, index=False)
+            self._rows_in_file = 0
+            print(f"[+] Alert log rotated  : {target}")
+        except Exception as exc:
+            print(f"[!] Alert log rotation failed (will retry on next write): {exc}")
 
     def print_alert(self, alert: dict, alert_id: str):
         """Route to the correct print method based on alert_type."""
@@ -2079,7 +2120,9 @@ class VelocityScorer(BaseDetector):
         exclude_set:      frozenset = None,
         enricher:         LabelEnricher = None,
         rpc_url:          str   = None,
+        min_eth:          float = VEL_DEFAULT_MIN_ETH,  # NEW: [VelocityMinEth]
     ):
+        self._min_eth     = min_eth  # NEW: [VelocityMinEth]
         self._window_min  = window_minutes
         self._window_td   = timedelta(minutes=window_minutes)
         self._threshold   = tx_threshold
@@ -2136,10 +2179,12 @@ class VelocityScorer(BaseDetector):
         self._age_skipped    = 0
         self._rpc_calls         = 0
         self._tx_count_skipped  = 0
+        self._min_eth_skipped   = 0  # NEW: [VelocityMinEth]
 
         print(f"  [Step 3] VelocityScorer: "
               f"threshold={tx_threshold} txs  window={window_minutes}min  "
               f"max_age={max_age_days}d  cooldown={cooldown_minutes}min  "
+              f"min_eth={min_eth}  "
               f"rpc={'ON' if self._w3 else 'OFF'}")
 
     # ── BaseDetector interface ───────────────────────────────────
@@ -2289,6 +2334,15 @@ class VelocityScorer(BaseDetector):
         contract_eth = sum(e[1] for e in eth_dq if e[2])  # is_contract_originated
         direct_eth   = total_eth_in - contract_eth
         internal_ratio = (contract_eth / total_eth_in) if total_eth_in > 0 else 0.0
+
+        # NEW: [VelocityMinEth] Suppress zero-ETH velocity alerts — these are
+        # bots/minters with no funds in the window, not genuine drainers.
+        # Fires after all gates pass, before the alert dict is built, so the
+        # alert never reaches AlertLogger (CSV) or TriageDispatcher. The
+        # cooldown set above still applies, preventing per-block re-checks.
+        if total_eth_in < self._min_eth:
+            self._min_eth_skipped += 1
+            return None  # suppress silently
 
         # Extra signals (for very young wallets)
         signals: list[str] = []
@@ -2508,6 +2562,7 @@ class VelocityScorer(BaseDetector):
             "nonce_skipped":   self._nonce_skipped,
             "age_skipped":     self._age_skipped,
             "tx_count_skipped": self._tx_count_skipped,
+            "min_eth_skipped":  self._min_eth_skipped,  # NEW: [VelocityMinEth]
             "rpc_calls":        self._rpc_calls,
             "established_set":  len(self._established),
             "tx_count_cache":   len(self._tx_count_cache),
@@ -3588,6 +3643,14 @@ Examples:
         help=f"Re-alert cooldown per address for velocity scorer "
              f"(default: {VEL_DEFAULT_COOLDOWN_MINUTES}min).",
     )
+    # NEW: [VelocityMinEth]
+    p.add_argument(
+        "--velocity-min-eth", type=float, default=VEL_DEFAULT_MIN_ETH,
+        metavar="ETH",
+        help=f"Suppress velocity alerts when ETH received in the window is "
+             f"below this (default: {VEL_DEFAULT_MIN_ETH}). Filters zero-ETH "
+             "bots/minters. Set 0 to disable.",
+    )
     p.add_argument(
         "--spoof-min-recipients", type=int, default=SPOOF_DEFAULT_MIN_RECIPIENTS,
         metavar="N",
@@ -3684,6 +3747,7 @@ def main():
         tx_threshold=args.velocity_threshold,
         max_age_days=args.velocity_max_age,
         cooldown_minutes=args.velocity_cooldown,
+        min_eth=args.velocity_min_eth,  # NEW: [VelocityMinEth]
         exclude_set=exclude_set,
         enricher=enricher,
         rpc_url=http_url,

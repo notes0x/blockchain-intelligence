@@ -74,7 +74,7 @@ function EthBar({ ethIn, ethRetained }) {
   );
 }
 
-function ExpandedPanel({ row, onInvestigate }) {
+function ExpandedPanel({ row, onInvestigate, onNavigateToSignals }) {
   const [files, setFiles]         = useState(null);
   const [filesLoading, setFL]     = useState(true);
 
@@ -210,6 +210,23 @@ function ExpandedPanel({ row, onInvestigate }) {
             >
               INVESTIGATE →
             </button>
+            <button
+              onClick={(e) => { e.stopPropagation(); onNavigateToSignals?.(row.address); }}
+              style={{
+                marginTop:    "8px",
+                padding:      "4px 8px",
+                background:   "transparent",
+                border:       "1px solid var(--border-normal)",
+                color:        "var(--text-secondary)",
+                fontSize:     "0.75rem",
+                cursor:       "pointer",
+                borderRadius: "4px",
+                fontFamily:   "var(--font-mono)",
+                display:      "block",
+              }}
+            >
+              View signals for this address →
+            </button>
           </div>
         </div>
       </td>
@@ -217,7 +234,7 @@ function ExpandedPanel({ row, onInvestigate }) {
   );
 }
 
-export default function TriageTab({ onInvestigate }) {
+export default function TriageTab({ onInvestigate, onNavigateToSignals }) {
   const [rows, setRows]     = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError]   = useState(null);
@@ -583,7 +600,7 @@ export default function TriageTab({ onInvestigate }) {
                     </tr>
 
                     {isExpanded && (
-                      <ExpandedPanel key={`exp-${row.address}`} row={row} onInvestigate={onInvestigate} />
+                      <ExpandedPanel key={`exp-${row.address}`} row={row} onInvestigate={onInvestigate} onNavigateToSignals={onNavigateToSignals} />
                     )}
                   </>
                 );

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import AlertCard, { alertColor } from "./AlertCard.jsx";
 import { PauseIcon, PlayIcon, AlertIcon } from "./Icons.jsx";
 
@@ -86,6 +86,14 @@ export default function MonitorTab({ onInvestigate }) {
   });
 
   const hasFilters = typeFilter !== "ALL" || minEth || dateFrom || dateTo;
+
+  const addressCounts = useMemo(() => {
+    return filtered.reduce((acc, alert) => {
+      const addr = alert.matched_address || alert.address || "";
+      if (addr) acc[addr] = (acc[addr] || 0) + 1;
+      return acc;
+    }, {});
+  }, [filtered]);
 
   return (
     <div style={{ height: "100%", display: "flex", flexDirection: "column", overflow: "hidden" }}>
@@ -262,6 +270,7 @@ export default function MonitorTab({ onInvestigate }) {
             key={alert.alert_id || Math.random()}
             alert={alert}
             onInvestigate={onInvestigate}
+            addressCount={addressCounts[alert.matched_address || alert.address || ""] || 1}
           />
         ))}
       </div>

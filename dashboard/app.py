@@ -293,6 +293,10 @@ def _read_triage_file(path: str, source_tag: str) -> list[dict]:
         return []
     rows = []
     try:
+        # NEW: [TriageFieldLimit] legacy rows carry flag_rules fields far above
+        # the 128KB stdlib default; without this the reader aborts at the first
+        # oversized row and silently hides everything written after it
+        csv.field_size_limit(sys.maxsize)
         with open(path, newline="", encoding="utf-8") as f:
             reader = csv.reader(f)
             header = next(reader, None)
@@ -1037,18 +1041,37 @@ def _start_monitor(catchup_blocks=600):
 
 
 def _stop_monitor() -> bool:
-    """Kill only the dashboard-managed window — never the analyst's
-    shell or an unmanaged monitor process."""
+    """Stop chain_monitor.py however it was started.
+    Tries tmux kill-window first (clean for dashboard-managed processes),
+    then falls back to direct SIGTERM on the PID so processes started
+    outside the dashboard can also be stopped."""
     global _monitor_job_id, _monitor_start_time
-    if not _monitor_window_exists():
-        return False
-    result = subprocess.run(
-        ['tmux', 'kill-window', '-t', MONITOR_TMUX_TARGET],
-        capture_output=True
-    )
+
+    stopped = False
+
+    if _monitor_window_exists():
+        result = subprocess.run(
+            ['tmux', 'kill-window', '-t', MONITOR_TMUX_TARGET],
+            capture_output=True
+        )
+        if result.returncode == 0:
+            stopped = True
+
+    if not stopped:
+        pid, _, _ = _monitor_process_info()
+        if pid is not None:
+            try:
+                import signal as _signal
+                os.kill(pid, _signal.SIGTERM)
+                stopped = True
+            except ProcessLookupError:
+                stopped = True  # already gone
+            except Exception:
+                pass
+
     _monitor_job_id = None
     _monitor_start_time = None
-    return result.returncode == 0
+    return stopped
 
 
 def _monitor_sse_stream(last_n_lines=50):
@@ -1209,11 +1232,6 @@ def api_system_monitor_start():
 def api_system_monitor_stop():
     if not _monitor_is_running():
         return jsonify({"status": "not_running"})
-    if not _monitor_window_exists():
-        return jsonify({
-            "error": "Monitor is running but was not started by the dashboard "
-                     "— stop it from the terminal or tmux window where it was launched"
-        }), 409
     ok = _stop_monitor()
     return jsonify({"status": "stopped" if ok else "error"})
 

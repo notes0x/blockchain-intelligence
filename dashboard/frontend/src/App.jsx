@@ -43,10 +43,12 @@ export default function App() {
 
   const [tickerSignals, setTickerSignals] = useState([]);
 
-  const [prefilledAddress, setPrefilledAddress] = useState("");
-  const [prefilledTab, setPrefilledTab]         = useState(null);
-  const [investigateJob, setInvestigateJob]     = useState(null);
-  const [traceJob, setTraceJob]                 = useState(null);
+  const [prefilledAddress, setPrefilledAddress]     = useState("");
+  const [prefilledTab, setPrefilledTab]             = useState(null);
+  const [investigateJob, setInvestigateJob]         = useState(null);
+  const [traceJob, setTraceJob]                     = useState(null);
+  const [investigateLines, setInvestigateLines]     = useState([]);
+  const [signalAddressFilter, setSignalAddressFilter] = useState("");
 
   // Hash routing
   useEffect(() => {
@@ -72,16 +74,18 @@ export default function App() {
   }, []);
 
   // Pending signal count + ticker data — every 30 s
+  // pending_count from /api/system/status (total pending, no score filter)
+  // ticker signals from /api/signals (score-filtered subset, for display only)
   useEffect(() => {
     const poll = () =>
-      fetch("/api/signals?status=pending&min_score=65")
-        .then((r) => r.json())
-        .then((d) => {
-          const arr = Array.isArray(d) ? d : [];
-          setPendingCount(arr.length);
-          setTickerSignals(arr.slice(0, 5));
-        })
-        .catch(() => {});
+      Promise.all([
+        fetch("/api/system/status").then((r) => r.json()).catch(() => null),
+        fetch("/api/signals?status=pending&min_score=65").then((r) => r.json()).catch(() => []),
+      ]).then(([sys, signals]) => {
+        const arr = Array.isArray(signals) ? signals : [];
+        setPendingCount(sys?.triage?.pending_count ?? arr.length);
+        setTickerSignals(arr.slice(0, 5));
+      });
     poll();
     const id = setInterval(poll, 30000);
     return () => clearInterval(id);
@@ -184,7 +188,7 @@ export default function App() {
             <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
               <span className="sig-badge">{pendingCount}</span>
               <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.65rem", color: "var(--text-secondary)", letterSpacing: "0.06em" }}>
-                PENDING
+                PENDING SIGNALS
               </span>
             </div>
           )}
@@ -313,10 +317,20 @@ export default function App() {
             <MonitorTab onInvestigate={(addr) => navigateTo("investigate", addr)} />
           )}
           {activeTab === "triage" && (
-            <TriageTab onInvestigate={(addr) => navigateTo("investigate", addr)} />
+            <TriageTab
+              onInvestigate={(addr) => navigateTo("investigate", addr)}
+              onNavigateToSignals={(address) => {
+                setActiveTab("signals");
+                setSignalAddressFilter(address);
+              }}
+            />
           )}
           {activeTab === "signals" && (
-            <SignalsTab onInvestigate={(addr) => navigateTo("investigate", addr)} />
+            <SignalsTab
+              onInvestigate={(addr) => navigateTo("investigate", addr)}
+              signalAddressFilter={signalAddressFilter}
+              onClearAddressFilter={() => setSignalAddressFilter("")}
+            />
           )}
           {activeTab === "investigate" && (
             <InvestigateTab
@@ -325,6 +339,8 @@ export default function App() {
               prefillAddress={prefilledTab === "investigate" ? prefilledAddress : ""}
               onConsumed={consumePrefill}
               onTrace={(addr) => navigateTo("trace", addr)}
+              lines={investigateLines}
+              onLinesUpdate={setInvestigateLines}
             />
           )}
           {activeTab === "trace" && (

@@ -7,8 +7,8 @@ export default function ScoreBadge({ score, size = "md" }) {
 
   const band =
     n >= 90 ? "critical" :
-    n >= 75 ? "high"     :
-    n >= 65 ? "medium"   : "low";
+    n >= 60 ? "high"     :
+    n >= 35 ? "medium"   : "low";
 
   const color = {
     critical: "var(--score-critical)",

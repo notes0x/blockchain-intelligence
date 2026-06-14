@@ -63,7 +63,7 @@ function FieldRow({ label, value, mono = true }) {
   );
 }
 
-export default function AlertCard({ alert, onInvestigate }) {
+export default function AlertCard({ alert, onInvestigate, addressCount }) {
   const [showNotes, setShowNotes] = useState(false);
   const c    = alertColor(alert.alert_type);
   const type = alert.alert_type;
@@ -131,6 +131,16 @@ export default function AlertCard({ alert, onInvestigate }) {
             padding:     "1px 6px",
           }}>
             [{alert.address_label}]
+          </span>
+        )}
+        {addressCount > 1 && (
+          <span style={{
+            color:       "var(--accent-amber)",
+            fontSize:    "0.7rem",
+            marginLeft:  "4px",
+            fontFamily:  "var(--font-mono)",
+          }}>
+            ×{addressCount}
           </span>
         )}
       </div>

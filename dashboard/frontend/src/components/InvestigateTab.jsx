@@ -50,14 +50,13 @@ const inputStyle = {
   boxSizing:    "border-box",
 };
 
-export default function InvestigateTab({ job, onJobStart, prefillAddress, onConsumed, onTrace }) {
+export default function InvestigateTab({ job, onJobStart, prefillAddress, onConsumed, onTrace, lines = [], onLinesUpdate }) {
   const [address,      setAddress]      = useState(() => job?.address ?? "");
   const [chain,        setChain]        = useState(() => job?.chain   ?? "ethereum");
   const [jobId,        setJobId]        = useState(() => job?.jobId   ?? null);
   const [streaming,    setStreaming]    = useState(() => !!job?.jobId);
   const [streamDone,   setStreamDone]  = useState(false);
   const [streamStatus, setStreamStatus] = useState(null);
-  const [lines,        setLines]        = useState([]);
   const [error,        setError]        = useState(null);
   const [files,        setFiles]        = useState([]);
   const [history,      setHistory]      = useState(() => loadHistory());
@@ -65,16 +64,20 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
   useEffect(() => { saveHistory(history); }, [history]);
 
   useEffect(() => {
-    if (prefillAddress) { setAddress(prefillAddress); onConsumed?.(); }
+    if (!prefillAddress) return;
+    const trimmed = prefillAddress.trim();
+    setAddress(trimmed);
+    onConsumed?.();
+    if (isValidAddress(trimmed)) handleRun(trimmed);
   }, [prefillAddress]);
 
-  async function handleRun() {
-    const addr = address.trim();
+  async function handleRun(addrOverride) {
+    const addr = (addrOverride !== undefined ? addrOverride : address).trim();
     if (!addr) { setError("Enter an address."); return; }
     if (!isValidAddress(addr)) { setError("Invalid Ethereum address (0x + 40 hex chars)."); return; }
 
     setError(null); setJobId(null); setStreaming(false); setStreamDone(false);
-    setStreamStatus(null); setLines([]); setFiles([]);
+    setStreamStatus(null); onLinesUpdate?.([]); setFiles([]);
     onJobStart?.(null);
 
     try {
@@ -365,7 +368,7 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
             url={`/api/investigate/stream/${jobId}`}
             active={streaming}
             onDone={handleDone}
-            onLines={setLines}
+            onLines={onLinesUpdate}
           />
         )}
 

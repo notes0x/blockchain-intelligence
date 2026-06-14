@@ -784,7 +784,7 @@ function SignalDetail({ signal, onInvestigate, onGenerate, generating, showNotes
 
         {/* Investigate */}
         <button
-          onClick={() => onInvestigate?.(signal.to_address)}
+          onClick={() => onInvestigate?.(walletOf(signal))}
           style={{
             display:      "flex",
             alignItems:   "center",
@@ -1067,7 +1067,7 @@ function RelatedActivity({ wallet, related, loading, onSelectSignal }) {
             return (
               <div
                 key={rel.id}
-                onClick={(e) => { e.stopPropagation(); onSelectSignal?.(rel.id); }}
+                onClick={(e) => { e.stopPropagation(); onSelectSignal?.(rel); }}
                 className="intel-row"
                 style={{
                   display:    "flex",
@@ -1207,13 +1207,37 @@ function WalletLifecycle({ lifecycle }) {
 
 // ── Inline expanded drawer ────────────────────────────────────────────
 
-function InlineDrawer({ signal, onInvestigate, onGenerate, generating, colCount, related, loadingRelated, onSelectSignal }) {
+function InlineDrawer({ signal, onInvestigate, onGenerate, generating, colCount, related, loadingRelated, onSelectSignal, navHistory, onBack }) {
   const showDraft = (signal.tweet_status === "drafted" || signal.tweet_status === "approved") && signal.tweet_draft;
 
   return (
     <tr style={{ background: "var(--bg-elevated)" }}>
       <td colSpan={colCount} style={{ padding: 0, borderBottom: "1px solid var(--border-normal)" }}>
         <div style={{ padding: "12px 16px", display: "flex", flexDirection: "column" }}>
+
+        {/* Back navigation — only shown when there is history to go back to */}
+        {navHistory.length > 0 && (
+          <div
+            onClick={onBack}
+            style={{
+              fontSize:      "0.7rem",
+              color:         "var(--text-dim)",
+              marginBottom:  "8px",
+              paddingBottom: "8px",
+              borderBottom:  "1px solid var(--border-dim)",
+              cursor:        "pointer",
+              display:       "flex",
+              alignItems:    "center",
+              gap:           "4px",
+              fontFamily:    "var(--font-mono)",
+              letterSpacing: "0.04em",
+              userSelect:    "none",
+            }}
+          >
+            ↩ Back {navHistory.length > 1 ? `(${navHistory.length} steps)` : ""}
+          </div>
+        )}
+
         <div style={{
           display:  "flex",
           gap:      "24px",
@@ -1315,7 +1339,7 @@ function InlineDrawer({ signal, onInvestigate, onGenerate, generating, colCount,
               )}
             </button>
             <button
-              onClick={(e) => { e.stopPropagation(); onInvestigate?.(signal.to_address); }}
+              onClick={(e) => { e.stopPropagation(); onInvestigate?.(walletOf(signal)); }}
               style={{
                 fontFamily:   "var(--font-mono)",
                 fontSize:     "0.60rem",
@@ -1339,7 +1363,7 @@ function InlineDrawer({ signal, onInvestigate, onGenerate, generating, colCount,
 
 // ── Main component ────────────────────────────────────────────────────
 
-export default function SignalsTab({ onInvestigate }) {
+export default function SignalsTab({ onInvestigate, signalAddressFilter, onClearAddressFilter }) {
   const [signals, setSignals]           = useState([]);
   const [loading, setLoading]           = useState(true);
   const [error, setError]               = useState(null);
@@ -1353,6 +1377,10 @@ export default function SignalsTab({ onInvestigate }) {
   const [relatedById, setRelatedById]         = useState({});   // related signals array, keyed by signal id
   const [loadingRelatedId, setLoadingRelatedId] = useState(null); // which signal is loading related activity
   const [lifecycleByWallet, setLifecycleByWallet] = useState({}); // lifecycle payloads, keyed by wallet address
+  const [navHistory, setNavHistory]           = useState([]);   // back-stack of signal IDs for navigation
+  const [highlightedId, setHighlightedId]     = useState(null); // briefly set after navigation for row flash
+  const [injectedById, setInjectedById]       = useState({});   // related-activity signals the active filters would hide, kept so navigation targets always render
+  const rowRefs = useRef({});                                    // refs to main <tr> elements for scroll
 
   const buildURL = useCallback((f) => {
     const p = new URLSearchParams();
@@ -1390,15 +1418,15 @@ export default function SignalsTab({ onInvestigate }) {
     const wallet = walletOf(sig);
     if (!wallet) return;
 
-    if (!relatedById[sig.id]) {
+    if (!relatedById[wallet]) {
       setLoadingRelatedId(sig.id);
       fetch(`/api/signals/wallet/${wallet}`)
         .then((r) => (r.ok ? r.json() : []))
         .then((data) => {
           const list = Array.isArray(data) ? data.filter((d) => d.id !== sig.id) : [];
-          setRelatedById((prev) => ({ ...prev, [sig.id]: list }));
+          setRelatedById((prev) => ({ ...prev, [wallet]: list }));
         })
-        .catch(() => setRelatedById((prev) => ({ ...prev, [sig.id]: [] })))
+        .catch(() => setRelatedById((prev) => ({ ...prev, [wallet]: [] })))
         .finally(() => setLoadingRelatedId((cur) => (cur === sig.id ? null : cur)));
     }
 
@@ -1414,11 +1442,50 @@ export default function SignalsTab({ onInvestigate }) {
     }
   }, [selectedId, signals, relatedById, lifecycleByWallet]);
 
-  // Clicking a related-activity item selects that signal in the table
-  const handleSelectRelated = useCallback((id) => {
+  // Inject rowHighlight keyframe once on mount (avoids touching external CSS files)
+  useEffect(() => {
+    const styleId = "signals-row-highlight-kf";
+    if (!document.getElementById(styleId)) {
+      const s = document.createElement("style");
+      s.id = styleId;
+      s.textContent = "@keyframes rowHighlight { 0% { background-color: rgba(251,191,36,0.25); } 100% { background-color: transparent; } }";
+      document.head.appendChild(s);
+    }
+  }, []);
+
+  // Scroll the expanded row into view and flash highlight after every navigation
+  useEffect(() => {
+    if (expandedId == null) return;
+    // Double rAF: first frame = React commit, second = layout/paint — then scroll
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const el = rowRefs.current[expandedId];
+        if (el && el.isConnected) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          setHighlightedId(expandedId);
+          setTimeout(() => setHighlightedId(null), 800);
+        }
+      });
+    });
+  }, [expandedId]);
+
+  // Clicking a related-activity item: push current expanded row onto back-stack, then navigate.
+  // Related activity is fetched unfiltered (all wallet activity), so the target may not be in the
+  // currently filtered table. Keep its payload in injectedById so a row always renders to expand,
+  // otherwise the drawer would silently vanish with no navigation.
+  const handleSelectRelated = useCallback((rel) => {
+    const id = (rel && typeof rel === "object") ? rel.id : rel;
+    if (rel && typeof rel === "object") {
+      setInjectedById((prev) => (prev[id] ? prev : { ...prev, [id]: rel }));
+    }
+    setNavHistory(prev => (expandedId != null && expandedId !== id) ? [...prev, expandedId] : prev);
     setSelectedId(id);
     setExpandedId(id);
-  }, []);
+  }, [expandedId]);
+
+  // Drop injected related-activity rows whenever the user deliberately changes filters,
+  // so leftover off-filter rows do not linger in a freshly filtered view.
+  useEffect(() => { setInjectedById({}); }, [filters]);
 
   function setFilter(key, val) {
     setFilters((prev) => ({ ...prev, [key]: val }));
@@ -1494,6 +1561,7 @@ export default function SignalsTab({ onInvestigate }) {
 
   function handleRowClick(signal) {
     const id = signal.id;
+    setNavHistory([]);
     if (selectedId === id) {
       setSelectedId(null);
       setExpandedId(null);
@@ -1503,16 +1571,39 @@ export default function SignalsTab({ onInvestigate }) {
     }
   }
 
-  // Direction filter is applied client-side on the fetched set
+  function handleBack() {
+    const prevId = navHistory[navHistory.length - 1];
+    if (prevId == null) return;
+    setNavHistory(prev => prev.slice(0, -1));
+    setSelectedId(prevId);
+    setExpandedId(prevId);
+  }
+
+  // Direction filter + optional address filter applied client-side
   const visibleSignals = useMemo(() => {
-    if (filters.direction === "all") return signals;
-    return signals.filter(
-      (s) => (s.flow_direction || "withdrawal") === filters.direction
+    let result = filters.direction === "all"
+      ? signals
+      : signals.filter((s) => (s.flow_direction || "withdrawal") === filters.direction);
+    if (signalAddressFilter) {
+      result = result.filter((s) => walletOf(s).toLowerCase() === signalAddressFilter.toLowerCase());
+    }
+    // Always include related-activity navigation targets the filters would otherwise hide,
+    // so clicking a related item reliably lands on a renderable row. Re-sort to match the
+    // server's (score desc, created_at desc) order so injected rows land in their natural place.
+    const present = new Set(result.map((s) => s.id));
+    const extra = Object.values(injectedById).filter((s) => !present.has(s.id));
+    if (extra.length === 0) return result;
+    return [...result, ...extra].sort(
+      (a, b) => (b.score - a.score) || (new Date(b.created_at) - new Date(a.created_at))
     );
-  }, [signals, filters.direction]);
+  }, [signals, filters.direction, signalAddressFilter, injectedById]);
 
   const receiverCounts = useMemo(() => {
-    return visibleSignals.reduce((acc, s) => { acc[s.to_address] = (acc[s.to_address] || 0) + 1; return acc; }, {});
+    return visibleSignals.reduce((acc, s) => {
+      const wallet = walletOf(s);
+      acc[wallet] = (acc[wallet] || 0) + 1;
+      return acc;
+    }, {});
   }, [visibleSignals]);
 
   const selectedSignal = visibleSignals.find((s) => s.id === selectedId) ?? null;
@@ -1548,6 +1639,39 @@ export default function SignalsTab({ onInvestigate }) {
         onRefresh={() => fetchSignals(false)}
         loading={loading}
       />
+
+      {/* Address filter chip */}
+      {signalAddressFilter && (
+        <div style={{
+          display:      "flex",
+          alignItems:   "center",
+          gap:          "8px",
+          padding:      "5px 16px",
+          background:   "rgba(232,152,32,0.06)",
+          borderBottom: "1px solid rgba(232,152,32,0.25)",
+          flexShrink:   0,
+        }}>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.65rem", color: "var(--accent-amber)", letterSpacing: "0.06em" }}>
+            FILTERED TO: {signalAddressFilter.slice(0, 10)}…{signalAddressFilter.slice(-6)}
+          </span>
+          <button
+            onClick={() => onClearAddressFilter?.()}
+            style={{
+              fontFamily:   "var(--font-mono)",
+              fontSize:     "0.65rem",
+              color:        "var(--accent-amber)",
+              background:   "none",
+              border:       "none",
+              cursor:       "pointer",
+              padding:      "0 2px",
+              lineHeight:   1,
+            }}
+            title="Clear address filter"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Two-pane body */}
       <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
@@ -1617,7 +1741,7 @@ export default function SignalsTab({ onInvestigate }) {
                     const isSelected  = selectedId === signal.id;
                     const isExpanded  = expandedId === signal.id;
                     const isFading    = fadingIds.has(signal.id);
-                    const receiverCount = receiverCounts[signal.to_address] || 1;
+                    const receiverCount = receiverCounts[walletOf(signal)] || 1;
                     const isGenerating  = generatingId === signal.id;
                     const rcvLabel = signal.receiver_label;
                     const rcvIsKnown = rcvLabel && !/^0x[0-9a-fA-F]{40}$/i.test(rcvLabel);
@@ -1626,16 +1750,20 @@ export default function SignalsTab({ onInvestigate }) {
                     return (
                       <Fragment key={signal.id}>
                         <tr
+                          ref={(el) => { if (el) rowRefs.current[signal.id] = el; }}
                           className={isSelected ? "" : "intel-row"}
                           onClick={() => handleRowClick(signal)}
                           style={{
                             height:        "44px",
                             opacity:       isFading ? 0 : 1,
                             transition:    "opacity 0.25s",
-                            background:    isSelected ? "var(--bg-elevated)" : undefined,
+                            background:    highlightedId === signal.id
+                              ? undefined
+                              : (isSelected ? "var(--bg-elevated)" : undefined),
                             borderLeft:    isSelected ? "3px solid #F59E0B" : "2px solid transparent",
                             borderBottom:  "1px solid var(--border-dim)",
                             cursor:        "pointer",
+                            ...(highlightedId === signal.id ? { animation: "rowHighlight 0.8s ease-out" } : {}),
                           }}
                         >
                           {/* Score */}
@@ -1766,9 +1894,11 @@ export default function SignalsTab({ onInvestigate }) {
                             onGenerate={handleGenerate}
                             generating={isGenerating}
                             colCount={COL_COUNT}
-                            related={relatedById[signal.id]}
+                            related={relatedById[walletOf(signal)]}
                             loadingRelated={loadingRelatedId === signal.id}
                             onSelectSignal={handleSelectRelated}
+                            navHistory={navHistory}
+                            onBack={handleBack}
                           />
                         )}
                       </Fragment>
