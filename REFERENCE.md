@@ -186,13 +186,18 @@ python entity_manager.py address ingest-investigation \
 
 ---
 
+## Documentation
+
+- **`database_reference_guide.md`** — Database schema overview, safe patterns for
+  adding/updating addresses and entities, and a library of ready-to-use SQL queries
+  for daily triage and investigation. **Start here** if you're querying the database
+  or adding new labels.
+- **`blockchain_intelligence_reference_v5.docx`** — Full operational manual:
+  environment setup, tmux procedures, CLI command reference for
+  `wallet_investigator.py` and `multi_hop_tracer.py`, post-build steps.
+
 ## Known Issues
 
-### Duplicate log lines
-Every log line is printed twice (two timestamp formats, e.g. one with
-`,milliseconds` and one without). Cause: `setup_logging()` in `main.py`
-attaches handlers to the root logger more than once (it runs at import
-time and is not idempotent), so each record is emitted by duplicate
-handlers. Cosmetic only — does not affect pipeline behaviour or data.
-To be fixed in a future session (guard `setup_logging()` so it only
-adds handlers once).
+- **Duplicate logging output**: every log line currently prints twice due to
+  `setup_logging()` registering handlers more than once. Cosmetic only — does not
+  affect data integrity. Not yet fixed.
