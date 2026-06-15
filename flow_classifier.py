@@ -260,7 +260,7 @@ class FlowClassifier:
         CYCLE_WINDOW_HOURS = 24
 
         try:
-            with db.get_connection() as conn:
+            with self.db.get_connection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(f"""
                         SELECT COUNT(*) FROM entity_activity_log
