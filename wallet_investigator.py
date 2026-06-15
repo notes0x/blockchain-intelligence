@@ -307,7 +307,7 @@ KNOWN_LABELS = {
 
     # ── Privacy Pools (Vitalik-endorsed ZK privacy) ───────────────  # NEW: Feature1
     "0x6818809eefce719e480a7526d76bd3e561526b46": {"label": "Privacy Pools Entrypoint",    "category": "mixer"},  # NEW: Feature1
-    "0xf241d57c6debae225c0f2e6ea1529373c9a9c9fb": {"label": "Privacy Pools ETH",           "category": "mixer"},  # NEW: Feature1
+    "0xf241d57c6debae225c0f2e6ea1529373c9a9c9fb": {"label": "Privacy Pools: deposit contract", "category": "mixer"},  # NEW: Feature1
 
     # ── John Daghita (Lick) Investigation ────────────────────────────
     "0xc7a253fd3c61cf69d043e6184c107df4e29475b5": {"label": "USG Bitfinex Seizure Address",        "category": "high_risk"},
@@ -323,13 +323,6 @@ KNOWN_LABELS = {
     "0xb25750fa55b302c9a3997f64d24c0b14afdd3165": {"label": "Sigma.win Fee Collector", "category": "high_risk"},
     "0x9baf69e38c079a911d9d6d606213247ab34e92ae": {"label": "Known Phishing Cluster", "category": "high_risk"},
 
-    # ── Privacy Protocols (Task 1) ──────────────────────────────────
-    "0xfa7093cdd9ee6932b4eb2c9e1cde7ce00b1fa4b9": {"label": "Railgun Proxy",                "category": "mixer"},
-    "0x0355b7b8cb128fa5692729ab3aaa199c1753f726": {"label": "Railgun Relay Adapt",           "category": "mixer"},
-    "0xff1f2b4adb9df6fc8eafecdcbf96a2b351680455": {"label": "Aztec Connect RollupProcessor", "category": "mixer"},
-    "0xfb2dc580eed955b528407b4d36ffafe3da685401": {"label": "Umbra Router",                 "category": "mixer"},
-    "0x1ba6131349f28d88e04439c18d35f7935f11116f": {"label": "Umbra Stealth Key Registry",    "category": "mixer"},
-    "0xf241d57c6debae225c0f2e6ea1529373c9a9c9fb": {"label": "Privacy Pools: deposit contract", "category": "mixer"},
 }
 
 # ── Supplement labels from Dune risk seed ─────────────────────────  # NEW: RiskLabelSupplement
