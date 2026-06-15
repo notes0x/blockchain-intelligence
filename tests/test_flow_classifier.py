@@ -70,35 +70,17 @@ def _no_db_hits(mock_db):
     ]
 
 
-@pytest.fixture
-def global_db_no_cycle(monkeypatch):
-    """
-    _check_cex_dex_cex uses the module-level `db` (core.database.db), not
-    the injected db_conn. Make it deterministically return count=0 so the
-    default-branch tests cannot be polluted by the global mock pool.
-    """
-    cur = MagicMock()
-    cur.fetchone.return_value = (0,)
-    conn = MagicMock()
-    conn.cursor.return_value.__enter__.return_value = cur
-    cm = MagicMock()
-    cm.__enter__.return_value = conn
-    monkeypatch.setattr(flow_classifier.db, "get_connection",
-                        MagicMock(return_value=cm))
-    return cur
-
-
 # ── Pattern A — cex_withdrawal_hold ─────────────────────────────────
 
 class TestPatternA:
-    def test_withdrawal_classifies_as_hold(self, global_db_no_cycle):
+    def test_withdrawal_classifies_as_hold(self):
         clf, mock_db = _make_classifier()
         _no_db_hits(mock_db)
         events = clf.classify([_withdrawal_tx()])
         assert len(events) == 1
         assert events[0].pattern_type == "cex_withdrawal_hold"
 
-    def test_hold_event_fields(self, global_db_no_cycle):
+    def test_hold_event_fields(self):
         clf, mock_db = _make_classifier()
         _no_db_hits(mock_db)
         ev = clf.classify([_withdrawal_tx()])[0]
@@ -112,7 +94,7 @@ class TestPatternA:
 # ── Pattern B — cex_to_cex ──────────────────────────────────────────
 
 class TestPatternB:
-    def test_receiver_name_deposit_wallet(self, global_db_no_cycle):
+    def test_receiver_name_deposit_wallet(self):
         clf, mock_db = _make_classifier()
         _no_db_hits(mock_db)
         tx = _withdrawal_tx(receiver_name="Coinbase: Deposit Wallet")
@@ -120,14 +102,14 @@ class TestPatternB:
         assert events[0].pattern_type == "cex_to_cex"
         assert events[0].metadata["to_is_deposit_wallet"] is True
 
-    def test_receiver_name_exchange(self, global_db_no_cycle):
+    def test_receiver_name_exchange(self):
         clf, mock_db = _make_classifier()
         _no_db_hits(mock_db)
         tx = _withdrawal_tx(receiver_name="OKX Exchange Hot Wallet")
         events = clf.classify([tx])
         assert events[0].pattern_type == "cex_to_cex"
 
-    def test_receiver_in_cex_wallets_set(self, global_db_no_cycle):
+    def test_receiver_in_cex_wallets_set(self):
         cex_addr = "0xa9d1e08c7793af67e9d92fe308d5697fb81d3e43"
         clf, mock_db = _make_classifier(
             cex_wallets=[{"address": cex_addr}]
@@ -141,7 +123,7 @@ class TestPatternB:
 # ── Pattern C — cex_dex_hold ────────────────────────────────────────
 
 class TestPatternC:
-    def test_receiver_in_dex_contracts(self, global_db_no_cycle):
+    def test_receiver_in_dex_contracts(self):
         dex = "0x7a250d5630b4cf539739df2c5dacb4c659f2488d"
         clf, mock_db = _make_classifier(
             dex_contracts=[{"address": dex, "name": "Uniswap V2 Router"}]
@@ -182,7 +164,7 @@ class TestPatternD:
 # ── Pattern E — cex_defi ────────────────────────────────────────────
 
 class TestPatternE:
-    def test_receiver_in_defi_seed_set(self, global_db_no_cycle):
+    def test_receiver_in_defi_seed_set(self):
         aave_v3 = "0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2"
         clf, mock_db = _make_classifier()
         _no_db_hits(mock_db)
@@ -194,14 +176,14 @@ class TestPatternE:
 # ── Pattern F — accumulation_series ─────────────────────────────────
 
 class TestPatternF:
-    def test_three_withdrawals_in_seven_days(self, global_db_no_cycle):
+    def test_three_withdrawals_in_seven_days(self):
         clf, mock_db = _make_classifier()
         # 2 prior + 1 current = 3 within the 7-day window
         mock_db.fetch_one.return_value = {"count": 2}
         events = clf.classify([_withdrawal_tx()])
         assert events[0].pattern_type == "accumulation_series"
 
-    def test_two_withdrawals_not_enough(self, global_db_no_cycle):
+    def test_two_withdrawals_not_enough(self):
         clf, mock_db = _make_classifier()
         mock_db.fetch_one.side_effect = [{"count": 1}, None]
         events = clf.classify([_withdrawal_tx()])
@@ -211,7 +193,7 @@ class TestPatternF:
 # ── Pattern G — dormant_activation ──────────────────────────────────
 
 class TestPatternG:
-    def test_dormant_over_30_days(self, global_db_no_cycle):
+    def test_dormant_over_30_days(self):
         clf, mock_db = _make_classifier()
         mock_db.fetch_one.side_effect = [
             {"count": 0},
@@ -220,7 +202,7 @@ class TestPatternG:
         events = clf.classify([_withdrawal_tx()])
         assert events[0].pattern_type == "dormant_activation"
 
-    def test_recently_active_not_dormant(self, global_db_no_cycle):
+    def test_recently_active_not_dormant(self):
         clf, mock_db = _make_classifier()
         mock_db.fetch_one.side_effect = [
             {"count": 0},
@@ -273,7 +255,7 @@ class TestClassifyPlumbing:
         clf, _ = _make_classifier()
         assert clf.classify([]) == []
 
-    def test_events_sorted_by_usd_descending(self, global_db_no_cycle):
+    def test_events_sorted_by_usd_descending(self):
         clf, mock_db = _make_classifier()
         mock_db.fetch_one.side_effect = [{"count": 0}, None] * 2
         small = _withdrawal_tx(amount_usd=600_000.0, tx_hash="0xsmall")
@@ -281,7 +263,7 @@ class TestClassifyPlumbing:
         events = clf.classify([small, big])
         assert [e.tx_hash for e in events] == ["0xbig", "0xsmall"]
 
-    def test_iso_string_block_time_normalized(self, global_db_no_cycle):
+    def test_iso_string_block_time_normalized(self):
         clf, mock_db = _make_classifier()
         _no_db_hits(mock_db)
         tx = _withdrawal_tx(block_time="2026-06-03T14:32:11Z")
@@ -299,7 +281,7 @@ class TestClassifyPlumbing:
         assert any("null tx_hash" in m for m in caplog.messages)
         mock_db.fetch_one.assert_not_called()
 
-    def test_malformed_tx_skipped_batch_continues(self, global_db_no_cycle, caplog):
+    def test_malformed_tx_skipped_batch_continues(self, caplog):
         """Missing 'receiver' on one tx must not crash; well-formed sibling still classifies."""
         import logging
         clf, mock_db = _make_classifier()
