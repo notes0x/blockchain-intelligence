@@ -50,15 +50,24 @@ class FlowClassifier:
             return []
 
         flow_events = []
-        
-        for tx in transactions:
-            # Normalize block_time if it's a string
-            if isinstance(tx['block_time'], str):
-                tx['block_time'] = datetime.fromisoformat(tx['block_time'].replace('Z', '+00:00'))
+        skipped_malformed = 0
 
-            event = self._classify_single_withdrawal(tx)
-            if event:
-                flow_events.append(event)
+        for tx in transactions:
+            try:
+                # Normalize block_time if it's a string
+                if isinstance(tx['block_time'], str):
+                    tx['block_time'] = datetime.fromisoformat(tx['block_time'].replace('Z', '+00:00'))
+
+                event = self._classify_single_withdrawal(tx)
+                if event:
+                    flow_events.append(event)
+            except Exception as e:
+                tx_id = tx.get('tx_hash') or f"keys={list(tx.keys())[:5]}"
+                logger.warning(f"Skipping malformed transaction ({tx_id}): {e}")
+                skipped_malformed += 1
+
+        if skipped_malformed:
+            logger.warning(f"classify() skipped {skipped_malformed} malformed transaction(s)")
 
         # Sort by USD value descending
         flow_events.sort(key=lambda x: x.total_amount_usd, reverse=True)

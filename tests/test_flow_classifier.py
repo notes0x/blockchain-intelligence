@@ -282,6 +282,22 @@ class TestClassifyPlumbing:
         ev = clf.classify([tx])[0]
         assert isinstance(ev.block_time, datetime)
 
+    def test_malformed_tx_skipped_batch_continues(self, global_db_no_cycle, caplog):
+        """Missing 'receiver' on one tx must not crash; well-formed sibling still classifies."""
+        import logging
+        clf, mock_db = _make_classifier()
+        # Two fetch_one side_effects per well-formed tx (accumulation + dormancy)
+        mock_db.fetch_one.side_effect = [{"count": 0}, None]
+        good = _withdrawal_tx(tx_hash="0xgood")
+        bad = {k: v for k, v in good.items() if k != "receiver"}  # missing receiver
+        bad["tx_hash"] = "0xbad"
+        with caplog.at_level(logging.WARNING, logger="flow_classifier"):
+            events = clf.classify([bad, good])
+        assert len(events) == 1
+        assert events[0].tx_hash == "0xgood"
+        assert any("malformed" in m.lower() or "skipping" in m.lower()
+                   for m in caplog.messages)
+
 
 # ── Original unittest-style coverage (kept from the existing suite) ──
 
