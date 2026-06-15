@@ -280,8 +280,13 @@ class DuneConnector:
             tx['exchange_name'] = exchange_name
 
             # Step 2b: Persist raw transaction to entity_activity_log before classification.
-            # Skipped if entity_id is None — entity_activity_log.entity_id is NOT NULL.
-            if address_obj.entity_id is not None:
+            # entity_id is now optional (nullable) — written for all addresses regardless
+            # of entity linkage so _check_accumulation_series and _check_cex_dex_cex are
+            # data-driven rather than permanently False. ON CONFLICT DO NOTHING on the
+            # (address, action_type, tx_hash) unique constraint provides re-run safety:
+            # a second pipeline pass over an overlapping Dune window is a no-op.
+            # Skip rows with no tx_hash — they can't be deduplicated and are untraceable.
+            if tx.get('tx_hash'):
                 try:
                     with db.get_connection() as conn:
                         with conn.cursor() as cur:
@@ -290,9 +295,10 @@ class DuneConnector:
                                    (entity_id, address, action_type, token_symbol,
                                     amount, amount_usd, counterparty_label,
                                     counterparty_address, tx_hash, block_time)
-                                   VALUES (%s, %s, 'cex_withdrawal', %s, %s, %s, %s, %s, %s, %s)""",
+                                   VALUES (%s, %s, 'cex_withdrawal', %s, %s, %s, %s, %s, %s, %s)
+                                   ON CONFLICT (address, action_type, tx_hash) DO NOTHING""",
                                 (
-                                    address_obj.entity_id,
+                                    address_obj.entity_id,  # NULL when not entity-linked (now allowed)
                                     receiver,
                                     tx.get('symbol'),
                                     tx.get('amount'),
@@ -304,7 +310,6 @@ class DuneConnector:
                                 )
                             )
                             conn.commit()
-                    stats['flow_events_classified'] = stats.get('flow_events_classified', 0)
                 except Exception as e:
                     logger.warning(f"Failed to persist activity log for {receiver}: {e}")
 
