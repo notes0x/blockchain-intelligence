@@ -54,6 +54,15 @@ class FlowClassifier:
 
         for tx in transactions:
             try:
+                # Reject un-traceable transactions before producing a FlowEvent.
+                # NULL tx_hash bypasses signal_events' ON CONFLICT (tx_hash)
+                # idempotency guard — every pipeline re-run would insert a new row.
+                if not tx.get('tx_hash'):
+                    receiver = tx.get('receiver', f"keys={list(tx.keys())[:5]}")
+                    logger.warning(f"Skipping transaction with null tx_hash (receiver={receiver})")
+                    skipped_malformed += 1
+                    continue
+
                 # Normalize block_time if it's a string
                 if isinstance(tx['block_time'], str):
                     tx['block_time'] = datetime.fromisoformat(tx['block_time'].replace('Z', '+00:00'))

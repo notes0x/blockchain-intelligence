@@ -282,6 +282,17 @@ class TestClassifyPlumbing:
         ev = clf.classify([tx])[0]
         assert isinstance(ev.block_time, datetime)
 
+    def test_null_tx_hash_skipped_no_flow_event(self, caplog):
+        """tx_hash=None must be skipped before a FlowEvent is built (idempotency guard)."""
+        import logging
+        clf, mock_db = _make_classifier()
+        tx = _withdrawal_tx(tx_hash=None)
+        with caplog.at_level(logging.WARNING, logger="flow_classifier"):
+            events = clf.classify([tx])
+        assert events == []
+        assert any("null tx_hash" in m for m in caplog.messages)
+        mock_db.fetch_one.assert_not_called()
+
     def test_malformed_tx_skipped_batch_continues(self, global_db_no_cycle, caplog):
         """Missing 'receiver' on one tx must not crash; well-formed sibling still classifies."""
         import logging
