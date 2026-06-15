@@ -263,8 +263,13 @@ class FlowClassifier:
         return wallet_str.lower(), 'Unknown CEX'
 
     def _load_cex_wallets(self) -> Set[str]:
+        # FIX: the dedicated cex_wallets table is never populated (no seeder
+        # writes to it). The CEX address registry lives in addresses.is_cex_wallet,
+        # filled by scripts/seed_cex_addresses.py. Read from there so the
+        # cex_to_cex membership check (and the deposit internal-sender skip)
+        # actually have data. See fix/cex-wallets-source.
         try:
-            rows = self.db.fetch_all("SELECT address FROM cex_wallets WHERE is_active = TRUE")
+            rows = self.db.fetch_all("SELECT address FROM addresses WHERE is_cex_wallet = TRUE")
             return {row['address'].lower() for row in rows}
         except: return set()
 
