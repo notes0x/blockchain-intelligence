@@ -168,16 +168,16 @@ class Enricher:
 
     def _etherscan_lookup(self, address: str) -> Optional[dict]:
         """
-        Look up address label on Etherscan.
+        Look up address label on Etherscan using the V2 API (chainid parameter).
+        Defaults to Ethereum mainnet (chainid=1) since Enricher.enrich_address()
+        does not currently receive a chain argument. P2 follow-up: thread chain
+        context through from enrichment_jobs if a chain column is added there.
         """
-        # Brief says: Parse ContractName if contract, or use txlist for label? 
-        # Actually, Etherscan API doesn't have a direct "get label" for free.
-        # But we'll try the Contract Source Code if it's a contract.
-        
         self._wait_for_etherscan()
         try:
-            url = "https://api.etherscan.io/api"
+            url = "https://api.etherscan.io/v2/api"
             params = {
+                "chainid": 1,  # Ethereum mainnet default; see docstring
                 "module": "contract",
                 "action": "getsourcecode",
                 "address": address,
