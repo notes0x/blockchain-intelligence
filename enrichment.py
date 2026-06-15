@@ -99,7 +99,7 @@ class Enricher:
         jobs = db.fetch_all("""
             SELECT id, address FROM enrichment_jobs 
             WHERE status = 'queued' 
-            ORDER BY priority ASC, queued_at ASC 
+            ORDER BY priority DESC, queued_at ASC
             LIMIT %s
         """, (batch_size,))
 
