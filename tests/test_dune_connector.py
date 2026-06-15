@@ -184,7 +184,7 @@ class TestFetchDeposits:
 class TestIngestResults:
     def test_empty_dataframe_short_circuits(self, connector):
         stats = connector.ingest_results(pd.DataFrame())
-        assert stats == {"new_addresses": 0, "signals_created": 0,
+        assert stats == {"new_addresses": 0, "flow_events_classified": 0,
                          "enrichment_queued": 0}
 
     def test_parse_exchange_from_wallet_col(self, connector):
