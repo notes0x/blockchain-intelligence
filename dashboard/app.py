@@ -616,6 +616,21 @@ def api_signals():
         status_filter = request.args.get("status", "")
         min_score     = request.args.get("min_score", "")
         exchange_filter = request.args.get("exchange", "")
+        # NEW: SignalsPagination — limit/offset with backward-compatible default
+        try:
+            limit = int(request.args.get("limit", 200))
+            offset = int(request.args.get("offset", 0))
+        except (ValueError, TypeError):
+            limit, offset = 200, 0
+
+        # NEW: SignalsPagination — count total matching rows (before pagination)
+        count_sql = """
+            SELECT COUNT(*) AS total_count
+            FROM signal_events se
+            WHERE se.tweet_status NOT IN ('ignored', 'published')
+        """
+        count_row = l2_db.fetch_one(count_sql)
+        total_count = int(count_row['total_count']) if count_row else 0
 
         sql = """
             SELECT
@@ -650,9 +665,9 @@ def api_signals():
             LEFT JOIN entities e ON se.from_entity_id = e.id
             WHERE se.tweet_status NOT IN ('ignored', 'published')
             ORDER BY se.score DESC, se.created_at DESC
-            LIMIT 200
+            LIMIT %s OFFSET %s
         """
-        rows = l2_db.fetch_all(sql)
+        rows = l2_db.fetch_all(sql, (limit, offset))
 
         result = []
         for row in rows:
@@ -690,7 +705,13 @@ def api_signals():
                     continue
             result.append(r)
 
-        return jsonify(result)
+        # NEW: SignalsPagination — wrap in envelope with total_count
+        return jsonify({
+            'results': result,
+            'total_count': total_count,
+            'limit': limit,
+            'offset': offset,
+        })
     except Exception as e:
         app.logger.error(f"[api_signals] {e}")
         return jsonify({"error": str(e)}), 500

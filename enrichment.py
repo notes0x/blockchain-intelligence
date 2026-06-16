@@ -217,7 +217,14 @@ class Enricher:
                 arkham_label = data.get('arkhamLabel')
                 
                 if arkham_entity or arkham_label:
-                    label = arkham_label['name'] if arkham_label else arkham_entity['name']
+                    # NEW: ArkhamLabelSafe — use .get() so missing 'name' falls
+                    # through to the entity fallback instead of raising KeyError.
+                    label = (
+                        (arkham_label.get('name') if arkham_label else None)
+                        or (arkham_entity.get('name') if arkham_entity else None)
+                    )
+                    if not label:
+                        return None
                     return {
                         'label': label,
                         'source': 'arkham',
