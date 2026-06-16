@@ -85,34 +85,41 @@ class TestLayer2Availability:
 
 class TestSignalsEndpoint:
     def test_returns_200_with_json_array(self, client, monkeypatch):
-        _patch_l2(monkeypatch, fetch_all=[_signal_row()])
+        # NEW: SignalsPagination — response is now envelope {results, total_count}
+        _patch_l2(monkeypatch, fetch_all=[_signal_row()], fetch_one={"total_count": 1})
         resp = client.get("/api/signals")
         assert resp.status_code == 200
         data = resp.get_json()
-        assert isinstance(data, list)
-        assert data[0]["id"] == 1
+        assert isinstance(data, dict)
+        assert "results" in data
+        assert data["results"][0]["id"] == 1
 
     def test_empty_db_returns_empty_array(self, client, monkeypatch):
-        _patch_l2(monkeypatch, fetch_all=[])
+        # NEW: SignalsPagination — empty results in envelope
+        _patch_l2(monkeypatch, fetch_all=[], fetch_one={"total_count": 0})
         resp = client.get("/api/signals")
         assert resp.status_code == 200
-        assert resp.get_json() == []
+        data = resp.get_json()
+        assert data["results"] == []
+        assert data["total_count"] == 0
 
     def test_datetimes_serialized_and_context_parsed(self, client,
                                                      monkeypatch):
-        _patch_l2(monkeypatch, fetch_all=[_signal_row()])
-        row = client.get("/api/signals").get_json()[0]
+        # NEW: SignalsPagination — extract from envelope
+        _patch_l2(monkeypatch, fetch_all=[_signal_row()], fetch_one={"total_count": 1})
+        row = client.get("/api/signals").get_json()["results"][0]
         assert isinstance(row["block_time"], str)
         assert row["block_time"].startswith("2026-06-10T12:00")
         assert isinstance(row["context_json"], dict)
         assert row["amount_usd"] == 2_500_000.46  # rounded to 2dp
 
     def test_min_score_filter(self, client, monkeypatch):
+        # NEW: SignalsPagination — extract results from envelope
         _patch_l2(monkeypatch, fetch_all=[
             _signal_row(id=1, score=80),
             _signal_row(id=2, score=30),
-        ])
-        data = client.get("/api/signals?min_score=50").get_json()
+        ], fetch_one={"total_count": 2})
+        data = client.get("/api/signals?min_score=50").get_json()["results"]
         assert [r["id"] for r in data] == [1]
 
     def test_db_error_returns_json_500(self, client, monkeypatch):

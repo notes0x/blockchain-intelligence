@@ -82,7 +82,8 @@ export default function App() {
         fetch("/api/system/status").then((r) => r.json()).catch(() => null),
         fetch("/api/signals?status=pending&min_score=65").then((r) => r.json()).catch(() => []),
       ]).then(([sys, signals]) => {
-        const arr = Array.isArray(signals) ? signals : [];
+        // NEW: SignalsPagination — API now returns envelope; extract results array
+        const arr = Array.isArray(signals) ? signals : (signals?.results ?? []);
         setPendingCount(sys?.triage?.pending_count ?? arr.length);
         setTickerSignals(arr.slice(0, 5));
       });

@@ -311,7 +311,11 @@ function FilterBar({ filters, setFilter, signals, onRefresh, loading }) {
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: "12px" }}>
         {!loading && (
           <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)" }}>
-            {signals.length} signal{signals.length !== 1 ? "s" : ""} · {now}
+            {/* NEW: SignalsPagination — show "Showing X of Y" when total differs */}
+            {totalCount !== null && totalCount > signals.length
+              ? `Showing ${signals.length} of ${totalCount} signals`
+              : `${signals.length} signal${signals.length !== 1 ? "s" : ""}`
+            } · {now}
           </span>
         )}
         <button
@@ -1365,6 +1369,7 @@ function InlineDrawer({ signal, onInvestigate, onGenerate, generating, colCount,
 
 export default function SignalsTab({ onInvestigate, signalAddressFilter, onClearAddressFilter }) {
   const [signals, setSignals]           = useState([]);
+  const [totalCount, setTotalCount]     = useState(null); // NEW: SignalsPagination
   const [loading, setLoading]           = useState(true);
   const [error, setError]               = useState(null);
   const [generatingId, setGeneratingId] = useState(null);
@@ -1395,7 +1400,13 @@ export default function SignalsTab({ onInvestigate, signalAddressFilter, onClear
       if (!silent) setLoading(true);
       fetch(buildURL(filters))
         .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
-        .then((data) => { setSignals(data); setError(null); })
+        .then((data) => {
+          // NEW: SignalsPagination — API now returns envelope {results, total_count}
+          const rows = Array.isArray(data) ? data : (data.results ?? []);
+          setSignals(rows);
+          if (data.total_count !== undefined) setTotalCount(data.total_count);
+          setError(null);
+        })
         .catch((e) => setError(e.message))
         .finally(() => { if (!silent) setLoading(false); });
     },
