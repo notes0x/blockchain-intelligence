@@ -180,7 +180,7 @@ CREATE INDEX idx_signals_entity_to   ON signal_events(to_entity_id);
 -- ─────────────────────────────────────────────
 CREATE TABLE entity_activity_log (
     id                  SERIAL       PRIMARY KEY,
-    entity_id           INTEGER      NOT NULL REFERENCES entities(id),
+    entity_id           INTEGER      REFERENCES entities(id),   -- nullable: entity linkage is optional metadata
     address             VARCHAR(42),
     action_type         VARCHAR(50)  NOT NULL,
     -- VALUES: cex_withdrawal, cex_deposit, dex_swap_in, dex_swap_out,
@@ -194,7 +194,8 @@ CREATE TABLE entity_activity_log (
     tx_hash             VARCHAR(66),
     block_time          TIMESTAMPTZ,
     signal_event_id     INTEGER      REFERENCES signal_events(id),
-    created_at          TIMESTAMPTZ  DEFAULT NOW()
+    created_at          TIMESTAMPTZ  DEFAULT NOW(),
+    CONSTRAINT entity_activity_log_addr_action_tx_unique UNIQUE (address, action_type, tx_hash)
 );
 
 CREATE INDEX idx_activity_entity   ON entity_activity_log(entity_id);
