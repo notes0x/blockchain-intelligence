@@ -195,9 +195,9 @@ class Enricher:
                     'confidence': SOURCE_CONFIDENCE['etherscan_tag'],
                     'raw_response': data
                 }
-        except Exception as e:
+        except Exception as e:  # intentionally broad: covers unguarded data['status']/data['result'][0]['ContractName'] accesses; confirmed safe R4/R5
             logger.warning(f"Etherscan lookup error for {address}: {e}")
-        
+
         return None
 
     def _arkham_lookup(self, address: str) -> Optional[dict]:
