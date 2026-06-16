@@ -167,12 +167,19 @@ def run_pipeline(hours: int = 24, min_usd: float = 500_000, dry_run: bool = Fals
 
         # 3. Score and Save
         signal_ids = []
+        signals_failed = 0  # NEW: EventResilience
         for event in flow_events:
             if not dry_run:
-                signal_id = engine.process_flow_event(event)
-                if signal_id:
-                    signal_ids.append(signal_id)
-        
+                try:  # NEW: EventResilience — one failing event must not abort the loop
+                    signal_id = engine.process_flow_event(event)
+                    if signal_id:
+                        signal_ids.append(signal_id)
+                except Exception as ev_err:  # NEW: EventResilience
+                    logger.warning(
+                        f"[run_pipeline] Failed to process event tx={event.tx_hash}: {ev_err}"
+                    )
+                    signals_failed += 1  # NEW: EventResilience
+
         # Summary
         pending_res = db.fetch_one(
             "SELECT COUNT(*) as c FROM signal_events WHERE tweet_status = 'pending'"
@@ -187,6 +194,7 @@ def run_pipeline(hours: int = 24, min_usd: float = 500_000, dry_run: bool = Fals
             'signals_created': len(signal_ids),
             'signals_skipped_duplicate': engine.skipped_duplicates,  # NEW: Idempotency
             'signals_pending': signals_pending,
+            'signals_failed': signals_failed,          # NEW: EventResilience
         }
         
         logger.info(f"Pipeline complete: {summary}")
