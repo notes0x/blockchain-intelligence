@@ -1,4 +1,14 @@
 # CHANGE LOG
+# 2026-06-16  FIX: _check_cex_dex_cex() — replaced combined COUNT(*) >= 2
+#             with CASE WHEN aggregates requiring swaps >= 1 AND deposits >= 1.
+#             The old combined count would produce false positives once Round 3
+#             populates cex_deposit rows: two deposits alone would reach
+#             count 2 and be mislabelled as a laundering cycle. The new
+#             query requires genuine presence of BOTH action types.
+#             NOTE: dex_swap_out rows are still never written by any current
+#             writer — the method returns False for all live traffic (correct
+#             fail-closed behavior; follow-up N-5 tracks the Dune query needed
+#             to supply dex_swap_out data).
 # 2026-06-10  NEW: CexDeposit — added _check_cex_deposit() and a cex_deposit
 #             branch in _classify_single_withdrawal(). Deposit rows
 #             (flow_direction == 'deposit') classify as cex_deposit
@@ -249,9 +259,17 @@ class FlowClassifier:
     def _check_cex_dex_cex(self, tx: dict) -> bool:
         """
         Detect CEX → DEX → CEX round-trip pattern.
-        Returns True if the receiver address completed a full cycle:
-        received from CEX, swapped on DEX, and deposited to a different CEX
-        within 24 hours.
+        Returns True only when BOTH a dex_swap_out row AND a cex_deposit row
+        exist for the receiver address within the 24-hour window.
+
+        REQUIRES both action types — a combined COUNT(*) >= 2 is not sufficient.
+        Once the Round 3 activity-log write populates cex_deposit rows, two
+        deposits alone would reach count 2, producing false positives that
+        mislabel repeat deposits as a laundering cycle.
+
+        CURRENT DATA GAP: no pipeline path writes dex_swap_out rows. This
+        method correctly returns False for all live traffic until a new Dune
+        query capturing outbound DEX-swap senders is added. Follow-up: N-5.
         """
         receiver = tx.get('receiver', tx.get('receiver_address', '')).lower()
         if not receiver:
@@ -263,13 +281,18 @@ class FlowClassifier:
             with self.db.get_connection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(f"""
-                        SELECT COUNT(*) FROM entity_activity_log
+                        SELECT
+                            SUM(CASE WHEN action_type = 'dex_swap_out' THEN 1 ELSE 0 END),
+                            SUM(CASE WHEN action_type = 'cex_deposit'  THEN 1 ELSE 0 END)
+                        FROM entity_activity_log
                         WHERE address = %s
                           AND action_type IN ('dex_swap_out', 'cex_deposit')
                           AND block_time >= NOW() - INTERVAL '{CYCLE_WINDOW_HOURS} hours'
                     """, (receiver,))
-                    count = cur.fetchone()[0]
-                    return count >= 2
+                    row      = cur.fetchone()
+                    swaps    = row[0] or 0
+                    deposits = row[1] or 0
+                    return swaps >= 1 and deposits >= 1
         except Exception:
             return False
 

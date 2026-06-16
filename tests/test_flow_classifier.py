@@ -50,9 +50,10 @@ def _make_classifier(cex_wallets=None, dex_contracts=None):
     mock_db.fetch_all.return_value = []
 
     # _check_cex_dex_cex now uses self.db.get_connection() (injected db).
-    # Configure the default: count=0 so cex_dex_cex never fires spuriously.
+    # Configure the default: (0, 0) so cex_dex_cex never fires spuriously.
+    # The new query returns (swaps, deposits); both must be >= 1 to fire.
     _cur = MagicMock()
-    _cur.fetchone.return_value = (0,)
+    _cur.fetchone.return_value = (0, 0)
     _conn = MagicMock()
     _conn.cursor.return_value.__enter__.return_value = _cur
     _cm = MagicMock()
@@ -138,12 +139,49 @@ class TestPatternC:
 
 class TestPatternD:
     def test_prior_dex_activity_completes_cycle(self):
+        """1 dex_swap_out + 1 cex_deposit for the receiver → cex_dex_cex fires."""
         clf, mock_db = _make_classifier()
         _no_db_hits(mock_db)
 
-        # Inject 2 entity_activity_log rows via the injected db (self.db).
         cur = MagicMock()
-        cur.fetchone.return_value = (2,)
+        cur.fetchone.return_value = (1, 1)  # swaps=1, deposits=1 → True
+        conn = MagicMock()
+        conn.cursor.return_value.__enter__.return_value = cur
+        cm = MagicMock()
+        cm.__enter__.return_value = conn
+        mock_db.get_connection.return_value = cm
+
+        events = clf.classify([_withdrawal_tx()])
+        assert events[0].pattern_type == "cex_dex_cex"
+
+    def test_two_deposits_without_swap_does_not_fire(self):
+        """Regression: 2 cex_deposit rows + 0 dex_swap_out must NOT fire
+        cex_dex_cex. Before fix: combined COUNT(*) = 2 >= 2 → True (bug).
+        After fix: swaps=0 < 1 → False (correct)."""
+        clf, mock_db = _make_classifier()
+        _no_db_hits(mock_db)
+
+        cur = MagicMock()
+        cur.fetchone.return_value = (0, 2)  # swaps=0, deposits=2 → False
+        conn = MagicMock()
+        conn.cursor.return_value.__enter__.return_value = cur
+        cm = MagicMock()
+        cm.__enter__.return_value = conn
+        mock_db.get_connection.return_value = cm
+
+        events = clf.classify([_withdrawal_tx()])
+        assert events[0].pattern_type == "cex_withdrawal_hold"
+
+    def test_genuine_cycle_both_actions_fires(self):
+        """Positive proof: exactly 1 dex_swap_out AND 1 cex_deposit → True.
+        Seeds the data that will exist once a real dex_swap_out writer is added
+        (bypassing the absent writer directly). Verifies query logic is correct
+        and ready for N-5 follow-up."""
+        clf, mock_db = _make_classifier()
+        _no_db_hits(mock_db)
+
+        cur = MagicMock()
+        cur.fetchone.return_value = (1, 1)  # swap=1, deposit=1 → True
         conn = MagicMock()
         conn.cursor.return_value.__enter__.return_value = cur
         cm = MagicMock()
@@ -314,9 +352,10 @@ class TestFlowClassifierLegacy(unittest.TestCase):
 
         # _check_cex_dex_cex now uses self.db.get_connection() (injected db).
         # Configure the injected mock so the cex_dex_cex check returns False
-        # by default, preventing it from polluting unrelated pattern tests.
+        # by default. The new query returns (swaps, deposits); (0, 0) gives
+        # swaps=0 < 1 → False, preventing spurious pattern pollution.
         cur = MagicMock()
-        cur.fetchone.return_value = (0,)
+        cur.fetchone.return_value = (0, 0)
         conn = MagicMock()
         conn.cursor.return_value.__enter__.return_value = cur
         cm = MagicMock()
