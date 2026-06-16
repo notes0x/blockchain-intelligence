@@ -1,4 +1,15 @@
 # CHANGE LOG
+# 2026-06-16  NEW: ActivityLog — process_flow_event() writes
+#             entity_activity_log for every qualifying FlowEvent (post
+#             infrastructure-filter, before score gate) so
+#             _check_accumulation_series and _check_cex_dex_cex are
+#             data-driven across pipeline runs. Fixes N-6: main.py never
+#             calls ingest_results(), so the write in dune_connector was
+#             unreachable. Pattern-type → action-type mapping: all
+#             withdrawal patterns → 'cex_withdrawal' for to_address;
+#             'cex_deposit' → 'cex_deposit' for from_address.
+#             Separate connection + explicit commit (intentional) — see
+#             code comment and FIXES_ROUND3.md for transaction semantics.
 # 2026-06-14  NEW: Idempotency — INSERT into signal_events now uses
 #             ON CONFLICT (tx_hash) DO NOTHING. process_flow_event() returns
 #             None (logging "already exists, skipping") instead of crashing on
@@ -96,6 +107,60 @@ class SignalEngine:
         # 1. Resolve entities
         from_entity = self.em.get_entity_by_address(event.from_address)
         to_entity = self.em.get_entity_by_address(event.to_address)
+
+        # NEW: ActivityLog — write entity_activity_log for every qualifying
+        # FlowEvent so _check_accumulation_series and _check_cex_dex_cex are
+        # data-driven across pipeline runs. Placed before the score gate: all
+        # $500K+ non-infrastructure FlowEvents are logged, not just those that
+        # score above config.publish_threshold.
+        #
+        # TRANSACTION SEMANTICS — intentional design choice, documented here:
+        # This write uses a SEPARATE connection and explicit commit, wrapped in
+        # its own try/except. The entity_activity_log is non-critical telemetry.
+        # A log failure must not roll back the signal_events save that follows —
+        # which is why the two operations are independent transactions, not a
+        # single atomic block. If the log write fails, we warn and continue;
+        # the signal is still saved.
+        if event.tx_hash:
+            try:
+                if event.pattern_type == 'cex_deposit':
+                    act_address      = event.from_address
+                    act_action_type  = 'cex_deposit'
+                    act_entity_id    = from_entity.id if from_entity else None
+                    act_counterparty = event.to_address
+                else:
+                    act_address      = event.to_address
+                    act_action_type  = 'cex_withdrawal'
+                    act_entity_id    = to_entity.id if to_entity else None
+                    act_counterparty = event.from_address
+                with self.db.get_connection() as _conn:
+                    with _conn.cursor() as _cur:
+                        _cur.execute(
+                            """INSERT INTO entity_activity_log
+                               (entity_id, address, action_type, token_symbol,
+                                amount, amount_usd, counterparty_label,
+                                counterparty_address, tx_hash, block_time)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                               ON CONFLICT (address, action_type, tx_hash) DO NOTHING""",
+                            (
+                                act_entity_id,
+                                act_address,
+                                act_action_type,
+                                event.token_symbol,
+                                event.total_amount,
+                                event.total_amount_usd,
+                                event.metadata.get('exchange_name'),
+                                act_counterparty,
+                                event.tx_hash,
+                                event.block_time,
+                            )
+                        )
+                        _conn.commit()
+            except Exception as _e:
+                logger.warning(
+                    f"[SignalEngine] Failed to write activity log for "
+                    f"{event.tx_hash}: {_e}"
+                )
 
         # 2. Score
         score, factors = self.score(event, from_entity, to_entity)

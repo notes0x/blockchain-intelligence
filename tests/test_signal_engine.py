@@ -200,6 +200,69 @@ class TestInfrastructureFilter:
         assert engine.process_flow_event(ev) is None
 
 
+class TestActivityLogWrite:
+    """Entity_activity_log is written for every qualifying FlowEvent
+    (post-infrastructure-filter, before score gate). A logging failure
+    must not prevent the signal_events save (separate transactions —
+    intentional design; see FIXES_ROUND3.md)."""
+
+    def test_withdrawal_event_writes_activity_log(
+        self, sample_flow_event, mock_config
+    ):
+        """process_flow_event() must execute an entity_activity_log INSERT
+        for withdrawal-pattern events."""
+        mdb = make_mock_db(cursor_fetchone={'id': 42})
+        em = MagicMock()
+        em.get_entity_by_address.return_value = _entity()
+        engine = SignalEngine(db_conn=mdb, entity_manager=em)
+        engine.process_flow_event(sample_flow_event)
+        all_sql = [str(c) for c in mdb.mock_cursor.execute.call_args_list]
+        assert any('entity_activity_log' in s for s in all_sql)
+
+    def test_deposit_event_uses_from_address_and_cex_deposit_action(
+        self, sample_flow_event, mock_config
+    ):
+        """For cex_deposit FlowEvents, act_address=from_address and
+        act_action_type='cex_deposit' — the depositor is the interesting party."""
+        mdb = make_mock_db(cursor_fetchone={'id': 99})
+        depositor = '0x9999999999999999999999999999999999999999'
+        exchange  = '0x28c6c06298d514db089934071355eeb8cc69ddf8'
+        ev = _event(
+            sample_flow_event,
+            pattern_type='cex_deposit',
+            from_address=depositor,
+            to_address=exchange,
+            metadata={'exchange_name': 'Binance'},
+        )
+        em = MagicMock()
+        em.get_entity_by_address.return_value = _entity()
+        engine = SignalEngine(db_conn=mdb, entity_manager=em)
+        engine.process_flow_event(ev)
+        all_sql = [str(c) for c in mdb.mock_cursor.execute.call_args_list]
+        log_call = next((s for s in all_sql if 'entity_activity_log' in s), None)
+        assert log_call is not None
+        assert 'cex_deposit' in log_call
+        assert depositor in log_call
+
+    def test_activity_log_failure_does_not_prevent_signal_save(
+        self, sample_flow_event, mock_config
+    ):
+        """If the entity_activity_log INSERT raises, the signal_events save
+        must still succeed and return the new signal id. This is the
+        transaction-semantics proof: two separate connections, the first
+        failure is caught and warned, the second proceeds independently."""
+        mdb = make_mock_db(cursor_fetchone={'id': 42})
+        cm = mdb.get_connection.return_value
+        # First get_connection() call: activity_log write fails.
+        # Second and third calls: signal_events INSERT + enrichment_jobs enqueue.
+        mdb.get_connection.side_effect = [RuntimeError("log db down"), cm, cm]
+        em = MagicMock()
+        em.get_entity_by_address.return_value = _entity()
+        engine = SignalEngine(db_conn=mdb, entity_manager=em)
+        result = engine.process_flow_event(sample_flow_event)
+        assert result == 42  # signal was saved despite activity_log failure
+
+
 # ── Original unittest-style coverage (kept from the existing suite) ──
 
 class TestSignalEngineLegacy(unittest.TestCase):
