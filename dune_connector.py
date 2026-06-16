@@ -1,4 +1,15 @@
 # CHANGE LOG
+# 2026-06-16  NEW: SchemaValidation — _validate_schema() added to both
+#             fetch_latest() and fetch_deposits(). Called immediately after
+#             DataFrame construction, before any column access. Missing columns
+#             raise ValueError (not retried — schema drift is not transient).
+#             Fixes N-9: df['exchange_wallet'] / df['receiver'] / df['sender']
+#             had no column-presence guard and would be caught by the retry
+#             loop, silently retried 3× with 14s sleep, then surface as
+#             RuntimeError("Dune API failed after 3 attempts: 'exchange_wallet'")
+#             with no indication of a schema change.
+#             Empty DataFrames (0 rows) pass validation unconditionally — a
+#             quiet day with no qualifying transactions is not an error.
 # 2026-06-10  NEW: CexDeposit — added DEPOSIT_QUERY_SQL, fetch_deposits(),
 #             and flow_direction column on fetch_latest() / fetch_deposits()
 #             rows ('withdrawal' / 'deposit').
@@ -23,6 +34,24 @@ from entity_manager import EntityManager
 from flow_classifier import FlowClassifier
 
 logger = logging.getLogger("dune_connector")
+
+# NEW: SchemaValidation — columns that MUST be present in a non-empty Dune result.
+# Enumeration covers every column accessed between fetch and classify():
+#   fetch_latest() / fetch_deposits(): exchange_wallet, receiver/sender
+#       (crash before Fix 2 if missing — the actual N-9 failure points)
+#   classify() _build_event() / _build_deposit_event(): symbol, amount, amount_usd
+#       (protected by Fix 2's per-tx try/except, but included for completeness)
+#   classify() null-hash guard: tx_hash
+#   fetch_*() local filters: block_time, amount_usd (already column-guarded,
+#       included in schema set so the validator catches renames of these too)
+WITHDRAWAL_REQUIRED_COLUMNS: frozenset = frozenset({
+    'block_time', 'exchange_wallet', 'receiver',
+    'symbol', 'amount', 'amount_usd', 'tx_hash',
+})
+DEPOSIT_REQUIRED_COLUMNS: frozenset = frozenset({
+    'block_time', 'exchange_wallet', 'sender',
+    'symbol', 'amount', 'amount_usd', 'tx_hash',
+})
 
 # NEW: CexDeposit — reference SQL for the saved Dune query whose ID goes in
 # DUNE_QUERY_ID_CEX_DEPOSITS. Inflows TO exchanges: the sender (f."from") is
@@ -121,6 +150,33 @@ class DuneConnector:
         self.em = EntityManager()
         self.classifier = FlowClassifier()
 
+    @staticmethod
+    def _validate_schema(df: pd.DataFrame, required: frozenset, query_type: str) -> None:
+        """
+        NEW: SchemaValidation — verify all required columns are present.
+        Must be called immediately after DataFrame construction, before any
+        column access, so that a schema change fails loudly and immediately
+        rather than surfacing as a confusing KeyError three retries later.
+
+        Empty DataFrames pass unconditionally: 0 rows means "quiet day / no
+        qualifying transactions", which is normal and must not abort the run.
+
+        Raises ValueError (not RuntimeError) so the caller's retry loop can
+        distinguish schema errors (re-raised immediately, not retried) from
+        transient network/API errors (retried with backoff as usual).
+        """
+        if df.empty:
+            return
+        missing = required - set(df.columns)
+        if missing:
+            raise ValueError(
+                f"[DuneSchemaError] {query_type} returned unexpected schema — "
+                f"missing column(s): {sorted(missing)}. "
+                f"This looks like a Dune query schema change, not a transient "
+                f"API error. Aborting this pipeline run. "
+                f"Expected: {sorted(required)}, got: {sorted(df.columns)}"
+            )
+
     def fetch_latest(self, hours: int = 24, min_usd: float = 500_000) -> pd.DataFrame:
         """
         Execute the CEX withdrawal query on Dune.
@@ -140,6 +196,10 @@ class DuneConnector:
             try:
                 results = self.client.get_latest_result(int(self.query_id))
                 df = pd.DataFrame(results.get_rows())
+
+                # NEW: SchemaValidation — must come before any column access.
+                # ValueError is re-raised below without retry (not transient).
+                self._validate_schema(df, WITHDRAWAL_REQUIRED_COLUMNS, 'fetch_latest')
 
                 # Apply local filters if query doesn't handle them
                 if not df.empty and 'block_time' in df.columns:
@@ -163,6 +223,8 @@ class DuneConnector:
                     df['to_address'] = df['receiver'].str.lower()
 
                 return df
+            except ValueError:  # NEW: SchemaValidation — not a transient error; don't retry
+                raise
             except Exception as e:
                 last_exception = e
                 if attempt < MAX_RETRIES - 1:
@@ -218,6 +280,10 @@ class DuneConnector:
 
                 df = pd.DataFrame(results.get_rows())
 
+                # NEW: SchemaValidation — must come before any column access.
+                # ValueError is re-raised below without retry (not transient).
+                self._validate_schema(df, DEPOSIT_REQUIRED_COLUMNS, 'fetch_deposits')
+
                 # Apply local filters if query doesn't handle them
                 if not df.empty and 'block_time' in df.columns:
                     df['block_time'] = pd.to_datetime(df['block_time'])
@@ -235,6 +301,8 @@ class DuneConnector:
                         r'(0x[a-fA-F0-9]{40})'
                     ).iloc[:, 0].str.lower()
                 return df
+            except ValueError:  # NEW: SchemaValidation — not a transient error; don't retry
+                raise
             except Exception as e:
                 last_exception = e
                 if attempt < MAX_RETRIES - 1:
