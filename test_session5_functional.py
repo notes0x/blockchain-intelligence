@@ -263,7 +263,7 @@ try:
     from wallet_investigator import MempoolWatcher
 
     # Create a mock watcher (won't connect to real WebSocket)
-    wss_url = os.getenv("ALCHEMY_MAINNET_WSS", "wss://eth-mainnet.g.alchemy.com/v2/demo")
+    wss_url = os.getenv("ALCHEMY_MAINNET_WSS_URL", "wss://eth-mainnet.g.alchemy.com/v2/demo")
     watchlist = ["0x1111111111111111111111111111111111111111"]
 
     watcher = MempoolWatcher(wss_url, watchlist)

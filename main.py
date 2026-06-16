@@ -46,6 +46,10 @@ def setup_logging():
     
     root_logger = logging.getLogger()
     root_logger.setLevel(getattr(logging, config.log_level))
+    # Drop any handlers already attached to root (e.g. a logging.basicConfig()
+    # call at import time in entity_manager) so each line is emitted once, not
+    # twice. (audit Low #6)
+    root_logger.handlers.clear()
     root_logger.addHandler(file_handler)
     root_logger.addHandler(console_handler)
 

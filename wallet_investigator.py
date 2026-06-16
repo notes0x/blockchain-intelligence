@@ -146,7 +146,7 @@ ETHERSCAN_ALLOWED_CHAINS = {"ethereum", "arbitrum", "polygon"}  # NEW: Feature5
 KNOWN_LABELS = {
     # ── Centralized Exchanges ─────────────────────────────────────
     "0x28c6c06298d514db089934071355e5743bf21d60": {"label": "Binance Hot Wallet 14",         "category": "cex"},
-    "0x21a31ee1afc51d94c2efccaa2092ad1028285549": {"label": "Binance Hot Wallet 20",         "category": "cex"},
+    "0x21a31ee1afc51d94c2efccaa2092ad1028285549": {"label": "Binance Hot Wallet 15",         "category": "cex"},
     "0xdfd5293d8e347dfe59e90efd55b2956a1343963d": {"label": "Binance Hot Wallet 6",          "category": "cex"},
     "0x0d0707963952f2fba59dd06f2b425ace40b492fe": {"label": "Gate.io Hot Wallet",            "category": "cex"},
     "0x2910543af39aba0cd09dbb2d50200b3e800a63d2": {"label": "Kraken Hot Wallet",             "category": "cex"},
@@ -323,13 +323,9 @@ KNOWN_LABELS = {
     "0xb25750fa55b302c9a3997f64d24c0b14afdd3165": {"label": "Sigma.win Fee Collector", "category": "high_risk"},
     "0x9baf69e38c079a911d9d6d606213247ab34e92ae": {"label": "Known Phishing Cluster", "category": "high_risk"},
 
-    # ── Privacy Protocols (Task 1) ──────────────────────────────────
-    "0xfa7093cdd9ee6932b4eb2c9e1cde7ce00b1fa4b9": {"label": "Railgun Proxy",                "category": "mixer"},
-    "0x0355b7b8cb128fa5692729ab3aaa199c1753f726": {"label": "Railgun Relay Adapt",           "category": "mixer"},
-    "0xff1f2b4adb9df6fc8eafecdcbf96a2b351680455": {"label": "Aztec Connect RollupProcessor", "category": "mixer"},
-    "0xfb2dc580eed955b528407b4d36ffafe3da685401": {"label": "Umbra Router",                 "category": "mixer"},
-    "0x1ba6131349f28d88e04439c18d35f7935f11116f": {"label": "Umbra Stealth Key Registry",    "category": "mixer"},
-    "0xf241d57c6debae225c0f2e6ea1529373c9a9c9fb": {"label": "Privacy Pools: deposit contract", "category": "mixer"},
+    # NOTE: The privacy-protocol addresses (Railgun, Aztec, Umbra, Privacy
+    # Pools) are defined once in the Feature1 block above. The former
+    # duplicate "Privacy Protocols (Task 1)" block was removed (audit Low #4).
 }
 
 # ── Supplement labels from Dune risk seed ─────────────────────────  # NEW: RiskLabelSupplement

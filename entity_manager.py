@@ -45,25 +45,29 @@ class EntityManager:
         Queues an enrichment job if newly created.
         """
         address = address.lower()
-        row = db.fetch_one("SELECT * FROM addresses WHERE address = %s", (address,))
-        
-        if row:
-            return Address(**row)
-        
-        # Create new address
-        db.execute(
-            "INSERT INTO addresses (address, best_label_source, needs_review) VALUES (%s, %s, TRUE)",
+
+        # Idempotent create. ON CONFLICT keeps any existing row and avoids the
+        # check-then-insert race (two callers both passing a prior SELECT).
+        # rowcount is 1 when a new row was inserted, 0 on conflict. (We use
+        # execute()+rowcount rather than RETURNING because db.fetch_one() does
+        # not commit, so an INSERT issued through it would not persist.)
+        inserted = db.execute(
+            "INSERT INTO addresses (address, best_label_source, needs_review) "
+            "VALUES (%s, %s, TRUE) ON CONFLICT (address) DO NOTHING",
             (address, source)
         )
-        
-        # Queue enrichment job
-        db.execute(
-            "INSERT INTO enrichment_jobs (address, triggered_by) VALUES (%s, %s)",
-            (address, f"entity_manager_auto_{source}")
-        )
-        
-        new_row = db.fetch_one("SELECT * FROM addresses WHERE address = %s", (address,))
-        return Address(**new_row)
+
+        # Only queue an enrichment job for genuinely new addresses (preserves
+        # prior behaviour). ON CONFLICT guards the unique-on-address constraint.
+        if inserted:
+            db.execute(
+                "INSERT INTO enrichment_jobs (address, triggered_by) "
+                "VALUES (%s, %s) ON CONFLICT (address) DO NOTHING",
+                (address, f"entity_manager_auto_{source}")
+            )
+
+        row = db.fetch_one("SELECT * FROM addresses WHERE address = %s", (address,))
+        return Address(**row)
 
     def update_entity_position(self, entity_id: int, token_symbol: str,
                                 amount: float, amount_usd: float,

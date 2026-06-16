@@ -41,3 +41,12 @@ dashboard/frontend/node_modules/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Editor / office lock files
+.~lock.*#
+
+# Manual CLI run-log dumps (redirected stdout) — not project sources
+/runinig.txt
+/multihop_*.txt
+/running_*.txt
+/new_trace_*.txt

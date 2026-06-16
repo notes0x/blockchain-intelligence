@@ -25,7 +25,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
-from flask_cors import CORS
 
 # Path resolution: os.path anchored to the file's location so it works
 # regardless of the working directory when the server is started.
@@ -92,7 +91,9 @@ def get_node_label(address: str) -> str:
     return info.get("label", "")
 
 app = Flask(__name__, static_folder=str(FRONTEND_DIST), static_url_path="")
-CORS(app, resources={r"/api/*": {"origins": "*"}})
+# CORS intentionally omitted: the dashboard is same-origin in both dev
+# (vite proxies /api -> :5000) and prod (Flask serves the built SPA + API
+# on one port), so no Access-Control headers are needed. (audit Medium #3)
 
 # Job registry: job_id -> {type, process, lines, status, returncode, meta}
 jobs: dict = {}
@@ -275,6 +276,14 @@ def _cancel_job(job_id: str) -> str:
 
 
 # ── API routes ──────────────────────────────────────────────────────
+
+_ETH_ADDRESS_RE = _re.compile(r"^0x[0-9a-fA-F]{40}$")
+
+
+def is_valid_eth_address(addr: str) -> bool:
+    """True if addr is a well-formed 0x-prefixed 20-byte hex address."""
+    return bool(addr) and bool(_ETH_ADDRESS_RE.match(addr))
+
 
 @app.get("/api/alerts")
 def api_alerts():
@@ -550,6 +559,8 @@ def api_trace_cancel(job_id: str):
 @app.get("/api/triage/files/<address>")
 def api_triage_files(address: str):
     """Return list of output files for a triaged address (by address, not job_id)."""
+    if not is_valid_eth_address(address):
+        return jsonify({"error": "invalid address format"}), 400
     short = f"{address[:8]}...{address[-4:]}" if len(address) > 12 else address
     out_dir = PROJECT_DIR / short
     files = []
@@ -802,6 +813,8 @@ def api_signals_ignore(signal_id: int):
 def api_signals_wallet(address: str):
     """All signals where the address appears as from_address or to_address,
     last 30 days, newest first."""
+    if not is_valid_eth_address(address):
+        return jsonify({"error": "invalid address format"}), 400
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
     try:
@@ -848,6 +861,8 @@ def api_signals_wallet(address: str):
 def api_signals_wallet_lifecycle(address: str):
     """Structured lifecycle for a wallet: withdrawals received, deposits
     made, net flow, and exchange interaction count over the last 30 days."""
+    if not is_valid_eth_address(address):
+        return jsonify({"error": "invalid address format"}), 400
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
     try:
