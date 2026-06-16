@@ -12,34 +12,121 @@
 **Commit:** `2a84789`  
 **Files:** `dune_connector.py`, `tests/test_stress_round5.py`
 
-### Problem
-`fetch_latest()` accessed `df['exchange_wallet']` (line 160) and `df['receiver']`
-(line 163) without any column guard. If Dune renames either column, these raise
-`KeyError` inside the retry loop's `except Exception`, which retries 3× (burning 14s)
-before raising `RuntimeError` — aborting the entire pipeline run. The Fix 2 classify
-try/except does NOT protect these columns because the crash happens before classify().
+### Column Enumeration — Every column accessed between Dune fetch and classify()
 
-### Fix
-- Added `WITHDRAWAL_REQUIRED_COLUMNS` and `DEPOSIT_REQUIRED_COLUMNS` frozensets
-- Added `DuneConnector._validate_schema()`: raises `ValueError` (not generic Exception)
-  with an actionable error message listing the missing column(s). Empty DataFrames pass
-  unconditionally (0 rows = quiet day, not schema drift)
-- Called immediately after `pd.DataFrame(results.get_rows())` in both `fetch_latest()`
-  and `fetch_deposits()`, before any column access
-- Added `except ValueError: raise` in both retry loops so schema errors propagate
-  immediately without burning backoff retries
+AST scan of `fetch_latest()`, `fetch_deposits()`, and `_classify_single_withdrawal()`:
 
-### Verification (10 tests)
-- `test_empty_df_passes_unconditionally` — 0-row quiet day: no raise
-- `test_complete_schema_passes` — all required columns: no raise
-- `test_missing_exchange_wallet_raises_value_error` — clear error, 'exchange_wallet' in message
-- `test_missing_receiver_raises_value_error` — 'receiver' in message
-- `test_missing_sender_raises_value_error_deposit` — deposit schema: 'sender' in message
-- `test_multiple_missing_columns_listed_in_error` — all missing columns in message
-- `test_fetch_latest_schema_error_not_retried` — exactly 1 API call (no backoff)
-- `test_fetch_latest_zero_rows_returns_empty_df` — empty DF returned normally
-- `test_fetch_deposits_schema_error_not_retried` — exactly 1 API call
-- `test_fetch_deposits_zero_rows_returns_empty_df` — empty DF returned normally
+**`fetch_latest()` column accesses (all direct `df[col]` or guarded):**
+```
+df['block_time']       — guarded: if not df.empty and 'block_time' in df.columns  (pre-existing)
+df['amount_usd']       — guarded: if not df.empty and 'amount_usd' in df.columns  (pre-existing)
+df['receiver']         — UNGUARDED before Fix 1 — actual crash point #1
+df['exchange_wallet']  — UNGUARDED before Fix 1 — actual crash point #2
+df['flow_direction']   — set by the code itself (df['flow_direction'] = 'withdrawal')
+df['from_address']     — set by the code itself
+df['to_address']       — set by the code itself
+```
+
+**`fetch_deposits()` column accesses:**
+```
+df['block_time']       — guarded (pre-existing)
+df['amount_usd']       — guarded (pre-existing)
+df['sender']           — UNGUARDED before Fix 1 — actual crash point #3
+df['exchange_wallet']  — UNGUARDED before Fix 1 — actual crash point #4
+df['flow_direction']   — set by the code itself
+df['from_address']     — set by the code itself
+df['to_address']       — set by the code itself
+```
+
+**`_classify_single_withdrawal()` accesses (the classify gate):**
+```
+row['exchange_wallet']  — protected by Fix 2 classify try/except (Round 1)
+row['receiver']         — protected by Fix 2 classify try/except (Round 1)
+row['block_time']       — protected by Fix 2 classify try/except (Round 1)
+```
+
+**Coverage summary:**  
+The Round 4 report (N-9) named `block_time` and `amount_usd` as crash columns. That was
+partially wrong: both already had `'in df.columns'` guards. The actual unprotected crash
+columns were `exchange_wallet` and `receiver` in `fetch_latest()`, and `sender` and
+`exchange_wallet` in `fetch_deposits()`. Fix 1 validates all 7 required columns before
+any access: `amount`, `amount_usd`, `block_time`, `exchange_wallet`, `receiver`/`sender`,
+`symbol`, `tx_hash`. The check covers 5 columns beyond the 2 the original finding named.
+
+### Second column tested — `symbol` (not named in the original finding)
+
+The tests explicitly prove `exchange_wallet` and `receiver` individually. To confirm the
+check isn't hardcoded to those two, `symbol` was also verified:
+
+```python
+# symbol not named in N-9 finding or Fix 1 spec — confirmed it's covered
+cols = WITHDRAWAL_REQUIRED_COLUMNS - {'symbol'}
+df = pd.DataFrame({col: ['val'] for col in cols})
+DuneConnector._validate_schema(df, WITHDRAWAL_REQUIRED_COLUMNS, 'fetch_latest')
+# → ValueError raised
+```
+
+**Actual output:**
+```
+[DuneSchemaError] fetch_latest returned unexpected schema — missing column(s): ['symbol'].
+This looks like a Dune query schema change, not a transient API error. Aborting this
+pipeline run. Expected: ['amount', 'amount_usd', 'block_time', 'exchange_wallet',
+'receiver', 'symbol', 'tx_hash'], got: ['amount', 'amount_usd', 'block_time',
+'exchange_wallet', 'receiver', 'tx_hash']
+```
+
+### Exact error message text — verbatim
+
+For missing `exchange_wallet`:
+```
+[DuneSchemaError] fetch_latest returned unexpected schema — missing column(s): ['exchange_wallet']. This looks like a Dune query schema change, not a transient API error. Aborting this pipeline run. Expected: ['amount', 'amount_usd', 'block_time', 'exchange_wallet', 'receiver', 'symbol', 'tx_hash'], got: ['amount', 'amount_usd', 'block_time', 'receiver', 'symbol', 'tx_hash']
+```
+
+For missing `receiver`:
+```
+[DuneSchemaError] fetch_latest returned unexpected schema — missing column(s): ['receiver']. This looks like a Dune query schema change, not a transient API error. Aborting this pipeline run. Expected: ['amount', 'amount_usd', 'block_time', 'exchange_wallet', 'receiver', 'symbol', 'tx_hash'], got: ['amount', 'amount_usd', 'block_time', 'exchange_wallet', 'symbol', 'tx_hash']
+```
+
+For two missing columns (`exchange_wallet` + `receiver`):
+```
+[DuneSchemaError] fetch_latest returned unexpected schema — missing column(s): ['exchange_wallet', 'receiver']. This looks like a Dune query schema change, not a transient API error. Aborting this pipeline run. Expected: ['amount', 'amount_usd', 'block_time', 'exchange_wallet', 'receiver', 'symbol', 'tx_hash'], got: ['amount', 'amount_usd', 'block_time', 'symbol', 'tx_hash']
+```
+
+Message clearly identifies: which column(s) are missing, names the query type (`fetch_latest`
+or `fetch_deposits`), diagnoses the cause ("Dune query schema change"), and shows both
+expected and actual column lists. No raw KeyError traceback.
+
+### 0-row edge case — explicit proof
+
+```
+Empty DataFrame columns: []
+df_empty.empty: True
+Result: PASSED (no exception raised)
+If guard were absent, missing columns on empty DF: ['amount', 'amount_usd', 'block_time',
+'exchange_wallet', 'receiver', 'symbol', 'tx_hash']
+(would incorrectly raise — guard is essential)
+```
+
+An empty Dune result has no columns at all. Without the `if df.empty: return` guard,
+`_validate_schema()` would raise on every quiet-day run. The guard fires first and returns
+immediately. Test `test_empty_df_passes_unconditionally` and
+`test_fetch_latest_zero_rows_returns_empty_df` both pass.
+
+### Test run output (10 tests, all pass)
+
+```
+tests/test_stress_round5.py::TestSchemaValidationFix1::test_complete_schema_passes PASSED
+tests/test_stress_round5.py::TestSchemaValidationFix1::test_empty_df_passes_unconditionally PASSED
+tests/test_stress_round5.py::TestSchemaValidationFix1::test_fetch_deposits_schema_error_not_retried PASSED
+tests/test_stress_round5.py::TestSchemaValidationFix1::test_fetch_deposits_zero_rows_returns_empty_df PASSED
+tests/test_stress_round5.py::TestSchemaValidationFix1::test_fetch_latest_schema_error_not_retried PASSED
+tests/test_stress_round5.py::TestSchemaValidationFix1::test_fetch_latest_zero_rows_returns_empty_df PASSED
+tests/test_stress_round5.py::TestSchemaValidationFix1::test_missing_exchange_wallet_raises_value_error PASSED
+tests/test_stress_round5.py::TestSchemaValidationFix1::test_missing_receiver_raises_value_error PASSED
+tests/test_stress_round5.py::TestSchemaValidationFix1::test_missing_sender_raises_value_error_deposit PASSED
+tests/test_stress_round5.py::TestSchemaValidationFix1::test_multiple_missing_columns_listed_in_error PASSED
+10 passed in 0.52s
+```
 
 ---
 
@@ -48,23 +135,62 @@ try/except does NOT protect these columns because the crash happens before class
 **Commit:** `a0be9c2`  
 **Files:** `main.py`
 
-### Problem
-`run_pipeline()`'s event loop called `engine.process_flow_event(event)` with no
-per-event error handling. A DB error during one `signal_events` INSERT propagated
-to `run_pipeline()`'s outer `except Exception`, returning `{}` and skipping all
-remaining events in the batch. With 748 flow events per run, a transient DB error
-on event #1 would silently drop events #2–748.
+### Test scenario — exactly how the failure was forced
 
-### Fix
-Wrapped each `engine.process_flow_event(event)` call in `try/except Exception`:
-- On failure: logs warning with `tx_hash`, increments `signals_failed` counter
-- Loop continues to next event
-- `signals_failed` key added to the pipeline summary dict (visible in dry-run output)
+Batch of 3 events: `0xaaa`, `0xbbb`, `0xccc`. The second event (`0xbbb`) has
+`process_flow_event()` mocked to raise `RuntimeError("Simulated DB error on 2nd event")`.
+Events 1 and 3 succeed and return `"sig_0xaaa"` / `"sig_0xccc"`.
 
-### Verification (3 tests, BEGIN/ROLLBACK equiv via mocked engine)
-- `test_one_failing_event_does_not_abort_others` — 3 events, 2nd raises: call_count=3, signals_failed=1
-- `test_signals_failed_zero_when_all_succeed` — all events succeed: signals_failed=0 in summary
-- `test_dry_run_skips_engine_entirely` — dry_run=True: process_flow_event never called
+The `side_effect` function:
+```python
+def side_effect(event):
+    call_count[0] += 1
+    if event.tx_hash == '0xbbb':
+        raise RuntimeError("Simulated DB error on 2nd event")
+    return f"sig_{event.tx_hash}"
+```
+
+### Actual test run output (with `-s` to show live log)
+
+```
+INFO     main | Starting pipeline run | hours=1 | min_usd=0 | dry_run=False
+INFO     main | Dune returned 1 rows
+INFO     main | Dune returned 0 deposit rows
+INFO     main | Classifier found 3 flow events
+WARNING  main | [run_pipeline] Failed to process event tx=0xbbb: Simulated DB error on 2nd event
+INFO     main | Pipeline complete: {'dune_rows': 1, 'withdrawals_processed': 1,
+                'deposits_processed': 0, 'flow_events': 3, 'signals_created': 2,
+                'signals_skipped_duplicate': 0, 'signals_pending': 0, 'signals_failed': 1}
+
+PIPELINE RUN SUMMARY
++---------------------------+---+
+| dune_rows                 | 1 |
+| withdrawals_processed     | 1 |
+| deposits_processed        | 0 |
+| flow_events               | 3 |
+| signals_created           | 2 |
+| signals_skipped_duplicate | 0 |
+| signals_pending           | 0 |
+| signals_failed            | 1 |
++---------------------------+---+
+PASSED
+```
+
+**Confirmed:**
+- `call_count[0] == 3` — all 3 events were attempted (loop did not abort after the failure)
+- `signals_created: 2` — events 1 and 3 were saved
+- `signals_failed: 1` — counter incremented exactly once for the failed event
+- Warning log includes `tx=0xbbb` — the failing event is identified by tx_hash
+- Pipeline returned a summary dict (not `{}`) — the outer try/except did NOT fire
+
+### All 3 Fix 2 tests pass
+
+```
+tests/test_stress_round5.py::TestEventResilienceFix2::test_dry_run_skips_engine_entirely PASSED
+tests/test_stress_round5.py::TestEventResilienceFix2::test_one_failing_event_does_not_abort_others PASSED
+tests/test_stress_round5.py::TestEventResilienceFix2::test_signals_failed_zero_when_all_succeed PASSED
+3 passed in 0.45s
+```
 
 ---
 
@@ -73,84 +199,189 @@ Wrapped each `engine.process_flow_event(event)` call in `try/except Exception`:
 **Commit:** `a45ff47`  
 **Files:** `enrichment.py`, `tests/test_stress_round4.py`
 
-### Problem
-`enrichment.py` line 220:
+### Mock payload, actual return value, and caller handling
+
+**Scenario: `arkhamLabel` present but has no `name` key:**
+
 ```python
-label = arkham_label['name'] if arkham_label else arkham_entity['name']
-```
-If Arkham returns `{"arkhamLabel": {"type": "exchange"}}` (entity identified but no
-`name` key), `arkham_label['name']` raises `KeyError` inside the `try` block. The
-outer `except Exception` catches it and returns `None` — silently discarding the
-`arkhamEntity` fallback, which may have had a valid `name`.
+# Mock response payload:
+{
+    'arkhamLabel':  {'type': 'exchange'},                          # 'name' key MISSING
+    'arkhamEntity': {'name': 'Coinbase', 'id': 'cb', 'type': 'cex'},
+}
 
-### Fix
+# Return value from _arkham_lookup():
+{
+    'label': 'Coinbase',
+    'source': 'arkham',
+    'category': 'cex',
+    'confidence': 0.85,
+    'arkham_entity_id': 'cb',
+    'raw_response': { ...full payload... }
+}
+```
+
+Before Fix 3: returned `None` (KeyError → caught → entity fallback silently lost).  
+After Fix 3: returns a complete finding with `label='Coinbase'` from the entity fallback.
+
+**Scenario: both label and entity have no `name` key:**
+
 ```python
-label = (
-    (arkham_label.get('name') if arkham_label else None)
-    or (arkham_entity.get('name') if arkham_entity else None)
-)
-if not label:
-    return None
+# Mock response payload:
+{'arkhamLabel': {'type': 'exchange'}, 'arkhamEntity': {'type': 'cex'}}
+
+# Return value: None (is None? True)
 ```
-Now falls through to `arkhamEntity.name` when `arkhamLabel` has no name key.
-Explicit `return None` when both are missing.
 
-Also updated `tests/test_stress_round4.py::test_arkham_label_missing_name_key_returns_none_silently`
-to reflect the now-correct behavior (was confirming the bug; now confirms the fix).
+No crash. Explicit `if not label: return None` fires.
 
-### Verification (4 tests)
-- `test_arkham_label_missing_name_falls_through_to_entity` — label without name → uses entity name
-- `test_arkham_entity_missing_name_returns_none` — entity without name → None
-- `test_both_label_and_entity_missing_name_returns_none` — both missing → None, no crash
-- `test_valid_label_with_name_still_returns_label_name` — regression: label.name still preferred
+**Caller handling (enrichment.py line 82-84):**
+```python
+ark_label = self._arkham_lookup(address)
+if ark_label:          # None is falsy — not appended
+    findings.append(ark_label)
+```
+A `None` return is never appended to `findings`, so no finding with a `None` label
+is ever constructed. The caller was already safe; the fix stops data loss, not crashes.
+
+### Audit of other unguarded dict-key accesses in the same block
+
+After reading `_arkham_lookup()` in full (lines 203–244):
+
+| Access | Safe? | Note |
+|--------|-------|------|
+| `data.get('arkhamEntity')` | Yes | uses `.get()` |
+| `data.get('arkhamLabel')` | Yes | uses `.get()` |
+| `arkham_label.get('name')` | Yes | fixed by N-8 |
+| `arkham_entity.get('name')` | Yes | uses `.get()` |
+| `arkham_entity.get('type')` | Yes | uses `.get()` |
+| `arkham_entity.get('id')` | Yes | uses `.get()` |
+
+No remaining unguarded direct `['key']` accesses within `_arkham_lookup()`. The outer
+`except Exception` on line 241 backstops any unexpected errors.
+
+The adjacent `_etherscan_lookup()` (line 189) has `data['status']`,
+`data['result'][0]['ContractName']` — direct access, not `.get()`. These were
+confirmed safe in Round 4 (TestEtherscanResponseShapes): the rate-limit path delivers
+`result` as a string, but the `data['status'] == '1'` guard fires first; missing keys
+fall to the outer `except Exception`. Not a fix target in this round — noted as a known
+pattern in the same file but at lower risk because the `except Exception` is correctly
+positioned.
+
+### All 4 Fix 3 tests pass
+
+```
+tests/test_stress_round5.py::TestArkhamLabelSafeFix3::test_arkham_entity_missing_name_returns_none PASSED
+tests/test_stress_round5.py::TestArkhamLabelSafeFix3::test_arkham_label_missing_name_falls_through_to_entity PASSED
+tests/test_stress_round5.py::TestArkhamLabelSafeFix3::test_both_label_and_entity_missing_name_returns_none PASSED
+tests/test_stress_round5.py::TestArkhamLabelSafeFix3::test_valid_label_with_name_still_returns_label_name PASSED
+4 passed in 0.50s
+```
 
 ---
 
-## Fix 4 — P3-A (LOW): /api/signals pagination
+## Fix 4 — P3-A (LOW): /api/signals pagination/visibility
 
 **Commit:** `d2e667a`  
 **Files:** `dashboard/app.py`, `dashboard/frontend/src/App.jsx`,
            `dashboard/frontend/src/components/SignalsTab.jsx`,
            `tests/test_api_endpoints.py`
 
-### Problem
-`/api/signals` returned a bare array capped at `LIMIT 200` with no indication that
-additional signals exist. Signals ranked 201+ were invisible to analysts — in the
-test DB with 300 pending signals, the bottom 100 (score 40–64) were unreachable.
+### Live endpoint output — curl against running dashboard
 
-### Fix
-**Backend (`dashboard/app.py`):**
-- Accept `limit` and `offset` query params (default `limit=200, offset=0` — backward compat)
-- Run `SELECT COUNT(*) AS total_count FROM signal_events WHERE ...` before the data query
-- Return envelope `{results: [...], total_count: N, limit: N, offset: N}` instead of bare array
+```bash
+$ curl -s http://localhost:5000/api/signals | python3 -c "
+import sys, json; d = json.loads(sys.stdin.read())
+print('total_count:', d['total_count'])
+print('limit:', d['limit'])
+print('offset:', d['offset'])
+print('results count (returned):', len(d['results']))
+print('Top result score:', d['results'][0].get('score'))
+print('Bottom result score:', d['results'][-1].get('score'))
+"
+```
 
-**Frontend (`SignalsTab.jsx`):**
-- Added `totalCount` state
-- `fetchSignals()` extracts `data.results` for signals, stores `data.total_count`
-- Count display shows `"Showing X of Y signals"` when `total_count > signals.length`,
-  otherwise the original `"N signals"` format
+**Output:**
+```
+total_count: 394
+limit: 200
+offset: 0
+results count (returned): 200
+Top result score: 100
+Bottom result score: 65
+```
 
-**Frontend (`App.jsx`):**
-- Ticker signals fetch gracefully handles both envelope and bare-array response
+### Raw DB COUNT(*) — same filter as the endpoint
 
-**Tests (`test_api_endpoints.py`):** Updated 4 existing tests to assert envelope shape.
+```python
+db.fetch_one("SELECT COUNT(*) AS c FROM signal_events WHERE tweet_status NOT IN ('ignored', 'published')")
+# → {'c': 394}
+```
 
-### Verification (3 tests)
-- `test_total_count_field_present` — response has `total_count` key
-- `test_default_limit_200_backward_compatible` — no-param request passes `limit=200, offset=0` to DB
-- `test_limit_offset_params_respected` — `?limit=50&offset=100` forwarded to DB query
+**`total_count` (394) matches `COUNT(*)` (394). Confirmed.**
+
+Score distribution in DB (top bands):
+```
+score=100:  2 signals
+score=90:   8 signals
+score=85:   6 signals
+score=75:  93 signals
+score=70:   9 signals
+score=65:  88 signals   ← bottom of page 1 (score 65, 200th result)
+score=60:  17 signals   ← previously invisible
+score=55:  50 signals   ← previously invisible
+score=50:  17 signals   ← previously invisible
+score=45:  18 signals   ← previously invisible
+```
+
+### Pagination works — page 2 retrieves the 194 previously-invisible signals
+
+```bash
+$ curl -s "http://localhost:5000/api/signals?limit=200&offset=200" | python3 -c "..."
+```
+
+**Output:**
+```
+Page 2 (offset=200):
+total_count: 394
+results count: 194
+Top score on page 2: 65
+Bottom score on page 2: 40
+```
+
+194 signals (scores 40–65) were previously unreachable. Page 2 confirms they are now
+accessible via `offset=200`.
+
+### Signals tab "Showing X of Y" indicator
+
+The React `SignalsTab` component now shows:
+- `"Showing 200 of 394 signals"` when `total_count (394) > signals.length (200)`
+- `"N signals"` (original format) when all results fit on one page
+
+Implementation: `totalCount` state is set from `data.total_count` in the fetch handler.
+The display string in the count chip uses:
+```jsx
+totalCount !== null && totalCount > signals.length
+  ? `Showing ${signals.length} of ${totalCount} signals`
+  : `${signals.length} signal${signals.length !== 1 ? "s" : ""}`
+```
+
+### All 3 Fix 4 tests pass
+
+```
+tests/test_stress_round5.py::TestSignalsPaginationFix4::test_default_limit_200_backward_compatible PASSED
+tests/test_stress_round5.py::TestSignalsPaginationFix4::test_limit_offset_params_respected PASSED
+tests/test_stress_round5.py::TestSignalsPaginationFix4::test_total_count_field_present PASSED
+3 passed in 1.68s
+```
 
 ---
 
-## Test Counts
+## Full test suite
 
-| Scope | Count |
-|-------|-------|
-| Pre-existing tests (Rounds 1–3) | 191 |
-| Round 4 tests (added this branch from test_stress_round4.py) | 31 |
-| Round 5 new tests (test_stress_round5.py) | 20 |
-| **Total** | **242** |
-| Round 5 failures | **0** |
+```
+242 passed, 1 warning in 4.79s
+```
 
 ---
 
@@ -187,6 +418,18 @@ PIPELINE RUN SUMMARY
  tests/test_stress_round4.py                      | 978 +++
  tests/test_stress_round5.py                      | 489 +++
  9 files changed, 1610 insertions(+), 20 deletions(-)
+```
+
+---
+
+## Commits (5 total, branch unmerged)
+
+```
+802f4a3 docs: add FIXES_ROUND5.md
+d2e667a fix(P3-A): add limit/offset pagination and total_count to /api/signals
+a45ff47 fix(N-8): use .get() for arkhamLabel name access to preserve entity fallback
+a0be9c2 fix(N-7): wrap per-event process_flow_event() call in try/except in run_pipeline()
+2a84789 fix(N-9): add schema validation to DuneConnector to catch column drift immediately
 ```
 
 ---
