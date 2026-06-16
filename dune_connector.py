@@ -256,9 +256,9 @@ class DuneConnector:
         """
         if df.empty:
             logger.info("No new transactions to ingest.")
-            return {'new_addresses': 0, 'signals_created': 0, 'enrichment_queued': 0}
+            return {'new_addresses': 0, 'flow_events_classified': 0, 'enrichment_queued': 0}
 
-        stats = {'new_addresses': 0, 'signals_created': 0, 'enrichment_queued': 0}
+        stats = {'new_addresses': 0, 'flow_events_classified': 0, 'enrichment_queued': 0}
         
         # Convert DF to records for the classifier
         transactions = df.to_dict('records')
@@ -304,7 +304,7 @@ class DuneConnector:
                                 )
                             )
                             conn.commit()
-                    stats['signals_created'] = stats.get('signals_created', 0)
+                    stats['flow_events_classified'] = stats.get('flow_events_classified', 0)
                 except Exception as e:
                     logger.warning(f"Failed to persist activity log for {receiver}: {e}")
 
@@ -315,7 +315,7 @@ class DuneConnector:
         # to SignalEvents and DB storage. For now, we've successfully ingested the raw data
         # and identified the patterns.
         
-        stats['signals_created'] = len(flow_events)
+        stats['flow_events_classified'] = len(flow_events)
         
         # Count queued enrichments (simplified check)
         # In a real run, get_or_create_address would handle the DB insert

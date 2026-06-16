@@ -48,6 +48,17 @@ def _make_classifier(cex_wallets=None, dex_contracts=None):
     clf = FlowClassifier(db_conn=mock_db)
     mock_db.fetch_all.side_effect = None
     mock_db.fetch_all.return_value = []
+
+    # _check_cex_dex_cex now uses self.db.get_connection() (injected db).
+    # Configure the default: count=0 so cex_dex_cex never fires spuriously.
+    _cur = MagicMock()
+    _cur.fetchone.return_value = (0,)
+    _conn = MagicMock()
+    _conn.cursor.return_value.__enter__.return_value = _cur
+    _cm = MagicMock()
+    _cm.__enter__.return_value = _conn
+    mock_db.get_connection.return_value = _cm
+
     return clf, mock_db
 
 
@@ -144,31 +155,26 @@ class TestPatternC:
 # ── Pattern D — cex_dex_cex ─────────────────────────────────────────
 
 class TestPatternD:
-    def test_prior_dex_activity_completes_cycle(self, monkeypatch):
+    def test_prior_dex_activity_completes_cycle(self):
         clf, mock_db = _make_classifier()
         _no_db_hits(mock_db)
 
-        # Global db reports 2 matching entity_activity_log rows
-        # (dex_swap_out + cex_deposit) within the 24h cycle window.
+        # Inject 2 entity_activity_log rows via the injected db (self.db).
         cur = MagicMock()
         cur.fetchone.return_value = (2,)
         conn = MagicMock()
         conn.cursor.return_value.__enter__.return_value = cur
         cm = MagicMock()
         cm.__enter__.return_value = conn
-        monkeypatch.setattr(flow_classifier.db, "get_connection",
-                            MagicMock(return_value=cm))
+        mock_db.get_connection.return_value = cm
 
         events = clf.classify([_withdrawal_tx()])
         assert events[0].pattern_type == "cex_dex_cex"
 
-    def test_db_error_fails_safe_to_hold(self, monkeypatch):
+    def test_db_error_fails_safe_to_hold(self):
         clf, mock_db = _make_classifier()
         _no_db_hits(mock_db)
-        monkeypatch.setattr(
-            flow_classifier.db, "get_connection",
-            MagicMock(side_effect=RuntimeError("db down")),
-        )
+        mock_db.get_connection.side_effect = RuntimeError("db down")
         events = clf.classify([_withdrawal_tx()])
         assert events[0].pattern_type == "cex_withdrawal_hold"
 
@@ -282,6 +288,33 @@ class TestClassifyPlumbing:
         ev = clf.classify([tx])[0]
         assert isinstance(ev.block_time, datetime)
 
+    def test_null_tx_hash_skipped_no_flow_event(self, caplog):
+        """tx_hash=None must be skipped before a FlowEvent is built (idempotency guard)."""
+        import logging
+        clf, mock_db = _make_classifier()
+        tx = _withdrawal_tx(tx_hash=None)
+        with caplog.at_level(logging.WARNING, logger="flow_classifier"):
+            events = clf.classify([tx])
+        assert events == []
+        assert any("null tx_hash" in m for m in caplog.messages)
+        mock_db.fetch_one.assert_not_called()
+
+    def test_malformed_tx_skipped_batch_continues(self, global_db_no_cycle, caplog):
+        """Missing 'receiver' on one tx must not crash; well-formed sibling still classifies."""
+        import logging
+        clf, mock_db = _make_classifier()
+        # Two fetch_one side_effects per well-formed tx (accumulation + dormancy)
+        mock_db.fetch_one.side_effect = [{"count": 0}, None]
+        good = _withdrawal_tx(tx_hash="0xgood")
+        bad = {k: v for k, v in good.items() if k != "receiver"}  # missing receiver
+        bad["tx_hash"] = "0xbad"
+        with caplog.at_level(logging.WARNING, logger="flow_classifier"):
+            events = clf.classify([bad, good])
+        assert len(events) == 1
+        assert events[0].tx_hash == "0xgood"
+        assert any("malformed" in m.lower() or "skipping" in m.lower()
+                   for m in caplog.messages)
+
 
 # ── Original unittest-style coverage (kept from the existing suite) ──
 
@@ -297,20 +330,19 @@ class TestFlowClassifierLegacy(unittest.TestCase):
         self.classifier = FlowClassifier(db_conn=self.mock_db)
         self.mock_db.fetch_all.side_effect = None
 
-        # Pin the module-level db used by _check_cex_dex_cex to "no cycle"
+        # _check_cex_dex_cex now uses self.db.get_connection() (injected db).
+        # Configure the injected mock so the cex_dex_cex check returns False
+        # by default, preventing it from polluting unrelated pattern tests.
         cur = MagicMock()
         cur.fetchone.return_value = (0,)
         conn = MagicMock()
         conn.cursor.return_value.__enter__.return_value = cur
         cm = MagicMock()
         cm.__enter__.return_value = conn
-        self._db_patcher = patch.object(
-            flow_classifier.db, "get_connection", return_value=cm
-        )
-        self._db_patcher.start()
+        self.mock_db.get_connection.return_value = cm
 
     def tearDown(self):
-        self._db_patcher.stop()
+        pass
 
     def test_cex_withdrawal_hold(self):
         tx = _withdrawal_tx()

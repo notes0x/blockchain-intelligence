@@ -307,7 +307,7 @@ KNOWN_LABELS = {
 
     # ── Privacy Pools (Vitalik-endorsed ZK privacy) ───────────────  # NEW: Feature1
     "0x6818809eefce719e480a7526d76bd3e561526b46": {"label": "Privacy Pools Entrypoint",    "category": "mixer"},  # NEW: Feature1
-    "0xf241d57c6debae225c0f2e6ea1529373c9a9c9fb": {"label": "Privacy Pools ETH",           "category": "mixer"},  # NEW: Feature1
+    "0xf241d57c6debae225c0f2e6ea1529373c9a9c9fb": {"label": "Privacy Pools: deposit contract", "category": "mixer"},  # NEW: Feature1
 
     # ── John Daghita (Lick) Investigation ────────────────────────────
     "0xc7a253fd3c61cf69d043e6184c107df4e29475b5": {"label": "USG Bitfinex Seizure Address",        "category": "high_risk"},
