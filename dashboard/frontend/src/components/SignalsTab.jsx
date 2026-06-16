@@ -202,7 +202,7 @@ function EmptyState() {
 
 // ── Filter bar ────────────────────────────────────────────────────────
 
-function FilterBar({ filters, setFilter, signals, onRefresh, loading }) {
+function FilterBar({ filters, setFilter, signals, onRefresh, loading, totalCount }) {
   const exchanges = useMemo(() => {
     const counts = {};
     signals.forEach((s) => {
@@ -1649,6 +1649,7 @@ export default function SignalsTab({ onInvestigate, signalAddressFilter, onClear
         signals={visibleSignals}
         onRefresh={() => fetchSignals(false)}
         loading={loading}
+        totalCount={totalCount}
       />
 
       {/* Address filter chip */}
