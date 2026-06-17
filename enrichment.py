@@ -314,7 +314,7 @@ class Enricher:
                         'category': 'cex_deposit',
                         'confidence': SOURCE_CONFIDENCE['funder_heuristic'],
                         'is_cex_wallet': True,
-                        'raw_response': data,
+                        'raw_response': None,  # txlist payload not needed for replay
                     }
         except Exception as e:
             logger.warning(f"Funder heuristic lookup error for {address}: {e}")
