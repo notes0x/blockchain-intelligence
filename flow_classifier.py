@@ -39,6 +39,15 @@ CEX_INTERNAL_SENDERS = {
     "0xb166b43b24c2e42a12b2f788ae0efa536a914530",  # Coinbase cold wallet
 }
 
+# NEW: FunderHeuristic — known CEX deposit-address funder wallets. These fund
+# newly-generated per-customer deposit addresses with small ETH amounts for gas.
+# An address whose FIRST inbound transaction came from one of these is very
+# likely an exchange-generated deposit address, even if Dune/Etherscan haven't
+# tagged it yet. Lesson from manual investigation, 2026-06-17.
+KNOWN_CEX_DEPOSIT_FUNDERS = {
+    "0x9430801ebaf509ad49202aabc5f5bc6fd8a3daf8",  # Binance: Deposit Funder 1
+}
+
 class FlowClassifier:
     """
     Takes raw transaction data (likely CEX withdrawals) and classifies 

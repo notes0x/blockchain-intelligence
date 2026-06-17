@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 import pytest
 
 import flow_classifier
-from flow_classifier import FlowClassifier, CEX_INTERNAL_SENDERS
+from flow_classifier import FlowClassifier, CEX_INTERNAL_SENDERS, KNOWN_CEX_DEPOSIT_FUNDERS
 
 
 def _withdrawal_tx(**overrides) -> dict:
@@ -410,3 +410,15 @@ class TestFlowClassifierLegacy(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestKnownCexDepositFunders:
+    def test_constant_defined(self):
+        assert isinstance(KNOWN_CEX_DEPOSIT_FUNDERS, set)
+
+    def test_contains_binance_funder(self):
+        assert "0x9430801ebaf509ad49202aabc5f5bc6fd8a3daf8" in KNOWN_CEX_DEPOSIT_FUNDERS
+
+    def test_all_lowercase(self):
+        for addr in KNOWN_CEX_DEPOSIT_FUNDERS:
+            assert addr == addr.lower(), f"Non-lowercase entry: {addr}"
