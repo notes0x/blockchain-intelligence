@@ -1,3 +1,14 @@
+# CHANGE LOG
+# 2026-06-17  NEW: FunderHeuristic — Stage 4 in enrich_address(): checks first
+#             inbound tx against KNOWN_CEX_DEPOSIT_FUNDERS when stages 1-3 find
+#             nothing and getsourcecode confirmed EOA. Sets is_cex_wallet=TRUE
+#             on match. Source 'funder_heuristic' slots between 'etherscan' and
+#             'arkham' in _resolve_best_label priority: precise, low-false-positive
+#             heuristic, not as authoritative as a named Etherscan tag.
+#             chainid=1 only (same N-2 limitation as existing _etherscan_lookup).
+#             Early-exit guard skips investigator-labeled addresses before any
+#             API call is made.
+
 import time
 import logging
 from datetime import datetime, timezone
@@ -6,11 +17,13 @@ import httpx
 from core.config import config
 from core.database import db
 from core.models import Address
+from flow_classifier import KNOWN_CEX_DEPOSIT_FUNDERS  # NEW: FunderHeuristic
 
 logger = logging.getLogger(__name__)
 
 SOURCE_CONFIDENCE = {
     'etherscan_tag':    0.90,   # Etherscan public name tag = high quality
+    'funder_heuristic': 0.80,   # NEW: FunderHeuristic — precise, low false-positive
     'arkham_entity':    0.85,   # Arkham entity mapping
     'dune_label':       0.65,   # Dune community labels = moderate
     'investigator':     0.95,   # Manual confirmation = highest
@@ -59,9 +72,21 @@ class Enricher:
         """
         Run all enrichment stages for one address.
         Returns summary of findings.
-        Stage order: Dune → Etherscan → Arkham → CEX/DEX check
+        Stage order: Dune → Etherscan → Arkham → FunderHeuristic
         """
         address = address.lower()
+
+        # NEW: FunderHeuristic — skip addresses already confirmed by investigator.
+        # Investigator labels are highest-priority; automated enrichment must not
+        # overwrite them and must not spend API calls on them.
+        _existing = db.fetch_one(
+            "SELECT best_label_source FROM addresses WHERE address = %s",
+            (address,)
+        )
+        if _existing and _existing.get('best_label_source') == 'investigator':
+            logger.debug(f"Skipping enrichment for {address}: investigator label present")
+            return {}
+
         findings = []
 
         # Stage 1: Dune label expansion
@@ -83,7 +108,16 @@ class Enricher:
             if ark_label:
                 findings.append(ark_label)
 
-        # Stage 4: CEX/DEX check (handled by flow classifier/entity manager)
+        # Stage 4: Funder heuristic  # NEW: FunderHeuristic
+        # Only runs when stages 1-3 produced no finding AND Etherscan confirmed
+        # the address is an EOA via getsourcecode (stage 2). Adds exactly ONE
+        # Etherscan txlist call per unlabeled EOA. chainid=1 only.
+        if (not findings
+                and getattr(self, '_eth_confirmed_eoa', False)
+                and config.etherscan_api_key):
+            funder_label = self._funder_heuristic_lookup(address)
+            if funder_label:
+                findings.append(funder_label)
 
         if findings:
             best = self._resolve_best_label(findings)
@@ -172,7 +206,10 @@ class Enricher:
         Defaults to Ethereum mainnet (chainid=1) since Enricher.enrich_address()
         does not currently receive a chain argument. P2 follow-up: thread chain
         context through from enrichment_jobs if a chain column is added there.
+        Sets self._eth_confirmed_eoa = True when getsourcecode returns status=1
+        with an empty ContractName (confirmed EOA). Used by Stage 4 gate.
         """
+        self._eth_confirmed_eoa = False  # NEW: FunderHeuristic — reset each call
         self._wait_for_etherscan()
         try:
             url = "https://api.etherscan.io/v2/api"
@@ -185,7 +222,7 @@ class Enricher:
             }
             resp = self.http_client.get(url, params=params)
             data = resp.json()
-            
+
             if data['status'] == '1' and data['result'] and data['result'][0]['ContractName']:
                 name = data['result'][0]['ContractName']
                 return {
@@ -195,6 +232,9 @@ class Enricher:
                     'confidence': SOURCE_CONFIDENCE['etherscan_tag'],
                     'raw_response': data
                 }
+            elif data['status'] == '1' and data['result']:
+                # getsourcecode returned status=1 but no ContractName → confirmed EOA
+                self._eth_confirmed_eoa = True  # NEW: FunderHeuristic
         except Exception as e:  # intentionally broad: covers unguarded data['status']/data['result'][0]['ContractName'] accesses; confirmed safe R4/R5
             logger.warning(f"Etherscan lookup error for {address}: {e}")
 
@@ -243,11 +283,50 @@ class Enricher:
             
         return None
 
+    def _funder_heuristic_lookup(self, address: str) -> Optional[dict]:  # NEW: FunderHeuristic
+        """
+        Stage 4: checks whether the address's first-ever inbound tx came from a
+        known CEX deposit-address funder (KNOWN_CEX_DEPOSIT_FUNDERS). One cheap
+        Etherscan txlist call — page=1, offset=1, sort=asc — returns only the
+        first tx. chainid=1 (Ethereum mainnet) only; same N-2 limitation as
+        _etherscan_lookup (enrichment_jobs has no chain column yet).
+        """
+        self._wait_for_etherscan()
+        try:
+            params = {
+                "chainid": 1,
+                "module": "account",
+                "action": "txlist",
+                "address": address,
+                "sort": "asc",
+                "page": 1,
+                "offset": 1,
+                "apikey": config.etherscan_api_key,
+            }
+            resp = self.http_client.get("https://api.etherscan.io/v2/api", params=params)
+            data = resp.json()
+            if data.get('status') == '1' and data.get('result'):
+                first_tx_from = data['result'][0].get('from', '').lower()
+                if first_tx_from in KNOWN_CEX_DEPOSIT_FUNDERS:
+                    return {
+                        'label': 'Likely CEX Deposit Address (funder-confirmed)',
+                        'source': 'funder_heuristic',
+                        'category': 'cex_deposit',
+                        'confidence': SOURCE_CONFIDENCE['funder_heuristic'],
+                        'is_cex_wallet': True,
+                        'raw_response': data,
+                    }
+        except Exception as e:
+            logger.warning(f"Funder heuristic lookup error for {address}: {e}")
+        return None
+
     def _resolve_best_label(self, findings: List[dict]) -> dict:
         """
-        Prioritize: investigator > etherscan > arkham > dune > inferred
+        Prioritize: investigator > etherscan > funder_heuristic > arkham > dune > inferred
+        funder_heuristic slots between etherscan and arkham: precise and low-false-positive
+        but not as authoritative as a named Etherscan public tag.
         """
-        priority = ['investigator', 'etherscan', 'arkham', 'dune', 'inferred']
+        priority = ['investigator', 'etherscan', 'funder_heuristic', 'arkham', 'dune', 'inferred']
         
         # Sort findings by priority list index
         findings.sort(key=lambda x: priority.index(x['source']) if x['source'] in priority else 99)
@@ -279,14 +358,22 @@ class Enricher:
 
         # 2. Update the address record with the best label
         db.execute("""
-            UPDATE addresses 
-            SET best_label = %s, 
-                best_label_source = %s, 
+            UPDATE addresses
+            SET best_label = %s,
+                best_label_source = %s,
                 confidence = %s,
                 enriched_at = NOW(),
                 needs_review = FALSE
             WHERE address = %s
         """, (best['label'], best['source'], best['confidence'], address))
+
+        # NEW: FunderHeuristic — set is_cex_wallet when the best finding asserts it.
+        # Direct UPDATE mirrors the investigator-add path used in entity_manager.
+        if best.get('is_cex_wallet'):
+            db.execute(
+                "UPDATE addresses SET is_cex_wallet = TRUE WHERE address = %s",
+                (address,)
+            )
 
         # 3. If Arkham entity data exists, potentially create/link entity
         if best.get('source') == 'arkham' and best.get('arkham_entity_id'):

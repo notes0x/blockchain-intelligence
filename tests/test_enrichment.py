@@ -215,3 +215,230 @@ class TestEnricherLegacy(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+# ── NEW: FunderHeuristic tests ─────────────────────────────────────────────
+
+class TestEoaTracking:
+    """Verify _etherscan_lookup sets _eth_confirmed_eoa correctly."""
+
+    def _make_eoa_response(self):
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {
+            'status': '1',
+            'result': [{'ContractName': '', 'ABI': '[]'}],
+        }
+        return mock_resp
+
+    def _make_contract_response(self, name='Uniswap V3'):
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {
+            'status': '1',
+            'result': [{'ContractName': name}],
+        }
+        return mock_resp
+
+    def test_eoa_sets_confirmed_eoa_true(self, enricher):
+        enricher.http_client.get.return_value = self._make_eoa_response()
+        enricher._etherscan_lookup("0x1234")
+        assert getattr(enricher, '_eth_confirmed_eoa', False) is True
+
+    def test_contract_does_not_set_confirmed_eoa(self, enricher):
+        enricher.http_client.get.return_value = self._make_contract_response()
+        enricher._etherscan_lookup("0x1234")
+        assert getattr(enricher, '_eth_confirmed_eoa', False) is False
+
+    def test_api_error_does_not_set_confirmed_eoa(self, enricher):
+        enricher.http_client.get.side_effect = Exception("timeout")
+        enricher._etherscan_lookup("0x1234")
+        assert getattr(enricher, '_eth_confirmed_eoa', False) is False
+
+
+class TestFunderHeuristicLookup:
+    """Unit tests for _funder_heuristic_lookup() in isolation."""
+
+    def _mock_txlist_response(self, from_address: str):
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {
+            'status': '1',
+            'result': [{'from': from_address, 'hash': '0xabc',
+                        'value': '15000000000000000'}],
+        }
+        return mock_resp
+
+    def test_positive_match_returns_finding(self, enricher):
+        enricher.http_client.get.return_value = self._mock_txlist_response(
+            "0x9430801ebaf509ad49202aabc5f5bc6fd8a3daf8"
+        )
+        result = enricher._funder_heuristic_lookup("0x1234")
+        assert result is not None
+        assert result['label'] == 'Likely CEX Deposit Address (funder-confirmed)'
+        assert result['source'] == 'funder_heuristic'
+        assert result['is_cex_wallet'] is True
+        assert result['category'] == 'cex_deposit'
+        assert result['confidence'] == SOURCE_CONFIDENCE['funder_heuristic']
+
+    def test_negative_match_returns_none(self, enricher):
+        enricher.http_client.get.return_value = self._mock_txlist_response(
+            "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+        )
+        result = enricher._funder_heuristic_lookup("0x1234")
+        assert result is None
+
+    def test_api_error_returns_none(self, enricher):
+        enricher.http_client.get.side_effect = Exception("network error")
+        result = enricher._funder_heuristic_lookup("0x1234")
+        assert result is None
+
+    def test_empty_txlist_returns_none(self, enricher):
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {
+            'status': '0', 'result': [],
+            'message': 'No transactions found',
+        }
+        enricher.http_client.get.return_value = mock_resp
+        result = enricher._funder_heuristic_lookup("0x1234")
+        assert result is None
+
+    def test_case_insensitive_from_address(self, enricher):
+        # Etherscan may return mixed-case checksum addresses
+        enricher.http_client.get.return_value = self._mock_txlist_response(
+            "0x9430801EBAf509Ad49202aaBC5F5Bc6fd8A3dAf8"
+        )
+        result = enricher._funder_heuristic_lookup("0x1234")
+        assert result is not None, "Should match case-insensitively"
+
+
+class TestStage4FunderHeuristic:
+    """Integration tests for Stage 4 conditional firing in enrich_address()."""
+
+    def test_stage4_fires_when_no_findings_and_eoa(self, enricher, monkeypatch):
+        monkeypatch.setattr(enrichment.config, "etherscan_api_key", "key")
+        monkeypatch.setattr(enrichment.config, "arkham_api_key", "")
+        monkeypatch.setattr(enricher, "_get_existing_dune_labels", lambda a: [])
+        monkeypatch.setattr(enricher, "_etherscan_lookup", lambda a: None)
+        enricher._eth_confirmed_eoa = True
+        enricher.mock_db.fetch_one.return_value = {'best_label_source': None}
+
+        funder_spy = MagicMock(return_value={
+            'label': 'Likely CEX Deposit Address (funder-confirmed)',
+            'source': 'funder_heuristic',
+            'category': 'cex_deposit',
+            'confidence': 0.80,
+            'is_cex_wallet': True,
+            'raw_response': None,
+        })
+        monkeypatch.setattr(enricher, "_funder_heuristic_lookup", funder_spy)
+
+        result = enricher.enrich_address("0xabc")
+        funder_spy.assert_called_once_with("0xabc")
+        assert result['source'] == 'funder_heuristic'
+
+    def test_stage4_skipped_when_prior_finding_exists(self, enricher, monkeypatch):
+        monkeypatch.setattr(enrichment.config, "etherscan_api_key", "key")
+        monkeypatch.setattr(enrichment.config, "arkham_api_key", "")
+        monkeypatch.setattr(enricher, "_get_existing_dune_labels",
+            lambda a: [{'label': 'Binance', 'source': 'dune',
+                        'confidence': 0.65, 'category': None, 'raw_response': None}])
+        enricher._eth_confirmed_eoa = True
+        enricher.mock_db.fetch_one.return_value = {'best_label_source': None}
+
+        funder_spy = MagicMock(return_value=None)
+        monkeypatch.setattr(enricher, "_funder_heuristic_lookup", funder_spy)
+        enricher.enrich_address("0xabc")
+        funder_spy.assert_not_called()
+
+    def test_stage4_skipped_when_not_eoa(self, enricher, monkeypatch):
+        monkeypatch.setattr(enrichment.config, "etherscan_api_key", "key")
+        monkeypatch.setattr(enrichment.config, "arkham_api_key", "")
+        monkeypatch.setattr(enricher, "_get_existing_dune_labels", lambda a: [])
+        monkeypatch.setattr(enricher, "_etherscan_lookup", lambda a: None)
+        enricher._eth_confirmed_eoa = False
+        enricher.mock_db.fetch_one.return_value = {'best_label_source': None}
+
+        funder_spy = MagicMock(return_value=None)
+        monkeypatch.setattr(enricher, "_funder_heuristic_lookup", funder_spy)
+        enricher.enrich_address("0xabc")
+        funder_spy.assert_not_called()
+
+    def test_investigator_labeled_address_skipped(self, enricher, monkeypatch):
+        monkeypatch.setattr(enrichment.config, "etherscan_api_key", "key")
+        monkeypatch.setattr(enrichment.config, "arkham_api_key", "")
+        enricher.mock_db.fetch_one.return_value = {'best_label_source': 'investigator'}
+
+        dune_spy = MagicMock(return_value=[])
+        eth_spy = MagicMock(return_value=None)
+        funder_spy = MagicMock(return_value=None)
+        monkeypatch.setattr(enricher, "_get_existing_dune_labels", dune_spy)
+        monkeypatch.setattr(enricher, "_etherscan_lookup", eth_spy)
+        monkeypatch.setattr(enricher, "_funder_heuristic_lookup", funder_spy)
+
+        result = enricher.enrich_address("0x13f12f5d8b269197be17f0ad4f0a5b27463c7839")
+        assert result == {}
+        funder_spy.assert_not_called()
+        eth_spy.assert_not_called()
+        dune_spy.assert_not_called()
+
+
+class TestUpdateDbSetsCexWallet:
+    """Verify _update_db_with_findings issues is_cex_wallet UPDATE when flagged."""
+
+    def test_is_cex_wallet_true_issues_update(self, enricher):
+        best = {
+            'label': 'Likely CEX Deposit Address (funder-confirmed)',
+            'source': 'funder_heuristic',
+            'confidence': 0.80,
+            'is_cex_wallet': True,
+            'raw_response': None,
+        }
+        enricher._update_db_with_findings("0xabc", best, [best])
+
+        execute_sqls = [c[0][0] for c in enricher.mock_db.execute.call_args_list]
+        assert any("is_cex_wallet" in sql for sql in execute_sqls), \
+            f"Expected is_cex_wallet UPDATE in execute calls, got: {execute_sqls}"
+
+    def test_is_cex_wallet_absent_no_extra_update(self, enricher):
+        best = {
+            'label': 'Arkham label',
+            'source': 'arkham',
+            'confidence': 0.85,
+            'raw_response': None,
+        }
+        enricher._update_db_with_findings("0xabc", best, [best])
+
+        execute_sqls = [c[0][0] for c in enricher.mock_db.execute.call_args_list]
+        assert not any("is_cex_wallet" in sql for sql in execute_sqls), \
+            "Unexpected is_cex_wallet UPDATE for non-funder finding"
+
+
+class TestPriorityRankingFunderHeuristic:
+    """Verify funder_heuristic slots between etherscan and arkham."""
+
+    def test_funder_heuristic_ranks_above_arkham(self, enricher):
+        findings = [
+            {'label': 'Arkham label', 'source': 'arkham',
+             'confidence': 0.85, 'category': None},
+            {'label': 'Funder label', 'source': 'funder_heuristic',
+             'confidence': 0.80, 'category': 'cex_deposit'},
+        ]
+        assert enricher._resolve_best_label(findings)['source'] == 'funder_heuristic'
+
+    def test_funder_heuristic_ranks_below_etherscan(self, enricher):
+        findings = [
+            {'label': 'Etherscan label', 'source': 'etherscan',
+             'confidence': 0.90, 'category': 'contract'},
+            {'label': 'Funder label', 'source': 'funder_heuristic',
+             'confidence': 0.80, 'category': 'cex_deposit'},
+        ]
+        assert enricher._resolve_best_label(findings)['source'] == 'etherscan'
+
+    def test_full_priority_order_with_funder_heuristic(self, enricher):
+        findings = [
+            {'label': 'n', 'source': 'inferred',         'confidence': 0.40, 'category': None},
+            {'label': 'd', 'source': 'dune',             'confidence': 0.65, 'category': None},
+            {'label': 'f', 'source': 'funder_heuristic', 'confidence': 0.80, 'category': None},
+            {'label': 'a', 'source': 'arkham',           'confidence': 0.85, 'category': None},
+            {'label': 'e', 'source': 'etherscan',        'confidence': 0.90, 'category': None},
+            {'label': 'i', 'source': 'investigator',     'confidence': 0.95, 'category': None},
+        ]
+        assert enricher._resolve_best_label(findings)['source'] == 'investigator'
