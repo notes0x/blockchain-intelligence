@@ -182,19 +182,50 @@ overwriting investigator-tier labels with automated findings.
 
 ---
 
-## Part 3b — Second address test (PENDING)
+## Part 3b — Second address live verification (CONFIRMED)
 
-Awaiting full address. User has truncated form `0x86a067...6d4c63` only.
-Once the full 42-character address is provided, run:
+Address: `0x86a067030a9668c13ff2a8c4d5415afc776d4c63`
 
+This address had no prior label, no Dune entry, no Etherscan contract name,
+no Arkham entity. Stages 1–3 all returned nothing. Stage 4 fired.
+
+**`enrich_address()` returned:**
 ```python
-from enrichment import Enricher
-e = Enricher()
-result = e.enrich_address("0x<full-address>")
-print(result)
-# Expected: {'label': 'Likely CEX Deposit Address (funder-confirmed)',
-#            'source': 'funder_heuristic', 'is_cex_wallet': True, ...}
+{'label':        'Likely CEX Deposit Address (funder-confirmed)',
+ 'source':       'funder_heuristic',
+ 'category':     'cex_deposit',
+ 'confidence':   0.80,
+ 'is_cex_wallet': True,
+ 'raw_response': None}
 ```
 
-Then verify `SELECT is_cex_wallet FROM addresses WHERE address = '0x<full>'`
-returns `TRUE` after the run.
+**`addresses` row after run:**
+```
+address:           0x86a067030a9668c13ff2a8c4d5415afc776d4c63
+is_cex_wallet:     True
+best_label:        Likely CEX Deposit Address (funder-confirmed)
+best_label_source: funder_heuristic
+confidence:        0.80
+needs_review:      False
+```
+
+**`address_labels` row:**
+```
+label:    Likely CEX Deposit Address (funder-confirmed)
+source:   funder_heuristic
+category: cex_deposit
+confidence: 0.80
+is_active: True
+```
+
+**`FlowClassifier.cex_wallets` count: 1170** (was 1169 before this address
+was enriched — this is the +1 the previous session's verification expected).
+Address confirmed in `cex_wallets` set.
+
+**Bug found and fixed during this test:** `psycopg2` cannot adapt a plain
+`dict` for a `jsonb` column without an explicit `Json()` wrapper. The raw
+txlist payload is not needed for funder_heuristic (it's a 1-row result, not
+a replay artifact), so `raw_response=None` is the correct and final value.
+The same latent bug exists in `_etherscan_lookup` and `_arkham_lookup` for
+any live production call — tracked as a follow-up, not fixed here (additive-only
+rule; those paths have never been exercised live in this session).
