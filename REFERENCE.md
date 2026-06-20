@@ -244,39 +244,59 @@ python wallet_investigator.py 0xHOPADDRESS
 
 ## New in June 2026
 
+### Manual Address Labelling (dashboard)
+Label any address directly from the dashboard without
+touching the terminal. Click the 🏷 LABEL ADDRESS button
+in the nav bar, or the Label button next to any address
+in the Signals, Monitor, Triage, or Investigate tabs.
+Supports sources: lookonchain, investigator, arkham,
+etherscan, dune, inferred.
+
 ### Control Tab (dashboard)
-Start/stop chain monitor, run pipeline, enrichment, and triage
-from the browser. Navigate to http://localhost:5000/#control
+Start/stop chain monitor, run pipeline, enrichment,
+and triage from the browser.
+Navigate to: http://localhost:5000/#control
 
 ### Signals Tab (dashboard)
-Manual tweet generation with analyst notes. Navigate to
-http://localhost:5000/#signals
-Click "Generate Tweet" on any signal to add context and generate.
-
-### Automated Test Suite
-Run: `python -m pytest tests/ -v`
-184 tests, completes in ~5 seconds, requires no live services.
+Manual tweet generation with analyst notes injection.
+Navigate to: http://localhost:5000/#signals
+Click "Generate Tweet" on any signal to add context.
+Direction filter chips: Withdrawals / Deposits.
+Related Activity panel shows full wallet lifecycle.
 
 ### CEX Deposit Detection
-```bash
 python main.py run --hours 24 --min-usd 500000
-```
-Now detects both withdrawals and deposits. Deposit signals appear
-in the Signals tab with a → indicator.
+Now detects both withdrawals AND deposits. Deposit
+signals appear in the Signals tab with a → indicator.
+Lifecycle cycle detection connects prior withdrawals
+to new deposit signals automatically.
+
+### Automated Test Suite
+Run: python -m pytest tests/ -v
+272 tests, completes in ~6 seconds, no live services needed.
 
 ### Risk Label Database
-6,844 high-risk addresses loaded from Dune into KNOWN_LABELS.
-Refresh: `python scripts/seed_risk_labels.py`
+6,844 high-risk addresses in KNOWN_LABELS.
+Refresh: python scripts/seed_risk_labels.py
+
+### Funder Heuristic Enrichment (Stage 4)
+Automatically labels unknown EOAs as likely CEX deposit
+addresses when their first inbound transaction came from
+a known exchange deposit-address funder.
+Add new funders in flow_classifier.py → KNOWN_CEX_DEPOSIT_FUNDERS
 
 ### Layer 1 → Layer 2 Write-back
-```bash
 python entity_manager.py address ingest-investigation \
   --address 0xADDRESS \
   --chain ethereum \
   --entity-name "Label" \
   --entity-type unknown \
   --confidence 0.7
-```
+
+### Signal Deduplication
+signal_events has UNIQUE(tx_hash) constraint.
+Pipeline re-runs will skip already-inserted signals
+and report signals_skipped_duplicate in the summary.
 
 ---
 
