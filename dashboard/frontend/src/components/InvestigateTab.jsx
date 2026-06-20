@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import LiveStream from "./LiveStream.jsx";
 import ScoreCard from "./ScoreCard.jsx";
+import LabelButton from "./LabelButton.jsx";
 import { SearchIcon } from "./Icons.jsx";
 
 const CHAINS = ["ethereum", "arbitrum", "polygon", "base", "optimism", "bsc", "avalanche"];
@@ -50,7 +51,7 @@ const inputStyle = {
   boxSizing:    "border-box",
 };
 
-export default function InvestigateTab({ job, onJobStart, prefillAddress, onConsumed, onTrace, lines = [], onLinesUpdate }) {
+export default function InvestigateTab({ job, onJobStart, prefillAddress, onConsumed, onTrace, lines = [], onLinesUpdate, onLabelAddress }) {
   const [address,      setAddress]      = useState(() => job?.address ?? "");
   const [chain,        setChain]        = useState(() => job?.chain   ?? "ethereum");
   const [jobId,        setJobId]        = useState(() => job?.jobId   ?? null);
@@ -360,6 +361,33 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
             <div style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-xs)", color: "var(--text-dim)", marginTop: "6px" }}>
               Results stream live as the script runs.
             </div>
+          </div>
+        )}
+
+        {/* Output header — shows the investigated address + label action */}
+        {streamDone && address && (
+          <div style={{
+            display:        "flex",
+            alignItems:     "center",
+            justifyContent: "space-between",
+            gap:            "12px",
+            marginBottom:   "12px",
+            paddingBottom:  "10px",
+            borderBottom:   "1px solid var(--border-dim)",
+          }}>
+            <span style={{
+              fontFamily:    "var(--font-mono)",
+              fontSize:      "var(--text-xs)",
+              color:         "var(--text-secondary)",
+              letterSpacing: "0.04em",
+              overflow:      "hidden",
+              textOverflow:  "ellipsis",
+              whiteSpace:    "nowrap",
+            }}>
+              <span style={{ color: "var(--text-dim)", letterSpacing: "0.1em" }}>TARGET&nbsp;</span>
+              {address.trim()}
+            </span>
+            <LabelButton address={address.trim()} onLabelAddress={onLabelAddress} style={{ flexShrink: 0 }} />
           </div>
         )}
 

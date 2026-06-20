@@ -322,11 +322,14 @@ class Enricher:
 
     def _resolve_best_label(self, findings: List[dict]) -> dict:
         """
-        Prioritize: investigator > etherscan > funder_heuristic > arkham > dune > inferred
+        Prioritize: investigator > etherscan > lookonchain > funder_heuristic > arkham > dune > inferred
         funder_heuristic slots between etherscan and arkham: precise and low-false-positive
         but not as authoritative as a named Etherscan public tag.
+        lookonchain is a manually-verified third-party label (ManualLabelling); it ranks
+        above arkham (also third-party but less manually verified per entry) and above dune
+        bulk imports, but below a named Etherscan public tag.
         """
-        priority = ['investigator', 'etherscan', 'funder_heuristic', 'arkham', 'dune', 'inferred']
+        priority = ['investigator', 'etherscan', 'lookonchain', 'funder_heuristic', 'arkham', 'dune', 'inferred']
         
         # Sort findings by priority list index
         findings.sort(key=lambda x: priority.index(x['source']) if x['source'] in priority else 99)

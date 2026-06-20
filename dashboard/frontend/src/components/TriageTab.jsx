@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import CopyAddress from "./CopyAddress.jsx";
 import ScoreBadge from "./ScoreBadge.jsx";
+import LabelButton from "./LabelButton.jsx";
 import { ChecklistIcon, ChevronDownIcon, ChevronUpIcon, LinkIcon } from "./Icons.jsx";
 
 const PRIORITY_BANDS = ["ALL", "CRITICAL", "HIGH", "ELEVATED", "REVIEW", "LOW"];
@@ -74,7 +75,7 @@ function EthBar({ ethIn, ethRetained }) {
   );
 }
 
-function ExpandedPanel({ row, onInvestigate, onNavigateToSignals }) {
+function ExpandedPanel({ row, onInvestigate, onNavigateToSignals, onLabelAddress }) {
   const [files, setFiles]         = useState(null);
   const [filesLoading, setFL]     = useState(true);
 
@@ -227,6 +228,9 @@ function ExpandedPanel({ row, onInvestigate, onNavigateToSignals }) {
             >
               View signals for this address →
             </button>
+            <div style={{ marginTop: "8px" }}>
+              <LabelButton address={row.address} onLabelAddress={onLabelAddress} />
+            </div>
           </div>
         </div>
       </td>
@@ -234,7 +238,7 @@ function ExpandedPanel({ row, onInvestigate, onNavigateToSignals }) {
   );
 }
 
-export default function TriageTab({ onInvestigate, onNavigateToSignals }) {
+export default function TriageTab({ onInvestigate, onNavigateToSignals, onLabelAddress }) {
   const [rows, setRows]     = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError]   = useState(null);
@@ -600,7 +604,7 @@ export default function TriageTab({ onInvestigate, onNavigateToSignals }) {
                     </tr>
 
                     {isExpanded && (
-                      <ExpandedPanel key={`exp-${row.address}`} row={row} onInvestigate={onInvestigate} onNavigateToSignals={onNavigateToSignals} />
+                      <ExpandedPanel key={`exp-${row.address}`} row={row} onInvestigate={onInvestigate} onNavigateToSignals={onNavigateToSignals} onLabelAddress={onLabelAddress} />
                     )}
                   </>
                 );

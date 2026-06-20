@@ -953,6 +953,192 @@ def api_signals_wallet_lifecycle(address: str):
         return jsonify({"error": str(e)}), 500
 
 
+# ── Manual address labelling — NEW: ManualLabelling ─────────────────
+# Lets the analyst permanently label any address they discover (Lookonchain,
+# Arkham, own investigation) straight from the dashboard. Writes the current
+# best label to `addresses` (respecting the investigator-source lock) and
+# always appends a history row to `address_labels`.
+
+# Valid enum values (kept in sync with database_reference_guide.md §3/§4).
+LABEL_CATEGORIES = {
+    "exchange", "market_maker", "institution", "whale", "protocol",
+    "fund", "retail", "mixer", "scam", "high_risk", "sanctioned",
+    "deposit_wallet", "hot_wallet", "cold_storage", "unknown",
+}
+LABEL_SOURCES = {
+    "investigator", "lookonchain", "arkham", "etherscan", "dune", "inferred",
+}
+
+# Cached result of the address_labels.source_url column probe (None = unknown).
+_ADDRESS_LABELS_HAS_SOURCE_URL = None
+
+
+def _address_labels_has_source_url() -> bool:
+    """True if address_labels has a source_url column. Probed once and cached
+    so labelling works whether or not the column has been migrated in."""
+    global _ADDRESS_LABELS_HAS_SOURCE_URL
+    if _ADDRESS_LABELS_HAS_SOURCE_URL is None:
+        try:
+            row = l2_db.fetch_one(
+                "SELECT 1 AS present FROM information_schema.columns"
+                " WHERE table_name = 'address_labels' AND column_name = 'source_url'"
+            )
+            _ADDRESS_LABELS_HAS_SOURCE_URL = bool(row)
+        except Exception:
+            _ADDRESS_LABELS_HAS_SOURCE_URL = False
+    return _ADDRESS_LABELS_HAS_SOURCE_URL
+
+
+@app.post("/api/addresses/label")
+def api_addresses_label():
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+
+    data = request.get_json(silent=True) or {}
+
+    # ── Validation ──────────────────────────────────────────────────
+    address = (data.get("address") or "").strip()
+    if not address.startswith("0x") or len(address) != 42:
+        return jsonify({"error": "address must start with 0x and be 42 chars"}), 400
+    address = address.lower()  # every DB op assumes lowercase hex
+
+    label = (data.get("label") or "").strip()
+    if not label:
+        return jsonify({"error": "label is required"}), 400
+    if len(label) > 200:
+        return jsonify({"error": "label must be 200 characters or fewer"}), 400
+
+    category = (data.get("category") or "").strip()
+    if category not in LABEL_CATEGORIES:
+        return jsonify({"error": f"category must be one of: {', '.join(sorted(LABEL_CATEGORIES))}"}), 400
+
+    source = (data.get("source") or "").strip()
+    if source not in LABEL_SOURCES:
+        return jsonify({"error": f"source must be one of: {', '.join(sorted(LABEL_SOURCES))}"}), 400
+
+    confidence = data.get("confidence", 0.75)
+    try:
+        confidence = float(confidence)
+    except (TypeError, ValueError):
+        return jsonify({"error": "confidence must be a number between 0.0 and 1.0"}), 400
+    if not (0.0 <= confidence <= 1.0):
+        return jsonify({"error": "confidence must be between 0.0 and 1.0"}), 400
+
+    source_url = data.get("source_url")
+    if source_url is not None:
+        source_url = str(source_url).strip() or None
+
+    is_cex_wallet = bool(data.get("is_cex_wallet", False))
+    chain = (data.get("chain") or "ethereum").strip()
+
+    params = {
+        "address": address, "chain": chain, "label": label,
+        "source": source, "category": category, "confidence": confidence,
+        "is_cex_wallet": is_cex_wallet,
+    }
+
+    # ── DB writes ───────────────────────────────────────────────────
+    try:
+        # Read existing best label first so we can report whether this write
+        # actually replaced a prior label (investigator labels are protected).
+        existing = l2_db.fetch_one(
+            "SELECT best_label, best_label_source FROM addresses WHERE address = %s",
+            (address,),
+        )
+
+        # Write 1 — addresses (current best label, investigator-source locked)
+        l2_db.execute(
+            """
+            INSERT INTO addresses (
+                address, chain, best_label, best_label_source,
+                address_type, confidence, is_cex_wallet, needs_review,
+                first_seen_at, last_active_at
+            )
+            VALUES (
+                %(address)s, %(chain)s, %(label)s, %(source)s,
+                %(category)s, %(confidence)s, %(is_cex_wallet)s,
+                FALSE, NOW(), NOW()
+            )
+            ON CONFLICT (address) DO UPDATE SET
+                best_label = CASE
+                    WHEN addresses.best_label_source = 'investigator'
+                    THEN addresses.best_label
+                    ELSE EXCLUDED.best_label
+                END,
+                best_label_source = CASE
+                    WHEN addresses.best_label_source = 'investigator'
+                    THEN addresses.best_label_source
+                    ELSE EXCLUDED.best_label_source
+                END,
+                address_type = CASE
+                    WHEN addresses.best_label_source = 'investigator'
+                    THEN addresses.address_type
+                    ELSE EXCLUDED.address_type
+                END,
+                confidence = CASE
+                    WHEN addresses.best_label_source = 'investigator'
+                    THEN addresses.confidence
+                    ELSE EXCLUDED.confidence
+                END,
+                needs_review = FALSE,
+                last_active_at = NOW()
+            """,
+            params,
+        )
+
+        # Write 2 — address_labels (always append, preserve history). Include
+        # source_url only when the column exists so this never hard-fails.
+        if _address_labels_has_source_url():
+            l2_db.execute(
+                """
+                INSERT INTO address_labels (
+                    address, label, source, category, confidence,
+                    source_url, is_active, created_at
+                )
+                VALUES (
+                    %(address)s, %(label)s, %(source)s, %(category)s,
+                    %(confidence)s, %(source_url)s, TRUE, NOW()
+                )
+                ON CONFLICT DO NOTHING
+                """,
+                {**params, "source_url": source_url},
+            )
+        else:
+            l2_db.execute(
+                """
+                INSERT INTO address_labels (
+                    address, label, source, category, confidence,
+                    is_active, created_at
+                )
+                VALUES (
+                    %(address)s, %(label)s, %(source)s, %(category)s,
+                    %(confidence)s, TRUE, NOW()
+                )
+                ON CONFLICT DO NOTHING
+                """,
+                params,
+            )
+    except Exception as e:
+        app.logger.error(f"[api_addresses_label] {address}: {e}")
+        return jsonify({"error": f"Database error: {e}"}), 500
+
+    # was_overwritten: an existing, non-investigator label was actually changed.
+    if existing is None:
+        was_overwritten = False
+    elif existing.get("best_label_source") == "investigator":
+        was_overwritten = False
+    else:
+        was_overwritten = existing.get("best_label") != label
+
+    return jsonify({
+        "status": "saved",
+        "address": address,
+        "label": label,
+        "source": source,
+        "was_overwritten": was_overwritten,
+    })
+
+
 # ── System control — NEW: ControlTab ───────────────────────────────
 # The Control tab replaces day-to-day terminal commands: start/stop the
 # chain monitor (tmux), run the pipeline, enrichment, and manual triage

@@ -35,7 +35,7 @@ const inputStyle = {
   outline:      "none",
 };
 
-export default function MonitorTab({ onInvestigate }) {
+export default function MonitorTab({ onInvestigate, onLabelAddress }) {
   const [alerts, setAlerts]       = useState([]);
   const [loading, setLoading]     = useState(true);
   const [lastRefresh, setLastRefresh] = useState(null);
@@ -270,6 +270,7 @@ export default function MonitorTab({ onInvestigate }) {
             key={alert.alert_id || Math.random()}
             alert={alert}
             onInvestigate={onInvestigate}
+            onLabelAddress={onLabelAddress}
             addressCount={addressCounts[alert.matched_address || alert.address || ""] || 1}
           />
         ))}

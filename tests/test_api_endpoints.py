@@ -12,6 +12,7 @@ import sys
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
+import psycopg2
 import pytest
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -254,3 +255,95 @@ class TestStatusEndpoint:
         for key in ("monitor_running", "active_jobs",
                     "alerts_exists", "triage_exists"):
             assert key in data
+
+
+class TestLabelEndpoint:
+    """POST /api/addresses/label — NEW: ManualLabelling."""
+
+    VALID = {
+        "address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911",
+        "label": "Test Whale",
+        "category": "whale",
+        "source": "lookonchain",
+        "confidence": 0.75,
+    }
+
+    def _setup(self, monkeypatch, fetch_one=None):
+        """Stub the L2 db and pin the source_url-column probe to True so the
+        single stubbed fetch_one only feeds the existing-row lookup."""
+        ex = _patch_l2(monkeypatch, fetch_one=fetch_one)
+        monkeypatch.setattr(app_module, "_address_labels_has_source_url",
+                            lambda: True)
+        return ex
+
+    def test_valid_save_returns_200(self, client, monkeypatch):
+        self._setup(monkeypatch)
+        resp = client.post("/api/addresses/label", json=self.VALID)
+        assert resp.status_code == 200
+        assert resp.get_json()["status"] == "saved"
+
+    def test_address_lowercased(self, client, monkeypatch):
+        self._setup(monkeypatch)
+        payload = {**self.VALID,
+                   "address": "0xABCDEF1234567890ABCDEF1234567890ABCDEF12"}
+        resp = client.post("/api/addresses/label", json=payload)
+        assert resp.status_code == 200
+        addr = resp.get_json()["address"]
+        assert addr == addr.lower()
+        assert addr == "0xabcdef1234567890abcdef1234567890abcdef12"
+
+    def test_short_address_returns_400(self, client, monkeypatch):
+        self._setup(monkeypatch)
+        payload = {**self.VALID, "address": "0x1234"}
+        resp = client.post("/api/addresses/label", json=payload)
+        assert resp.status_code == 400
+        assert "error" in resp.get_json()
+
+    def test_missing_0x_prefix_returns_400(self, client, monkeypatch):
+        self._setup(monkeypatch)
+        payload = {**self.VALID,
+                   "address": "abcdef1234567890abcdef1234567890abcdef12"}
+        resp = client.post("/api/addresses/label", json=payload)
+        assert resp.status_code == 400
+
+    def test_invalid_category_returns_400(self, client, monkeypatch):
+        self._setup(monkeypatch)
+        payload = {**self.VALID, "category": "notacategory"}
+        resp = client.post("/api/addresses/label", json=payload)
+        assert resp.status_code == 400
+
+    def test_invalid_source_returns_400(self, client, monkeypatch):
+        self._setup(monkeypatch)
+        payload = {**self.VALID, "source": "twitter"}
+        resp = client.post("/api/addresses/label", json=payload)
+        assert resp.status_code == 400
+
+    def test_empty_label_returns_400(self, client, monkeypatch):
+        self._setup(monkeypatch)
+        payload = {**self.VALID, "label": ""}
+        resp = client.post("/api/addresses/label", json=payload)
+        assert resp.status_code == 400
+
+    def test_confidence_out_of_range_returns_400(self, client, monkeypatch):
+        self._setup(monkeypatch)
+        payload = {**self.VALID, "confidence": 1.5}
+        resp = client.post("/api/addresses/label", json=payload)
+        assert resp.status_code == 400
+
+    def test_default_confidence_is_0_75(self, client, monkeypatch):
+        ex = self._setup(monkeypatch)
+        payload = {k: v for k, v in self.VALID.items() if k != "confidence"}
+        resp = client.post("/api/addresses/label", json=payload)
+        assert resp.status_code == 200
+        # First execute call = Write 1 (addresses); params dict is positional arg[1]
+        first_params = ex.call_args_list[0].args[1]
+        assert first_params["confidence"] == 0.75
+
+    def test_db_error_returns_500(self, client, monkeypatch):
+        self._setup(monkeypatch)
+        monkeypatch.setattr(
+            app_module.l2_db, "execute",
+            MagicMock(side_effect=psycopg2.Error("db down")))
+        resp = client.post("/api/addresses/label", json=self.VALID)
+        assert resp.status_code == 500
+        assert "error" in resp.get_json()

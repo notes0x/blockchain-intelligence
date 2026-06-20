@@ -1,6 +1,7 @@
 import { useState } from "react";
 import CopyAddress from "./CopyAddress.jsx";
 import TokenBadge from "./TokenBadge.jsx";
+import LabelButton from "./LabelButton.jsx";
 import { ChevronDownIcon, ChevronUpIcon, LinkIcon } from "./Icons.jsx";
 
 export function alertColor(alertType) {
@@ -63,7 +64,7 @@ function FieldRow({ label, value, mono = true }) {
   );
 }
 
-export default function AlertCard({ alert, onInvestigate, addressCount }) {
+export default function AlertCard({ alert, onInvestigate, onLabelAddress, addressCount }) {
   const [showNotes, setShowNotes] = useState(false);
   const c    = alertColor(alert.alert_type);
   const type = alert.alert_type;
@@ -143,6 +144,7 @@ export default function AlertCard({ alert, onInvestigate, addressCount }) {
             ×{addressCount}
           </span>
         )}
+        <LabelButton address={alert.matched_address} onLabelAddress={onLabelAddress} style={{ marginLeft: "auto" }} />
       </div>
 
       {/* Type-specific fields */}

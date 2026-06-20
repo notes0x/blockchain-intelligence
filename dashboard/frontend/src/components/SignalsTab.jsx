@@ -3,6 +3,7 @@ import { LinkIcon, XIcon, SearchIcon, RefreshIcon } from "./Icons.jsx";
 import ScoreBadge from "./ScoreBadge.jsx";
 import TokenBadge from "./TokenBadge.jsx";
 import CopyAddress from "./CopyAddress.jsx";
+import LabelButton from "./LabelButton.jsx";
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -538,7 +539,7 @@ function AggregateStats({ signals }) {
 
 // ── Signal detail (right panel, row selected) ─────────────────────────
 
-function SignalDetail({ signal, onInvestigate, onGenerate, generating, showNotes, notes, onNotesChange, onGenerateWithNotes, onSkipNotes, lifecycle }) {
+function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, generating, showNotes, notes, onNotesChange, onGenerateWithNotes, onSkipNotes, lifecycle }) {
   const [copiedTweet, setCopiedTweet] = useState(false);
   const [revealText, setRevealText]   = useState("");
   const [revealing, setRevealing]     = useState(false);
@@ -702,6 +703,10 @@ function SignalDetail({ signal, onInvestigate, onGenerate, generating, showNotes
               )}
             </>
           )}
+        </div>
+        {/* Label this wallet — utility action under the addresses block */}
+        <div style={{ marginTop: "8px" }}>
+          <LabelButton address={walletOf(signal)} onLabelAddress={onLabelAddress} />
         </div>
       </div>
 
@@ -1211,7 +1216,7 @@ function WalletLifecycle({ lifecycle }) {
 
 // ── Inline expanded drawer ────────────────────────────────────────────
 
-function InlineDrawer({ signal, onInvestigate, onGenerate, generating, colCount, related, loadingRelated, onSelectSignal, navHistory, onBack }) {
+function InlineDrawer({ signal, onInvestigate, onLabelAddress, onGenerate, generating, colCount, related, loadingRelated, onSelectSignal, navHistory, onBack }) {
   const showDraft = (signal.tweet_status === "drafted" || signal.tweet_status === "approved") && signal.tweet_draft;
 
   return (
@@ -1259,6 +1264,7 @@ function InlineDrawer({ signal, onInvestigate, onGenerate, generating, colCount,
           <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: "180px" }}>
             <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", letterSpacing: "0.1em", color: "var(--text-secondary)" }}>TO</span>
             <CopyAddress address={signal.to_address} showFull />
+            <LabelButton address={walletOf(signal)} onLabelAddress={onLabelAddress} />
           </div>
 
           {/* TX hash + Etherscan */}
@@ -1367,7 +1373,7 @@ function InlineDrawer({ signal, onInvestigate, onGenerate, generating, colCount,
 
 // ── Main component ────────────────────────────────────────────────────
 
-export default function SignalsTab({ onInvestigate, signalAddressFilter, onClearAddressFilter }) {
+export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddressFilter, onClearAddressFilter }) {
   const [signals, setSignals]           = useState([]);
   const [totalCount, setTotalCount]     = useState(null); // NEW: SignalsPagination
   const [loading, setLoading]           = useState(true);
@@ -1903,6 +1909,7 @@ export default function SignalsTab({ onInvestigate, signalAddressFilter, onClear
                           <InlineDrawer
                             signal={signal}
                             onInvestigate={onInvestigate}
+                            onLabelAddress={onLabelAddress}
                             onGenerate={handleGenerate}
                             generating={isGenerating}
                             colCount={COL_COUNT}
@@ -1933,6 +1940,7 @@ export default function SignalsTab({ onInvestigate, signalAddressFilter, onClear
               key={selectedSignal.id}
               signal={selectedSignal}
               onInvestigate={onInvestigate}
+              onLabelAddress={onLabelAddress}
               onGenerate={handleGenerate}
               generating={generatingId === selectedSignal.id}
               showNotes={showNotesId === selectedSignal.id}

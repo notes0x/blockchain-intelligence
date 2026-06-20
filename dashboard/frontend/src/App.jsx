@@ -5,6 +5,7 @@ import TriageTab      from "./components/TriageTab.jsx";
 import SignalsTab     from "./components/SignalsTab.jsx";
 import InvestigateTab from "./components/InvestigateTab.jsx";
 import TraceTab       from "./components/TraceTab.jsx";
+import LabelModal     from "./components/LabelModal.jsx";
 import { TerminalIcon, MonitorIcon, ChecklistIcon, SignalIcon, SearchIcon, NetworkIcon } from "./components/Icons.jsx";
 
 const TABS = [
@@ -49,6 +50,10 @@ export default function App() {
   const [traceJob, setTraceJob]                     = useState(null);
   const [investigateLines, setInvestigateLines]     = useState([]);
   const [signalAddressFilter, setSignalAddressFilter] = useState("");
+
+  // NEW: ManualLabelling — address whose LabelModal is open (null = closed)
+  const [labelModalAddress, setLabelModalAddress]   = useState(null);
+  const [labelRefreshKey, setLabelRefreshKey]       = useState(0);
 
   // Hash routing
   useEffect(() => {
@@ -315,7 +320,10 @@ export default function App() {
         <main style={{ flex: 1, overflow: "hidden" }}>
           {activeTab === "control" && <ControlTab />}
           {activeTab === "monitor" && (
-            <MonitorTab onInvestigate={(addr) => navigateTo("investigate", addr)} />
+            <MonitorTab
+              onInvestigate={(addr) => navigateTo("investigate", addr)}
+              onLabelAddress={(address) => setLabelModalAddress(address)}
+            />
           )}
           {activeTab === "triage" && (
             <TriageTab
@@ -324,13 +332,16 @@ export default function App() {
                 setActiveTab("signals");
                 setSignalAddressFilter(address);
               }}
+              onLabelAddress={(address) => setLabelModalAddress(address)}
             />
           )}
           {activeTab === "signals" && (
             <SignalsTab
+              key={labelRefreshKey}
               onInvestigate={(addr) => navigateTo("investigate", addr)}
               signalAddressFilter={signalAddressFilter}
               onClearAddressFilter={() => setSignalAddressFilter("")}
+              onLabelAddress={(address) => setLabelModalAddress(address)}
             />
           )}
           {activeTab === "investigate" && (
@@ -342,6 +353,7 @@ export default function App() {
               onTrace={(addr) => navigateTo("trace", addr)}
               lines={investigateLines}
               onLinesUpdate={setInvestigateLines}
+              onLabelAddress={(address) => setLabelModalAddress(address)}
             />
           )}
           {activeTab === "trace" && (
@@ -355,6 +367,20 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* NEW: ManualLabelling — floating label modal over any tab */}
+      {labelModalAddress && (
+        <LabelModal
+          address={labelModalAddress}
+          onSave={() => {
+            setLabelModalAddress(null);
+            // Bump the key so the Signals tab remounts and picks up the new
+            // label on its next fetch.
+            setLabelRefreshKey((k) => k + 1);
+          }}
+          onClose={() => setLabelModalAddress(null)}
+        />
+      )}
     </div>
   );
 }
