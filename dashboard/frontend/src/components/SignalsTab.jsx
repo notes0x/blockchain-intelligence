@@ -4,6 +4,7 @@ import ScoreBadge from "./ScoreBadge.jsx";
 import TokenBadge from "./TokenBadge.jsx";
 import CopyAddress from "./CopyAddress.jsx";
 import LabelButton from "./LabelButton.jsx";
+import { WatchButton } from "./WatchButton";
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -704,9 +705,16 @@ function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, gener
             </>
           )}
         </div>
-        {/* Label this wallet — utility action under the addresses block */}
-        <div style={{ marginTop: "8px" }}>
+        {/* Label / Watch this wallet — utility actions under the addresses block */}
+        <div style={{ marginTop: "8px", display: "flex", gap: "6px", flexWrap: "wrap" }}>
           <LabelButton address={walletOf(signal)} onLabelAddress={onLabelAddress} />
+          <span style={{ marginLeft: 6 }}>
+            <WatchButton
+              address={walletOf(signal)}
+              label={signal.from_entity_name || signal.to_entity_name || ""}
+              notes={`Flagged from Signals tab — score ${signal.score}`}
+            />
+          </span>
         </div>
       </div>
 
@@ -1265,6 +1273,13 @@ function InlineDrawer({ signal, onInvestigate, onLabelAddress, onGenerate, gener
             <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", letterSpacing: "0.1em", color: "var(--text-secondary)" }}>TO</span>
             <CopyAddress address={signal.to_address} showFull />
             <LabelButton address={walletOf(signal)} onLabelAddress={onLabelAddress} />
+            <span style={{ marginLeft: 6 }}>
+              <WatchButton
+                address={walletOf(signal)}
+                label={signal.from_entity_name || signal.to_entity_name || ""}
+                notes={`Flagged from Signals tab — score ${signal.score}`}
+              />
+            </span>
           </div>
 
           {/* TX hash + Etherscan */}

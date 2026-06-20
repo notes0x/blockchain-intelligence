@@ -378,3 +378,49 @@ LIMIT 50;
 *This document complements `REFERENCE.md` (CLI commands) and
 `blockchain_intelligence_reference_v5.docx` (operational procedures,
 tmux, post-build steps). Keep all three in sync when the system changes.*
+
+---
+
+## 9. File-Based Data Stores (not PostgreSQL)
+
+Some platform state lives in JSON files rather than the database. These are shared
+between Layer 1 and Layer 2 and must be treated with the same care as DB tables.
+
+### `watchlist.json`
+
+**Location:** `/home/digitalhub/work/notebooks/py_analysis/watchlist.json`
+
+**Purpose:** Persistent watchlist of addresses that receive elevated treatment in both
+`chain_monitor.py` (Step 1 injection) and `signal_engine.py` (floor score 75, gate bypass).
+
+**Schema:**
+```json
+{
+  "version": 1,
+  "updated_at": "2026-06-20T10:00:00+00:00",
+  "addresses": {
+    "0xlowercase_address": {
+      "label":    "Human readable label",
+      "category": "high_risk",
+      "notes":    "Why this address was added",
+      "added_by": "dashboard | investigator | chain_monitor",
+      "added_at": "2026-06-20T10:00:00+00:00"
+    }
+  }
+}
+```
+
+**Access rules:**
+- **Read:** Via `from watchlist import watchlist` — always use the singleton, never `open()` directly
+- **Write:** Via `watchlist.add()` / `watchlist.remove()` — or the Flask API (which calls the same methods)
+- **Never:** Edit `watchlist.json` manually while `chain_monitor.py` is running
+
+**Hot-reload behaviour:**
+- `chain_monitor.py` checks `os.path.getmtime()` every 30 blocks (~6 min on mainnet)
+- `signal_engine.py` checks every 15 seconds via throttled `contains()` calls
+- Changes made via the dashboard API are visible to both processes within their next check cycle — no restart required
+
+**Difference from `addresses` table:**
+The `addresses` DB table is the label/identity store for the intelligence pipeline.
+`watchlist.json` is an operational control — it tells the live monitor and signal engine
+to treat certain addresses with heightened sensitivity. An address can be in both.

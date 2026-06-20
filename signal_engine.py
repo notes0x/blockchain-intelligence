@@ -35,6 +35,7 @@ from core.database import db
 from core.models import FlowEvent, Entity, SignalEvent
 from core.config import config
 from entity_manager import EntityManager
+from watchlist import watchlist as _watchlist
 
 logger = logging.getLogger("signal_engine")
 
@@ -90,6 +91,7 @@ class SignalEngine:
             'cex_deposit':              15,   # base bonus for deposit pattern
             'deposit_after_withdrawal': 25,   # same wallet previously withdrew
             'large_deposit_exit':       20,   # deposit > $10M suggests exit
+            'watchlist_floor':          75,
         }
 
     def process_flow_event(self, event: FlowEvent) -> Optional[int]:
@@ -165,9 +167,36 @@ class SignalEngine:
         # 2. Score
         score, factors = self.score(event, from_entity, to_entity)
 
+        # Watchlist floor — watched addresses always score at least 75
+        _from_watched = _watchlist.contains(event.from_address)
+        _to_watched   = _watchlist.contains(event.to_address)
+        is_watched    = _from_watched or _to_watched
+        if is_watched:
+            pre_floor = score
+            score     = max(score, self.weights['watchlist_floor'])
+            if score != pre_floor:
+                factors.append(
+                    f"+WATCHLIST: score raised from {pre_floor} → {score} (floor)"
+                )
+            logger.info(
+                f"[SignalEngine] Watchlist match — "
+                f"from_watched={_from_watched} to_watched={_to_watched} "
+                f"score={score}"
+            )
+
         # 3. If above publish threshold, save signal
-        if score >= config.publish_threshold:
+        # Watched addresses bypass the normal threshold (use gate of 35)
+        _gate = 35 if is_watched else config.publish_threshold
+        if score >= _gate:
             context = self.assemble_context(event, from_entity, to_entity, score, factors)
+            if is_watched:
+                context['watchlist_match'] = True
+                wl_entry = _watchlist.get_entry(
+                    event.from_address if _from_watched else event.to_address
+                )
+                if wl_entry:
+                    context['watchlist_label'] = wl_entry.get('label', '')
+                    context['watchlist_notes'] = wl_entry.get('notes', '')
 
             # NEW: CycleDetection — if this deposit completes a capital flow
             # cycle (prior withdrawal signal for the same wallet), merge the
