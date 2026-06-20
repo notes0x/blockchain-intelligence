@@ -67,6 +67,100 @@ python multi_hop_tracer.py 0xADDRESS backward 2 0.1 polygon
 
 ---
 
+## Database — Useful Queries
+
+### Check recently added manual labels
+```bash
+PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+SELECT 
+    address,
+    best_label,
+    best_label_source,
+    address_type,
+    confidence,
+    created_at
+FROM addresses
+WHERE best_label_source IN ('lookonchain', 'arkham', 'investigator')
+ORDER BY created_at DESC
+LIMIT 10;
+"
+```
+
+### Check if a specific address is labelled
+```bash
+PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+SELECT address, best_label, best_label_source, confidence
+FROM addresses
+WHERE address = '0xYOUR_ADDRESS_HERE';
+"
+```
+
+### Check for duplicate signals (should always return 0 rows)
+```bash
+PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+SELECT tx_hash, COUNT(*) FROM signal_events
+GROUP BY tx_hash HAVING COUNT(*) > 1;
+"
+```
+
+### Signal pipeline summary for today
+```bash
+PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+SELECT pattern_type, COUNT(*) AS count,
+       SUM(amount_usd)::bigint AS total_usd,
+       AVG(score)::int AS avg_score
+FROM signal_events
+WHERE created_at >= CURRENT_DATE
+GROUP BY pattern_type
+ORDER BY total_usd DESC;
+"
+```
+
+### Tweet draft queue (ready to review)
+```bash
+PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+SELECT id, pattern_type, score, amount_usd,
+       from_entity_name, LEFT(tweet_draft, 100) AS draft_preview
+FROM signal_events
+WHERE tweet_status = 'drafted'
+ORDER BY score DESC
+LIMIT 10;
+"
+```
+
+### Enrichment queue depth
+```bash
+PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+SELECT status, COUNT(*) FROM enrichment_jobs
+GROUP BY status ORDER BY count DESC;
+"
+```
+
+### Address label history (full audit trail)
+```bash
+PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+SELECT address, label, source, confidence, source_url, created_at
+FROM address_labels
+WHERE address = '0xYOUR_ADDRESS_HERE'
+ORDER BY created_at DESC;
+"
+```
+
+### Full wallet activity (last 30 days)
+```bash
+PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+SELECT id, pattern_type, score, block_time,
+       from_entity_name, token_symbol, amount_usd, tweet_status
+FROM signal_events
+WHERE (LOWER(from_address) = LOWER('0xYOUR_ADDRESS_HERE')
+   OR  LOWER(to_address)   = LOWER('0xYOUR_ADDRESS_HERE'))
+  AND created_at >= NOW() - INTERVAL '30 days'
+ORDER BY created_at DESC;
+"
+```
+
+---
+
 ## Parameter Guidance
 
 | Parameter | What it controls | Recommended values |
