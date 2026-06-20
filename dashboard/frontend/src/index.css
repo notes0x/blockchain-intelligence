@@ -243,3 +243,26 @@
   .graph-label-box:hover .label-delete-btn { opacity: 1 !important; }
   .graph-label-box:hover .label-delete-btn:hover { color: #EF4444 !important; }
 }
+
+/* ── WatchButton ──────────────────────────────────────────── */
+.watch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #444;
+  background: transparent;
+  color: #aaa;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 11px;
+  white-space: nowrap;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+  line-height: 1;
+}
+.watch-btn--sm  { padding: 2px 8px; font-size: 11px; }
+.watch-btn--md  { padding: 4px 12px; font-size: 13px; }
+.watch-btn:hover:not(:disabled) { border-color: #7c6af7; color: #7c6af7; }
+.watch-btn--active  { background: #1e1a3a; border-color: #7c6af7; color: #a89dff; }
+.watch-btn--loading { opacity: 0.5; cursor: wait; }
+.watch-btn--error   { border-color: #e74c3c; color: #e74c3c; }
+.watch-btn:disabled { cursor: not-allowed; opacity: 0.4; }

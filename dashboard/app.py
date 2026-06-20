@@ -72,6 +72,12 @@ except Exception as _l2_err:
     L2_AVAILABLE = False
     print(f"[app.py] Layer 2 not available: {_l2_err}")
 
+try:
+    from watchlist import watchlist as _watchlist
+except Exception as _wl_err:
+    _watchlist = None
+    print(f"[app.py] Watchlist not available: {_wl_err}")
+
 
 def get_node_type(address: str) -> str:
     info = _KNOWN_LABELS.get(address.lower(), {})
@@ -1137,6 +1143,66 @@ def api_addresses_label():
         "source": source,
         "was_overwritten": was_overwritten,
     })
+
+
+# ── Watchlist API ─────────────────────────────────────────────────────────────
+
+@app.route("/api/watchlist", methods=["GET"])
+def get_watchlist():
+    """List all watched addresses with their metadata."""
+    if _watchlist is None:
+        return jsonify({"error": "watchlist not available"}), 503
+    entries = _watchlist.get_all()
+    return jsonify({
+        "count": len(entries),
+        "addresses": [
+            {"address": addr, **info}
+            for addr, info in sorted(entries.items())
+        ]
+    })
+
+
+@app.route("/api/watchlist/check/<address>", methods=["GET"])
+def check_watchlist(address):
+    """Check if a single address is on the watchlist."""
+    if _watchlist is None:
+        return jsonify({"error": "watchlist not available"}), 503
+    watched = _watchlist.contains(address)
+    entry   = _watchlist.get_entry(address) if watched else None
+    return jsonify({"watched": watched, "entry": entry})
+
+
+@app.route("/api/watchlist/add", methods=["POST"])
+def add_to_watchlist():
+    """Add an address to the watchlist."""
+    if _watchlist is None:
+        return jsonify({"error": "watchlist not available"}), 503
+    data     = request.get_json(force=True) or {}
+    address  = data.get("address", "").strip()
+    if not address:
+        return jsonify({"error": "address required"}), 400
+    label    = data.get("label",    "Watched")
+    category = data.get("category", "high_risk")
+    notes    = data.get("notes",    "")
+    added_by = data.get("added_by", "dashboard")
+    added    = _watchlist.add(
+        address, label=label, category=category,
+        notes=notes, added_by=added_by
+    )
+    return jsonify({
+        "success": True,
+        "added":   added,          # False means it was already on the list
+        "address": address.lower(),
+    })
+
+
+@app.route("/api/watchlist/<address>", methods=["DELETE"])
+def remove_from_watchlist(address):
+    """Remove an address from the watchlist."""
+    if _watchlist is None:
+        return jsonify({"error": "watchlist not available"}), 503
+    removed = _watchlist.remove(address)
+    return jsonify({"success": True, "removed": removed})
 
 
 # ── System control — NEW: ControlTab ───────────────────────────────

@@ -125,6 +125,7 @@ if _SCRIPT_DIR not in sys.path:
 
 try:
     from wallet_investigator import KNOWN_LABELS, LabelEnricher
+    from watchlist import watchlist as _watchlist
 except ImportError as e:
     print(f"[!!] Cannot import from wallet_investigator.py: {e}")
     print(f"     Expected: {_SCRIPT_DIR}/wallet_investigator.py")
@@ -1167,6 +1168,14 @@ class KnownAddressMonitor(BaseDetector):
         if extra:
             for addr, info in extra.items():
                 wdict[addr.lower()] = info
+        # Inject watchlist entries — tagged so sync_watchlist() can diff them
+        wl_entries = _watchlist.get_all()
+        for addr, info in wl_entries.items():
+            if addr not in wdict:
+                wdict[addr] = {**info, "_from_watchlist": True}
+        if wl_entries:
+            print(f"  [Step 1] Watchlist: {len(wl_entries)} watched address(es) injected")
+
         counts = {}
         for info in wdict.values():
             c = info.get("category", "?")
@@ -1179,6 +1188,57 @@ class KnownAddressMonitor(BaseDetector):
         addr = address.lower()
         self._watchdict[addr] = {"label": label, "category": category}
         self._watchset = frozenset(self._watchdict.keys())
+
+    def remove_address(self, address: str) -> bool:
+        """Remove an address from the watchset. Returns True if it was present."""
+        addr = address.lower()
+        if addr not in self._watchdict:
+            return False
+        del self._watchdict[addr]
+        self._watchset = frozenset(self._watchdict.keys())
+        return True
+
+    def sync_watchlist(self, wl) -> int:
+        """
+        Hot-reload: diff watchlist.json against current _watchdict entries that
+        originated from the watchlist (tagged _from_watchlist=True).
+        Returns the number of changes (adds + removes).
+        """
+        current_wl_addrs = {
+            addr for addr, info in self._watchdict.items()
+            if info.get("_from_watchlist")
+        }
+        new_entries = wl.get_all()   # dict addr -> info
+        new_set     = set(new_entries.keys())
+        changes     = 0
+
+        # Additions
+        for addr, info in new_entries.items():
+            if addr not in self._watchdict:
+                self._watchdict[addr] = {**info, "_from_watchlist": True}
+                print(
+                    f"\n  {_C.CYAN}[WATCHLIST HOT-RELOAD]{_C.RESET} "
+                    f"Added  {addr}  ({info.get('label', '')})"
+                )
+                changes += 1
+
+        # Removals
+        for addr in current_wl_addrs - new_set:
+            del self._watchdict[addr]
+            print(
+                f"\n  {_C.CYAN}[WATCHLIST HOT-RELOAD]{_C.RESET} "
+                f"Removed {addr}"
+            )
+            changes += 1
+
+        if changes:
+            self._watchset = frozenset(self._watchdict.keys())
+            print(
+                f"  [Step 1] Watchset updated: {len(self._watchdict)} addresses "
+                f"({changes} change{'s' if changes != 1 else ''})"
+            )
+
+        return changes
 
     def watchset_size(self) -> int:
         return len(self._watchset)
@@ -3232,6 +3292,10 @@ class ChainMonitor:
         self.wss_url   = wss_url
         self.detectors = detectors
         self.verbose   = verbose
+        # Keep a typed reference to step1 for watchlist hot-reload
+        self._step1 = next(
+            (d for d in detectors if isinstance(d, KnownAddressMonitor)), None
+        )
 
         self.w3 = Web3(Web3.HTTPProvider(http_url, request_kwargs={"timeout": 30}))
         # NEW: RpcRetry — boot-time connection check retries through transient
@@ -3374,6 +3438,12 @@ class ChainMonitor:
             return 0
         self._seen_blocks.append(block_number)
         self._blocks_scanned += 1
+
+        # Hot-reload watchlist every 30 blocks (~6 min on mainnet)
+        if block_number % 30 == 0:
+            changed = _watchlist.reload_if_changed()
+            if changed and self._step1 is not None:
+                self._step1.sync_watchlist(_watchlist)
 
         try:
             block = self.w3.eth.get_block(block_number, full_transactions=True)
