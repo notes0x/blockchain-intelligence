@@ -154,6 +154,33 @@ export default function App() {
 
         {/* Right status cluster */}
         <div style={{ display: "flex", alignItems: "center", gap: "20px", position: "relative", zIndex: 1 }}>
+          {/* NEW: ManualLabelling — always-visible global entry point.
+              Opens the modal with an empty, editable address field. */}
+          <button
+            onClick={() => setLabelModalAddress("")}
+            title="Label any address"
+            style={{
+              display:       "flex",
+              alignItems:    "center",
+              gap:           "5px",
+              fontFamily:    "var(--font-mono)",
+              fontSize:      "0.65rem",
+              letterSpacing: "0.08em",
+              fontWeight:    700,
+              color:         "var(--accent-amber)",
+              background:    "rgba(232,152,32,0.08)",
+              border:        "1px solid rgba(232,152,32,0.4)",
+              borderRadius:  "2px",
+              padding:       "4px 10px",
+              cursor:        "pointer",
+              transition:    "all 0.12s",
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(232,152,32,0.16)"; }}
+            onMouseLeave={(e) => { e.currentTarget.style.background = "rgba(232,152,32,0.08)"; }}
+          >
+            🏷 LABEL ADDRESS
+          </button>
+
           {/* Monitor status */}
           <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
             <span style={{
@@ -368,8 +395,9 @@ export default function App() {
         </main>
       </div>
 
-      {/* NEW: ManualLabelling — floating label modal over any tab */}
-      {labelModalAddress && (
+      {/* NEW: ManualLabelling — floating label modal over any tab.
+          Guard on !== null so the global header button (empty address) opens it too. */}
+      {labelModalAddress !== null && (
         <LabelModal
           address={labelModalAddress}
           onSave={() => {

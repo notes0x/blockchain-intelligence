@@ -167,7 +167,7 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
           </select>
 
           <button
-            onClick={handleRun}
+            onClick={() => handleRun()}
             disabled={!canRun}
             style={{
               width:        "100%",
