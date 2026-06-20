@@ -110,6 +110,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   // ── Context menu + category filters + analyst marks ──────────────
   const [contextMenu, setContextMenu] = useState({ visible: false, x: 0, y: 0, nodeId: null, nodeLabel: null });
   const [copiedMenu, setCopiedMenu] = useState(false);
+  // Watch state — tracks whether the right-clicked node is currently watched
+  const [menuWatched, setMenuWatched]   = useState(false);
+  const [menuWatchLoad, setMenuWatchLoad] = useState(false);
+
+  // Label modal state for DB labelling from context menu
+  const [labelModalAddr, setLabelModalAddr] = useState(null);
   // Category filter toggles persist across sessions (analyst preference)
   const [hiddenCategories, setHiddenCategories] = useState(() => {
     try { return new Set(JSON.parse(localStorage.getItem("trace_hidden_categories") || "[]")); }
@@ -177,6 +183,41 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   function closeMenu() {
     setContextMenu((m) => (m.visible ? { ...m, visible: false } : m));
     setCopiedMenu(false);
+  }
+
+  // Toggle watchlist membership for the right-clicked node
+  async function toggleWatchMenu() {
+    const addr  = contextMenu.nodeId;
+    const label = contextMenu.nodeLabel || addr?.slice(0, 10) + "…";
+    if (!addr) return;
+    setMenuWatchLoad(true);
+    try {
+      if (menuWatched) {
+        await fetch(`/api/watchlist/${addr}`, { method: "DELETE" });
+        setMenuWatched(false);
+      } else {
+        await fetch("/api/watchlist/add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            address:  addr,
+            label,
+            notes:    `Flagged from graph — seed ${(seedAddress || "").slice(0, 10)}`,
+            added_by: "graph",
+          }),
+        });
+        setMenuWatched(true);
+      }
+    } catch {}
+    setMenuWatchLoad(false);
+    closeMenu();
+  }
+
+  // Open the inline label prompt for DB labelling
+  // Uses the same pattern as LabelModal in other tabs
+  function openLabelModal() {
+    setLabelModalAddr(contextMenu.nodeId);
+    closeMenu();
   }
 
   // Close menu on click-elsewhere / Escape
@@ -451,6 +492,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         event.preventDefault();
         event.stopPropagation();
         setCopiedMenu(false);
+        setMenuWatched(false);
+        setMenuWatchLoad(true);
         setContextMenu({
           visible: true,
           x: event.clientX,
@@ -458,6 +501,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           nodeId: d.id,
           nodeLabel: labelMap.get(d.id) || "",
         });
+        // Async watch-status check — update button label once resolved
+        fetch(`/api/watchlist/check/${d.id}`)
+          .then(r => r.json())
+          .then(data => { setMenuWatched(data.watched); })
+          .catch(() => {})
+          .finally(() => setMenuWatchLoad(false));
       })
       .call(
         d3.drag()
@@ -1030,11 +1079,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     cursor:        "pointer",
   };
 
-  const MenuItem = ({ onClick, children }) => (
+  const MenuItem = ({ onClick, children, disabled }) => (
     <button
-      onClick={(e) => { e.stopPropagation(); onClick(); }}
-      style={menuItemStyle}
-      onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(59,130,246,0.12)"; }}
+      onClick={(e) => { e.stopPropagation(); if (!disabled) onClick(); }}
+      disabled={disabled}
+      style={{ ...menuItemStyle, opacity: disabled ? 0.45 : 1, cursor: disabled ? "default" : "pointer" }}
+      onMouseEnter={(e) => { if (!disabled) e.currentTarget.style.background = "rgba(59,130,246,0.12)"; }}
       onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
     >
       {children}
@@ -1089,8 +1139,25 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       }}>
         {copiedMenu ? "✓ Copied" : "📋 Copy address"}
       </MenuItem>
+      {/* NEW: Watch / Unwatch */}
+      <MenuItem onClick={toggleWatchMenu} disabled={menuWatchLoad}>
+        {menuWatchLoad
+          ? "👁 …"
+          : menuWatched
+            ? "👁 Unwatch address"
+            : "👁 Watch address"}
+      </MenuItem>
+
+      {/* NEW: DB Label (persists across the platform) */}
+      <MenuItem onClick={openLabelModal}>
+        🏷 Label address
+      </MenuItem>
+
+      {/* Divider */}
+      <div style={{ height: "1px", background: "var(--border-dim, #1E2433)", margin: "3px 0" }} />
+
       <MenuItem onClick={() => { addLabelAtMenu(); closeMenu(); }}>
-        🏷 Add label
+        🖊 Add canvas note
       </MenuItem>
       <MenuItem onClick={() => { markNode(contextMenu.nodeId, "suspicious"); closeMenu(); }}>
         ⚠️ Mark suspicious
@@ -1104,6 +1171,14 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   return (
     <>
       {contextMenuEl}
+
+      {/* Inline DB label form — appears when "Label address" is clicked from context menu */}
+      {labelModalAddr && (
+        <GraphLabelForm
+          address={labelModalAddr}
+          onClose={() => setLabelModalAddr(null)}
+        />
+      )}
 
       {/* ── Full-screen overlay ──────────────────────────────────── */}
       {expanded && (
@@ -1208,5 +1283,153 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         )}
       </div>
     </>
+  );
+}
+
+/**
+ * GraphLabelForm — lightweight floating form that calls /api/addresses/label.
+ * Same endpoint as LabelModal in other tabs; no dependency on LabelModal component.
+ */
+function GraphLabelForm({ address, onClose }) {
+  const [label, setLabel]       = useState("");
+  const [category, setCategory] = useState("unknown");
+  const [saving, setSaving]     = useState(false);
+  const [saved, setSaved]       = useState(false);
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    // Pre-fill if address already has a label
+    fetch(`/api/addresses/${address}`)
+      .then(r => r.json())
+      .then(d => {
+        if (d.label)    setLabel(d.label);
+        if (d.category) setCategory(d.category);
+      })
+      .catch(() => {});
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }, [address]);
+
+  async function save() {
+    if (!label.trim()) return;
+    setSaving(true);
+    try {
+      await fetch("/api/addresses/label", {
+        method:  "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          address,
+          label:    label.trim(),
+          category,
+          source:   "investigator",
+        }),
+      });
+      setSaved(true);
+      setTimeout(onClose, 800);
+    } catch {}
+    setSaving(false);
+  }
+
+  const CATEGORIES = ["unknown","cex","defi","bridge","mixer","high_risk","sanctioned","contract"];
+
+  return (
+    <div
+      style={{
+        position:     "fixed",
+        top:          "50%",
+        left:         "50%",
+        transform:    "translate(-50%, -50%)",
+        zIndex:       20000,
+        background:   "var(--bg-elevated, #131722)",
+        border:       "1px solid var(--border-normal, #2A3142)",
+        borderRadius: "4px",
+        boxShadow:    "0 12px 40px rgba(0,0,0,0.7)",
+        padding:      "20px",
+        minWidth:     "340px",
+        fontFamily:   "monospace",
+      }}
+    >
+      <div style={{ fontSize: "11px", color: "#94A3B8", marginBottom: "12px" }}>
+        LABEL ADDRESS
+        <span style={{ display: "block", color: "#F59E0B", fontSize: "10px", marginTop: "2px" }}>
+          {address}
+        </span>
+      </div>
+
+      <input
+        ref={inputRef}
+        value={label}
+        onChange={e => setLabel(e.target.value)}
+        onKeyDown={e => { if (e.key === "Enter") save(); if (e.key === "Escape") onClose(); }}
+        placeholder="e.g. Binance Hot Wallet"
+        style={{
+          width:        "100%",
+          background:   "#0D1117",
+          border:       "1px solid #2A3142",
+          color:        "#E2E8F0",
+          fontFamily:   "monospace",
+          fontSize:     "12px",
+          borderRadius: "3px",
+          padding:      "7px 10px",
+          outline:      "none",
+          boxSizing:    "border-box",
+          marginBottom: "8px",
+        }}
+        onFocus={e  => { e.target.style.borderColor = "#3B82F6"; }}
+        onBlur={e   => { e.target.style.borderColor = "#2A3142"; }}
+      />
+
+      <select
+        value={category}
+        onChange={e => setCategory(e.target.value)}
+        style={{
+          width:        "100%",
+          background:   "#0D1117",
+          border:       "1px solid #2A3142",
+          color:        "#E2E8F0",
+          fontFamily:   "monospace",
+          fontSize:     "11px",
+          borderRadius: "3px",
+          padding:      "6px 10px",
+          outline:      "none",
+          boxSizing:    "border-box",
+          marginBottom: "14px",
+          cursor:       "pointer",
+        }}
+      >
+        {CATEGORIES.map(c => (
+          <option key={c} value={c}>{c}</option>
+        ))}
+      </select>
+
+      <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
+        <button
+          onClick={onClose}
+          style={{
+            fontFamily: "monospace", fontSize: "11px",
+            padding: "5px 14px", borderRadius: "3px",
+            background: "transparent", border: "1px solid #334155",
+            color: "#94A3B8", cursor: "pointer",
+          }}
+        >
+          Cancel
+        </button>
+        <button
+          onClick={save}
+          disabled={saving || !label.trim()}
+          style={{
+            fontFamily:  "monospace", fontSize: "11px", fontWeight: 700,
+            padding:     "5px 14px", borderRadius: "3px",
+            background:  saved ? "#166534" : (saving || !label.trim() ? "#1E2433" : "#3B82F6"),
+            border:      "none",
+            color:       saved ? "#22C55E" : (saving || !label.trim() ? "#475569" : "#fff"),
+            cursor:      saving || !label.trim() ? "not-allowed" : "pointer",
+            transition:  "all 0.15s",
+            minWidth:    "70px",
+          }}
+        >
+          {saved ? "✓ Saved" : saving ? "Saving…" : "Save"}
+        </button>
+      </div>
+    </div>
   );
 }
