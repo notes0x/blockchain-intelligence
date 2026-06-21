@@ -995,6 +995,41 @@ def _address_labels_has_source_url() -> bool:
     return _ADDRESS_LABELS_HAS_SOURCE_URL
 
 
+@app.get("/api/addresses/<address>")
+def get_address_label(address):
+    """
+    Return the current label, category, and source for an address.
+    Used by GraphLabelForm to pre-fill on open.
+
+    Response:
+        200 { label, category, best_label_source }  — address found in DB
+        200 { label: "", category: "unknown", best_label_source: null }  — not found
+    """
+    if not L2_AVAILABLE:
+        return jsonify({"label": "", "category": "unknown", "best_label_source": None})
+
+    addr = address.lower().strip()
+    try:
+        row = l2_db.fetch_one(
+            "SELECT best_label, address_type, best_label_source FROM addresses WHERE address = %s LIMIT 1",
+            (addr,),
+        )
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+    if row:
+        return jsonify({
+            "label":             row["best_label"]        or "",
+            "category":          row["address_type"]      or "unknown",
+            "best_label_source": row["best_label_source"] or None,
+        })
+    return jsonify({
+        "label":             "",
+        "category":          "unknown",
+        "best_label_source": None,
+    })
+
+
 @app.post("/api/addresses/label")
 def api_addresses_label():
     if not L2_AVAILABLE:
