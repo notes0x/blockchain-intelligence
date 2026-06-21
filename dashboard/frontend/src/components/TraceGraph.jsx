@@ -2,6 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import * as d3 from "d3";
 import { Rnd } from "react-rnd";
 
+// Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
+// POST /api/addresses/label endpoint rejects any other value with HTTP 400.
+const GRAPH_LABEL_CATEGORIES = [
+  "whale", "institution", "fund", "market_maker", "exchange",
+  "protocol", "deposit_wallet", "hot_wallet", "cold_storage",
+  "mixer", "scam", "high_risk", "sanctioned", "retail", "unknown",
+];
+
 /**
  * TraceGraph — D3 force-directed graph of the hop trace.
  * edges: [{from, to, weight}, ...]
@@ -1302,8 +1310,14 @@ function GraphLabelForm({ address, onClose }) {
     fetch(`/api/addresses/${address}`)
       .then(r => r.json())
       .then(d => {
-        if (d.label)    setLabel(d.label);
-        if (d.category) setCategory(d.category);
+        if (d.label) setLabel(d.label);
+        // The GET endpoint returns the DB address_type as `category`; only
+        // adopt it when it is a valid label category, otherwise the prefilled
+        // value would be rejected with 400 on save. Else keep the "unknown"
+        // default.
+        if (d.category && GRAPH_LABEL_CATEGORIES.includes(d.category)) {
+          setCategory(d.category);
+        }
       })
       .catch(() => {});
     setTimeout(() => inputRef.current?.focus(), 50);
@@ -1329,7 +1343,7 @@ function GraphLabelForm({ address, onClose }) {
     setSaving(false);
   }
 
-  const CATEGORIES = ["unknown","cex","defi","bridge","mixer","high_risk","sanctioned","contract"];
+  const CATEGORIES = GRAPH_LABEL_CATEGORIES;
 
   return (
     <div

@@ -618,14 +618,19 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
             ? <LogPanel lines={logLines} />
             : edgesLoading
               ? <div className="text-slate-400 text-sm animate-pulse">Loading graph data…</div>
-              : <TraceGraph
-                  edges={edges}
-                  nodes={traceNodes}
-                  seedAddress={graphSeed || address.trim()}
-                  direction={direction}
-                  onNodeClick={(addr) => onInvestigate?.(addr)}
-                  onTrace={handleTraceFrom}
-                />
+              : edges.length === 0
+                ? <div className="text-slate-400 text-sm">
+                    No edges found — this trace produced an empty graph
+                    (no transfers met the minimum threshold).
+                  </div>
+                : <TraceGraph
+                    edges={edges}
+                    nodes={traceNodes}
+                    seedAddress={graphSeed || address.trim()}
+                    direction={direction}
+                    onNodeClick={(addr) => onInvestigate?.(addr)}
+                    onTrace={handleTraceFrom}
+                  />
         )}
 
         {/* Edge table — permanently visible below both toggle states */}
