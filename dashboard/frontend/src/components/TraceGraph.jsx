@@ -106,13 +106,202 @@ function CollapseIcon() {
   );
 }
 
-export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward" }) {
+// NEW: Prompt16 — moved to module level so React treats it as a stable component
+// type. When defined inside TraceGraph it was re-created on every render, causing
+// unmount/remount and resetting the local `text` state.
+function CustomLabel({ id, label, setLabels }) {
+  const [text, setText] = useState(label.text || "");
+  const [prevText, setPrevText] = useState(label.text || "");
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    setText(label.text || "");
+    setPrevText(label.text || "");
+  }, [label.text]);
+
+  const focusedRef = useRef(false);
+
+  useEffect(() => {
+    if (label.isEditing) {
+      if (!focusedRef.current) {
+        focusedRef.current = true;
+        setTimeout(() => {
+          inputRef.current?.focus();
+          inputRef.current?.select();
+        }, 50);
+      }
+    } else {
+      focusedRef.current = false;
+    }
+  }, [label.isEditing]);
+
+  const save = () => {
+    setLabels(prev => ({
+      ...prev,
+      [id]: { ...prev[id], text, isEditing: false }
+    }));
+  };
+
+  const cancel = () => {
+    setText(prevText);
+    setLabels(prev => ({
+      ...prev,
+      [id]: { ...prev[id], isEditing: false }
+    }));
+  };
+
+  const handleDragStop = (e, d) => {
+    setLabels(prev => ({
+      ...prev,
+      [id]: { ...prev[id], x: d.x, y: d.y }
+    }));
+  };
+
+  const handleDelete = (e) => {
+    e.stopPropagation();
+    setLabels(prev => {
+      const newLabels = { ...prev };
+      delete newLabels[id];
+      return newLabels;
+    });
+  };
+
+  const handleKeyDown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      save();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      cancel();
+    }
+  };
+
+  return (
+    <Rnd
+      default={{ x: label.x, y: label.y }}
+      bounds="parent"
+      onDragStop={handleDragStop}
+      disableDragging={label.isEditing}
+      enableResizing={false}
+      style={{ zIndex: 1000 }}
+    >
+      <div
+        className="graph-label-box"
+        style={{
+          position: "relative",
+          background: label.isEditing ? "rgba(15,23,42,0.95)" : "rgba(15,23,42,0.80)",
+          border: label.isEditing ? "1px solid #3B82F6" : "1px solid rgba(51,65,85,0.8)",
+          boxShadow: label.isEditing ? "0 0 0 2px rgba(59,130,246,0.25)" : "none",
+          borderRadius: "3px",
+          borderLeft: "2px solid #3B82F6",
+          padding: "4px 20px 4px 8px",
+          cursor: label.isEditing ? "text" : "move",
+          minWidth: "80px",
+          userSelect: "none",
+          display: "inline-block",
+          whiteSpace: "nowrap",
+          transition: "border-color 0.15s, box-shadow 0.15s, background 0.15s"
+        }}
+      >
+        {label.isEditing ? (
+          <div style={{ position: "relative", display: "inline-block", minWidth: "60px" }}>
+            <span
+              style={{
+                font: "11px monospace",
+                visibility: "hidden",
+                whiteSpace: "pre",
+                position: "absolute",
+                padding: "0 2px"
+              }}
+            >
+              {text || " "}
+            </span>
+            <input
+              ref={inputRef}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={handleKeyDown}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              placeholder="Type note — Enter to save"
+              style={{
+                background: "transparent",
+                border: "none",
+                outline: "none",
+                color: "#E2E8F0",
+                font: "11px monospace",
+                width: "100%",
+                cursor: "text",
+                userSelect: "text",
+                padding: "0 2px"
+              }}
+            />
+          </div>
+        ) : (
+          <span
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setPrevText(text);
+              setLabels(prev => ({
+                ...prev,
+                [id]: { ...prev[id], isEditing: true }
+              }));
+            }}
+            style={{
+              color: "#94A3B8",
+              fontSize: "11px",
+              fontFamily: "monospace",
+              display: "inline-block",
+              cursor: "text",
+              whiteSpace: "nowrap",
+              userSelect: "none"
+            }}
+          >
+            {text || "Label"}
+          </span>
+        )}
+        {!label.isEditing && (
+          <button
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              handleDelete(e);
+            }}
+            className="label-delete-btn"
+            style={{
+              position: "absolute",
+              top: "2px",
+              right: "4px",
+              background: "none",
+              border: "none",
+              color: "#64748B",
+              cursor: "pointer",
+              fontSize: "12px",
+              lineHeight: 1,
+              padding: 0,
+              opacity: 0,
+              transition: "opacity 0.15s, color 0.15s"
+            }}
+          >
+            ×
+          </button>
+        )}
+      </div>
+    </Rnd>
+  );
+}
+
+export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels }) {
+  // Safety aliases — guard against callers that don't pass these props yet
+  const _labels    = labels    ?? {};
+  const _setLabels = setLabels ?? (() => {});
   const svgRef = useRef(null);
   const svgExpandRef = useRef(null);
   const containerRef = useRef(null);
   const containerExpandRef = useRef(null);
   const [expanded, setExpanded] = useState(false);
-  const [labels, setLabels] = useState({}); // {labelId: {x, y, text}, ...}
   const labelIdRef = useRef(0);
 
   // ── Context menu + category filters + analyst marks ──────────────
@@ -241,27 +430,6 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     };
   }, [contextMenu.visible]);
 
-  // Save active canvas note when clicking outside the note box
-  useEffect(() => {
-    const handleOutsideClick = (e) => {
-      // If any label is in editing mode and click is outside a .graph-label-box
-      const clickedInsideLabel = e.target.closest?.(".graph-label-box");
-      if (!clickedInsideLabel) {
-        setLabels((prev) => {
-          const hasEditing = Object.values(prev).some((l) => l.isEditing);
-          if (!hasEditing) return prev;
-          const updated = {};
-          for (const [id, label] of Object.entries(prev)) {
-            updated[id] = label.isEditing ? { ...label, isEditing: false } : label;
-          }
-          return updated;
-        });
-      }
-    };
-    document.addEventListener("mousedown", handleOutsideClick);
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
-  }, []);
-
   // Add an annotation label (existing react-rnd feature) at the menu position
   function addLabelAtMenu() {
     const container = (expanded ? containerExpandRef : containerRef).current;
@@ -269,28 +437,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const x = rect ? Math.max(0, contextMenu.x - rect.left) : 100;
     const y = rect ? Math.max(0, contextMenu.y - rect.top) : 100;
     const newId = `label_${labelIdRef.current++}`;
-    setLabels((prev) => ({ ...prev, [newId]: { x, y, text: "", isEditing: true } }));
+    _setLabels((prev) => ({ ...prev, [newId]: { x, y, text: "", isEditing: true } }));
   }
-
-  // Load labels from localStorage on mount
-  useEffect(() => {
-    const key = `trace_labels_${(seedAddress || "").toLowerCase()}`;
-    const stored = localStorage.getItem(key);
-    if (stored) {
-      try {
-        setLabels(JSON.parse(stored));
-      } catch (e) {
-        console.error("Failed to load labels:", e);
-      }
-    }
-  }, [seedAddress]);
-
-  // Save labels to localStorage whenever they change
-  useEffect(() => {
-    const key = `trace_labels_${(seedAddress || "").toLowerCase()}`;
-    localStorage.setItem(key, JSON.stringify(labels));
-    console.log("[TraceGraph] Labels state:", labels);
-  }, [labels, seedAddress]);
 
   function buildGraph(svgEl, width, height) {
     if (!svgEl || !edges || edges.length === 0) return () => {};
@@ -854,211 +1002,6 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   }, [expanded]);
 
   // Draggable label component using react-rnd — Chainalysis/TRM Labs style
-  const CustomLabel = ({ id, label }) => {
-    const [text, setText] = useState(label.text || "");
-    const [prevText, setPrevText] = useState(label.text || "");
-    const inputRef = useRef(null);
-
-    // Sync text when label changes
-    useEffect(() => {
-      setText(label.text || "");
-      setPrevText(label.text || "");
-    }, [label.text]);
-
-    // Focus and select input when entering edit mode
-    useEffect(() => {
-      console.log(`[CustomLabel ${id}] useEffect focus: isEditing=${label.isEditing}, inputRef.current=${!!inputRef.current}`);
-      if (label.isEditing && inputRef.current) {
-        setTimeout(() => {
-          console.log(`[CustomLabel ${id}] Focusing input...`);
-          inputRef.current?.focus();
-          inputRef.current?.select();
-          console.log(`[CustomLabel ${id}] Input focused. activeElement:`, document.activeElement === inputRef.current);
-        }, 0);
-      }
-    }, [label.isEditing, id]);
-
-    const save = () => {
-      setPrevText(text);
-      setLabels(prev => ({
-        ...prev,
-        [id]: { ...prev[id], text, isEditing: false }
-      }));
-    };
-
-    const cancel = () => {
-      setText(prevText);
-      setLabels(prev => ({
-        ...prev,
-        [id]: { ...prev[id], isEditing: false }
-      }));
-    };
-
-    const handleDragStop = (e, d) => {
-      setLabels(prev => ({
-        ...prev,
-        [id]: { ...prev[id], x: d.x, y: d.y }
-      }));
-    };
-
-    const handleDelete = (e) => {
-      console.log(`[CustomLabel ${id}] DELETE button clicked`);
-      e.stopPropagation();
-      setLabels(prev => {
-        const newLabels = { ...prev };
-        delete newLabels[id];
-        console.log(`[CustomLabel ${id}] Deleted label, remaining labels:`, Object.keys(newLabels));
-        return newLabels;
-      });
-    };
-
-    const handleEditClick = (e) => {
-      console.log(`[CustomLabel ${id}] EDIT clicked, isEditing=${label.isEditing}`);
-      e.stopPropagation();
-      setPrevText(text);
-      setLabels(prev => ({
-        ...prev,
-        [id]: { ...prev[id], isEditing: true }
-      }));
-    };
-
-    const handleKeyDown = (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        save();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        cancel();
-      }
-    };
-
-    const handleBlur = () => {
-      save();
-    };
-
-    return (
-      <Rnd
-        default={{ x: label.x, y: label.y }}
-        bounds="parent"
-        onDragStop={handleDragStop}
-        disableDragging={label.isEditing}
-        enableResizing={false}
-        style={{ zIndex: 1000 }}
-      >
-        <div
-          className="graph-label-box"
-          style={{
-            position: "relative",
-            background: label.isEditing ? "rgba(15,23,42,0.95)" : "rgba(15,23,42,0.80)",
-            border: label.isEditing ? "1px solid #3B82F6" : "1px solid rgba(51,65,85,0.8)",
-            boxShadow: label.isEditing ? "0 0 0 2px rgba(59,130,246,0.25)" : "none",
-            borderRadius: "3px",
-            borderLeft: "2px solid #3B82F6",
-            padding: "4px 20px 4px 8px",
-            cursor: label.isEditing ? "text" : "move",
-            minWidth: "80px",
-            userSelect: "none",
-            display: "inline-block",
-            whiteSpace: "nowrap",
-            transition: "border-color 0.15s, box-shadow 0.15s, background 0.15s"
-          }}
-        >
-          {label.isEditing ? (
-            <div style={{ position: "relative", display: "inline-block", minWidth: "60px" }}>
-              {/* Hidden mirror span that drives input width */}
-              <span
-                style={{
-                  font: "11px monospace",
-                  visibility: "hidden",
-                  whiteSpace: "pre",
-                  position: "absolute",
-                  padding: "0 2px"
-                }}
-              >
-                {text || " "}
-              </span>
-              {/* Input matches mirror width */}
-              <input
-                ref={inputRef}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                onKeyDown={handleKeyDown}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => e.stopPropagation()}
-                onPointerDown={(e) => e.stopPropagation()}
-                placeholder="Type note — Enter to save"
-                style={{
-                  background: "transparent",
-                  border: "none",
-                  outline: "none",
-                  color: "#E2E8F0",
-                  font: "11px monospace",
-                  width: "100%",
-                  cursor: "text",
-                  userSelect: "text",
-                  padding: "0 2px"
-                }}
-                placeholder="Label"
-              />
-            </div>
-          ) : (
-            <span
-              onMouseDown={(e) => {
-                console.log(`[CustomLabel ${id}] SPAN mouseDown - triggering edit mode`);
-                e.preventDefault();
-                e.stopPropagation();
-                setPrevText(text);
-                setLabels(prev => ({
-                  ...prev,
-                  [id]: { ...prev[id], isEditing: true }
-                }));
-              }}
-              style={{
-                color: "#94A3B8",
-                fontSize: "11px",
-                fontFamily: "monospace",
-                display: "inline-block",
-                cursor: "text",
-                whiteSpace: "nowrap",
-                userSelect: "none"
-              }}
-            >
-              {text || "Label"}
-            </span>
-          )}
-
-          {/* Delete button — hidden by default, visible on hover */}
-          {!label.isEditing && (
-            <button
-              onMouseDown={(e) => {
-                console.log(`[CustomLabel ${id}] DELETE button mouseDown`);
-                e.preventDefault();
-                e.stopPropagation();
-                handleDelete(e);
-              }}
-              className="label-delete-btn"
-              style={{
-                position: "absolute",
-                top: "2px",
-                right: "4px",
-                background: "none",
-                border: "none",
-                color: "#64748B",
-                cursor: "pointer",
-                fontSize: "12px",
-                lineHeight: 1,
-                padding: 0,
-                opacity: 0,
-                transition: "opacity 0.15s, color 0.15s"
-              }}
-            >
-              ×
-            </button>
-          )}
-        </div>
-      </Rnd>
-    );
-  };
 
   // ── Category filter overlay (bottom-left of graph canvas) ─────────
   const FilterBar = () => (
@@ -1249,7 +1192,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               <button
                 onClick={() => {
                   const newId = `label_${labelIdRef.current++}`;
-                  setLabels(prev => ({
+                  _setLabels(prev => ({
                     ...prev,
                     [newId]: { x: 400, y: 250, text: "", isEditing: true }
                   }));
@@ -1274,11 +1217,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               ref={svgExpandRef}
               style={{ width: "100%", height: "100%", display: "block", position: "absolute", top: 0, left: 0 }}
             />
-            {Object.entries(labels).map(([labelId, label]) => (
+            {Object.entries(_labels).map(([labelId, label]) => (
               <CustomLabel
                 key={labelId}
                 id={labelId}
                 label={label}
+                setLabels={_setLabels}
               />
             ))}
             <FilterBar />
@@ -1295,7 +1239,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             <button
               onClick={() => {
                 const newId = `label_${labelIdRef.current++}`;
-                setLabels(prev => ({
+                _setLabels(prev => ({
                   ...prev,
                   [newId]: { x: 400, y: 250, text: "", isEditing: true }
                 }));
@@ -1325,11 +1269,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           style={{ width: "100%", height: 500, position: "relative" }}
         >
           <svg ref={svgRef} style={{ width: "100%", height: "100%", display: "block" }} />
-          {Object.entries(labels).map(([labelId, label]) => (
+          {Object.entries(_labels).map(([labelId, label]) => (
             <CustomLabel
               key={labelId}
               id={labelId}
               label={label}
+              setLabels={_setLabels}
             />
           ))}
           {edges && edges.length > 0 && <FilterBar />}

@@ -89,6 +89,25 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   useEffect(() => { traceNodesRef.current = traceNodes; }, [traceNodes]);
   useEffect(() => { graphSeedRef.current = graphSeed; }, [graphSeed]);
 
+  // NEW: Prompt16 — canvas annotation labels lifted here so they survive
+  // TraceGraph re-renders (which reset any state defined inside TraceGraph).
+  const [labels, setLabels] = useState(() => {
+    const seed = (job?.address ?? "").toLowerCase();
+    if (!seed) return {};
+    try { return JSON.parse(localStorage.getItem(`trace_labels_${seed}`) || "{}"); } catch { return {}; }
+  });
+  const labelsKeyRef = useRef(`trace_labels_${(job?.address ?? "").toLowerCase()}`);
+  // NEW: Prompt16 — prevent double graph-fetch (handleDone + useEffect both fire on done)
+  const fetchedRef = useRef(false);
+
+  // NEW: Prompt16 — persist labels to localStorage whenever they change
+  useEffect(() => {
+    const key = `trace_labels_${(graphSeed || address.trim()).toLowerCase()}`;
+    labelsKeyRef.current = key;
+    if (key === "trace_labels_") return; // no seed yet
+    try { localStorage.setItem(key, JSON.stringify(labels)); } catch {}
+  }, [labels, graphSeed, address]);
+
   // NEW: Restore trace from localStorage on mount
   useEffect(() => {
     const saved = localStorage.getItem('blockchain_last_trace');
@@ -110,6 +129,14 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
         setView("graph");
         setGraphSeed(state.address || "");
         setRestoredFrom({ address: state.address, completedAt: state.completedAt });
+        // NEW: Prompt16 — restore canvas labels from address-keyed localStorage slot
+        const seed = (state.address || "").toLowerCase();
+        if (seed) {
+          try {
+            const stored = localStorage.getItem(`trace_labels_${seed}`);
+            if (stored) setLabels(JSON.parse(stored));
+          } catch {}
+        }
       } catch (e) {
         console.error("[TraceTab] Failed to restore trace from localStorage:", e);
         localStorage.removeItem('blockchain_last_trace');
@@ -136,6 +163,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       setEdges([]);
       setTraceNodes([]);
       setGraphSeed(addr);
+      setLabels({}); // NEW: Prompt16 — reset canvas labels for new trace
     }
 
     setError(null);
@@ -144,6 +172,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     setStreamDone(false);
     setLogLines([]);
     setView("graph");
+    fetchedRef.current = false; // NEW: Prompt16 — reset double-fetch guard
     onJobStart?.(null);
 
     try {
@@ -206,6 +235,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
 
             // Only accept result if it has edges; retry if empty
             if (d.edges && d.edges.length > 0) {
+              fetchedRef.current = true; // NEW: Prompt16 — block duplicate fetch from useEffect
               // ENHANCEMENT 1: merge mode appends new hops to the existing
               // graph (dedup by edge identity / node id) instead of replacing
               const merge = mergeRef.current;
@@ -264,7 +294,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   }
 
   useEffect(() => {
-    if (streamDone && jobId && edges.length === 0) {
+    if (streamDone && jobId && edges.length === 0 && !fetchedRef.current) { // NEW: Prompt16 — skip if handleDone already fetched
       setEdgesLoading(true);
       // FIX 2: Retry with exponential backoff if edges still empty after initial fetch
       const fetchWithRetry = async (maxRetries = 5) => {
@@ -633,6 +663,8 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                     direction={direction}
                     onNodeClick={(addr) => onInvestigate?.(addr)}
                     onTrace={handleTraceFrom}
+                    labels={labels}
+                    setLabels={setLabels}
                   />
         )}
 
