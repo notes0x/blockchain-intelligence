@@ -59,6 +59,8 @@ Usage
     python chain_monitor.py --fan-in-threshold 3        # lower bar (more sensitive)
     python chain_monitor.py --fan-in-window 30          # 30-min window
     python chain_monitor.py --fan-in-min-eth 0.05       # ignore dust
+    python chain_monitor.py --velocity-min-eth 0.05     # Step 1: ignore sub-0.05 ETH txs
+    python chain_monitor.py --velocity-min-eth 0        # Step 1: alert on all txs (disable filter)
     python chain_monitor.py --add-address 0xDEAD... --add-label "New Target"
     python chain_monitor.py --catchup-blocks 200
     python chain_monitor.py --poll                      # HTTP polling fallback
@@ -1152,12 +1154,17 @@ class KnownAddressMonitor(BaseDetector):
         watch_categories: set      = None,
         extra_watchlist:  dict     = None,
         enricher:         LabelEnricher = None,
+        min_eth_value:    float    = 0.0,
     ):
         self.watch_categories = watch_categories or DEFAULT_WATCH_CATEGORIES
         self._watchdict       = self._build_watchdict(extra_watchlist)
         self._watchset        = frozenset(self._watchdict.keys())
         self._enricher        = enricher or LabelEnricher()
         self._seen_txhashes   = deque(maxlen=10_000)
+        self._min_eth_value   = min_eth_value
+        if min_eth_value > 0:
+            print(f"  [Step 1] Noise filter active: suppressing alerts below {min_eth_value} ETH")
+            print(f"           (watchlist addresses exempt — always alert)")
 
     def _build_watchdict(self, extra):
         wdict = {
@@ -1275,6 +1282,13 @@ class KnownAddressMonitor(BaseDetector):
 
             self._seen_txhashes.append(tx_hash)
             info = self._watchdict[matched_addr]
+
+            # Velocity noise filter — suppress sub-threshold ETH alerts.
+            # Watchlist addresses (_from_watchlist=True) are always exempt:
+            # the whole point of the watchlist is elevated sensitivity.
+            if self._min_eth_value > 0 and not info.get("_from_watchlist"):
+                if tx.get("value_eth", 0.0) < self._min_eth_value:
+                    continue
 
             alerts.append({
                 "timestamp_utc":        ts_str,
@@ -3790,6 +3804,7 @@ def main():
         watch_categories=set(args.watch_categories),
         extra_watchlist=extra,
         enricher=enricher,
+        min_eth_value=args.velocity_min_eth,
     ) if 1 in args.steps else None
 
     step2 = FanInDetector(
