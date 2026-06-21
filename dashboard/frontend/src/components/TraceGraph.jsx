@@ -109,7 +109,7 @@ function CollapseIcon() {
 // NEW: Prompt16 — moved to module level so React treats it as a stable component
 // type. When defined inside TraceGraph it was re-created on every render, causing
 // unmount/remount and resetting the local `text` state.
-function CustomLabel({ id, label, setLabels }) {
+function CustomLabel({ id, label, setLabels, zoomScale = 1 }) {
   const [text, setText] = useState(label.text || "");
   const [prevText, setPrevText] = useState(label.text || "");
   const inputRef = useRef(null);
@@ -179,10 +179,11 @@ function CustomLabel({ id, label, setLabels }) {
   return (
     <Rnd
       default={{ x: label.x, y: label.y }}
-      bounds="parent"
+      bounds={false}
       onDragStop={handleDragStop}
       disableDragging={label.isEditing}
       enableResizing={false}
+      scale={zoomScale}
       style={{ zIndex: 1000 }}
     >
       <div
@@ -303,6 +304,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   const containerExpandRef = useRef(null);
   const [expanded, setExpanded] = useState(false);
   const labelIdRef = useRef(0);
+  // D3 zoom transform — synced to HTML overlay so notes move with the graph
+  const [zoomK, setZoomK]   = useState(1);
+  const [zoomXY, setZoomXY] = useState({ x: 0, y: 0 });
+  const overlayRef = useRef(null); // direct DOM ref for transform (no re-render on tick)
 
   // ── Context menu + category filters + analyst marks ──────────────
   const [contextMenu, setContextMenu] = useState({ visible: false, x: 0, y: 0, nodeId: null, nodeLabel: null });
@@ -434,8 +439,13 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   function addLabelAtMenu() {
     const container = (expanded ? containerExpandRef : containerRef).current;
     const rect = container?.getBoundingClientRect();
-    const x = rect ? Math.max(0, contextMenu.x - rect.left) : 100;
-    const y = rect ? Math.max(0, contextMenu.y - rect.top) : 100;
+    // Screen coords of the right-click position relative to container
+    const screenX = rect ? Math.max(0, contextMenu.x - rect.left) : 100;
+    const screenY = rect ? Math.max(0, contextMenu.y - rect.top)  : 100;
+    // Convert from screen space to graph space (inverse of D3 transform)
+    const k = zoomK || 1;
+    const x = (screenX - zoomXY.x) / k;
+    const y = (screenY - zoomXY.y) / k;
     const newId = `label_${labelIdRef.current++}`;
     _setLabels((prev) => ({ ...prev, [newId]: { x, y, text: "", isEditing: true } }));
   }
@@ -548,7 +558,23 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     svg.call(
       d3.zoom()
         .scaleExtent([0.2, 5])
-        .on("zoom", (event) => g.attr("transform", event.transform))
+        .on("zoom", (event) => {
+          // Update SVG graph (D3 direct DOM — no React re-render)
+          g.attr("transform", event.transform);
+          // Sync HTML overlay via direct DOM ref (also no re-render on tick)
+          const { k, x, y } = event.transform;
+          if (overlayRef.current) {
+            overlayRef.current.style.transform =
+              `translate(${x}px, ${y}px) scale(${k})`;
+          }
+        })
+        .on("end", (event) => {
+          // Update React state on zoom end (once per gesture) so Rnd's
+          // scale prop and new-note positioning stay accurate
+          const { k, x, y } = event.transform;
+          setZoomK(k);
+          setZoomXY({ x, y });
+        })
     );
 
     // Right-click on empty canvas: suppress browser menu, close ours.
@@ -1217,14 +1243,30 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               ref={svgExpandRef}
               style={{ width: "100%", height: "100%", display: "block", position: "absolute", top: 0, left: 0 }}
             />
-            {Object.entries(_labels).map(([labelId, label]) => (
-              <CustomLabel
-                key={labelId}
-                id={labelId}
-                label={label}
-                setLabels={_setLabels}
-              />
-            ))}
+            {/* HTML overlay — same transform sync as normal view */}
+            <div
+              style={{
+                position:        "absolute",
+                top:             0,
+                left:            0,
+                width:           0,
+                height:          0,
+                transformOrigin: "0 0",
+                transform:       `translate(${zoomXY.x}px, ${zoomXY.y}px) scale(${zoomK})`,
+                pointerEvents:   "none",
+              }}
+            >
+              {Object.entries(_labels).map(([labelId, label]) => (
+                <div key={labelId} style={{ pointerEvents: "auto" }}>
+                  <CustomLabel
+                    id={labelId}
+                    label={label}
+                    setLabels={_setLabels}
+                    zoomScale={zoomK}
+                  />
+                </div>
+              ))}
+            </div>
             <FilterBar />
           </div>
         </div>
@@ -1269,14 +1311,31 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           style={{ width: "100%", height: 500, position: "relative" }}
         >
           <svg ref={svgRef} style={{ width: "100%", height: "100%", display: "block" }} />
-          {Object.entries(_labels).map(([labelId, label]) => (
-            <CustomLabel
-              key={labelId}
-              id={labelId}
-              label={label}
-              setLabels={_setLabels}
-            />
-          ))}
+          {/* HTML overlay — transform kept in sync with D3 zoom via overlayRef */}
+          <div
+            ref={overlayRef}
+            style={{
+              position:        "absolute",
+              top:             0,
+              left:            0,
+              width:           0,
+              height:          0,
+              transformOrigin: "0 0",
+              transform:       `translate(${zoomXY.x}px, ${zoomXY.y}px) scale(${zoomK})`,
+              pointerEvents:   "none",
+            }}
+          >
+            {Object.entries(_labels).map(([labelId, label]) => (
+              <div key={labelId} style={{ pointerEvents: "auto" }}>
+                <CustomLabel
+                  id={labelId}
+                  label={label}
+                  setLabels={_setLabels}
+                  zoomScale={zoomK}
+                />
+              </div>
+            ))}
+          </div>
           {edges && edges.length > 0 && <FilterBar />}
         </div>
 
