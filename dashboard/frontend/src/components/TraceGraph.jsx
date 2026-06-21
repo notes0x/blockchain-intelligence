@@ -1350,6 +1350,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 function GraphLabelForm({ address, onClose }) {
   const [label, setLabel]       = useState("");
   const [category, setCategory] = useState("unknown");
+  const [source, setSource]     = useState("investigator");
   const [saving, setSaving]     = useState(false);
   const [saved, setSaved]       = useState(false);
   const inputRef = useRef(null);
@@ -1367,6 +1368,7 @@ function GraphLabelForm({ address, onClose }) {
         if (d.category && GRAPH_LABEL_CATEGORIES.includes(d.category)) {
           setCategory(d.category);
         }
+        if (d.best_label_source) setSource(d.best_label_source);
       })
       .catch(() => {});
     setTimeout(() => inputRef.current?.focus(), 50);
@@ -1383,7 +1385,7 @@ function GraphLabelForm({ address, onClose }) {
           address,
           label:    label.trim(),
           category,
-          source:   "investigator",
+          source,
         }),
       });
       setSaved(true);
@@ -1393,6 +1395,15 @@ function GraphLabelForm({ address, onClose }) {
   }
 
   const CATEGORIES = GRAPH_LABEL_CATEGORIES;
+
+  const SOURCES = [
+    { value: "investigator", label: "investigator  — personally verified (highest)" },
+    { value: "etherscan",    label: "etherscan     — public tag" },
+    { value: "lookonchain",  label: "lookonchain   — attribution report" },
+    { value: "arkham",       label: "arkham        — entity mapping" },
+    { value: "dune",         label: "dune          — community label" },
+    { value: "inferred",     label: "inferred      — behavioural (lowest)" },
+  ];
 
   return (
     <div
@@ -1461,6 +1472,29 @@ function GraphLabelForm({ address, onClose }) {
       >
         {CATEGORIES.map(c => (
           <option key={c} value={c}>{c}</option>
+        ))}
+      </select>
+
+      <select
+        value={source}
+        onChange={e => setSource(e.target.value)}
+        style={{
+          width:        "100%",
+          background:   "#0D1117",
+          border:       "1px solid #2A3142",
+          color:        "#E2E8F0",
+          fontFamily:   "monospace",
+          fontSize:     "11px",
+          borderRadius: "3px",
+          padding:      "6px 10px",
+          outline:      "none",
+          boxSizing:    "border-box",
+          marginBottom: "14px",
+          cursor:       "pointer",
+        }}
+      >
+        {SOURCES.map(s => (
+          <option key={s.value} value={s.value}>{s.label}</option>
         ))}
       </select>
 
