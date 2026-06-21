@@ -67,6 +67,71 @@ python multi_hop_tracer.py 0xADDRESS backward 2 0.1 polygon
 
 ---
 
+## Label Management
+
+`entity_manager.py label` writes a label to **both** PostgreSQL (the
+`addresses` table) and `known_labels_supplement.json`, so the label is
+recognised by the pipeline *and* by `wallet_investigator.py` output.
+
+### Add a label (whales / institutions from Lookonchain)
+```bash
+python entity_manager.py label add \
+  --address 0xADDRESS \
+  --label "K3 Capital" \
+  --category whale \
+  --source lookonchain \
+  --confidence 0.80
+```
+
+### Add a label (with explicit chain)
+```bash
+python entity_manager.py label add \
+  --address 0xADDRESS \
+  --label "Entity Name" \
+  --category exchange \
+  --source investigator \
+  --confidence 0.95 \
+  --chain ethereum \
+  --is-cex
+```
+
+### List recently added investigator labels
+```bash
+python entity_manager.py label list
+```
+Shows last 20 addresses where best_label_source = 'investigator',
+ordered by created_at DESC.
+
+### Remove a label
+```bash
+python entity_manager.py label remove --address 0xADDRESS
+```
+Removes from known_labels_supplement.json only.
+The DB row is never deleted — sets needs_review = TRUE instead.
+Reports gracefully if address is not found in either location.
+
+### Get help on all label subcommands
+```bash
+python entity_manager.py label --help
+python entity_manager.py label add --help
+```
+
+### When to use CLI vs dashboard button
+
+| Situation | Use |
+|-----------|-----|
+| Exchange hot wallet, cold wallet, deposit funder | `entity_manager.py label add --is-cex` |
+| Whale or institution from Lookonchain | `entity_manager.py label add --source lookonchain` |
+| Quick label while reviewing signals in browser | Dashboard LABEL ADDRESS button |
+| Need both DB + wallet_investigator.py to recognise it | `entity_manager.py label add` (CLI only) |
+
+Note: The dashboard LABEL ADDRESS button writes to PostgreSQL only.
+`entity_manager.py label add` writes to both PostgreSQL AND
+known_labels_supplement.json. Use the CLI when you want
+wallet_investigator.py to display the label in its output.
+
+---
+
 ## Database — Useful Queries
 
 ### Check recently added manual labels
