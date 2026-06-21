@@ -1,3 +1,6 @@
+import os
+import json
+import tempfile
 import sys
 import logging
 import click
@@ -194,6 +197,49 @@ class EntityManager:
         sql = "SELECT * FROM entities WHERE name ILIKE %s"
         rows = db.fetch_all(sql, (f"%{query}%",))
         return [Entity(**row) for row in rows]
+
+# ── known_labels_supplement.json helpers ──  # NEW: LabelManager
+# The supplement file is the file-based half of the KNOWN_LABELS risk
+# dictionary loaded by wallet_investigator.py. It lives next to this module
+# at the project root. Writes must preserve every existing entry and land
+# atomically (temp file + os.replace) so a crash mid-write can never leave a
+# truncated dictionary that breaks the investigator's import-time load.
+
+SUPPLEMENT_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "known_labels_supplement.json",
+)
+
+
+def load_supplement() -> Dict[str, dict]:
+    """Load known_labels_supplement.json. Returns {} if the file is absent."""
+    if not os.path.exists(SUPPLEMENT_PATH):
+        return {}
+    with open(SUPPLEMENT_PATH) as f:
+        return json.load(f)
+
+
+def write_supplement(data: Dict[str, dict]) -> None:
+    """
+    Atomically write the supplement dict back to disk. Writes to a temp file
+    in the same directory then os.replace()s it into place, so readers never
+    observe a partially written file.
+    """
+    directory = os.path.dirname(SUPPLEMENT_PATH)
+    fd, tmp_path = tempfile.mkstemp(dir=directory, suffix=".json.tmp")
+    try:
+        # indent=2 with insertion order preserved (no sort_keys) matches the
+        # seed file's existing format, so existing entries stay byte-stable and
+        # the diff is limited to the entry being added/removed.
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp_path, SUPPLEMENT_PATH)
+    except Exception:
+        # Clean up the temp file on any failure; never leave debris behind.
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
+
 
 # ── Module-level importable functions ──
 # These can be called directly by pipeline code without subprocess.
@@ -626,6 +672,108 @@ def position_pnl(entity_id, token):
                f"({result.get('unrealized_pnl_pct', 0):.1f}%)")
     click.echo(f"First TX    : {result.get('first_tx_at', 'N/A')}")
     click.echo(f"Last TX     : {result.get('last_tx_at', 'N/A')}")
+
+@cli.group()  # NEW: LabelManager
+def label():
+    """Label operations — write to both the DB and known_labels_supplement.json."""
+    pass
+
+
+@label.command(name="add")  # NEW: LabelManager
+@click.option("--address", required=True, help="Wallet address (stored lowercase)")
+@click.option("--label", "label_text", required=True, help="Human-readable label")
+@click.option("--category", default="unknown",
+              help="Label category, e.g. exchange | mixer | high_risk (default: unknown)")
+@click.option("--source", default="investigator",
+              help="best_label_source (default: investigator)")
+@click.option("--confidence", default=0.95, type=float,
+              help="Confidence score 0-1 (default: 0.95)")
+@click.option("--chain", default="ethereum", help="Chain (default: ethereum)")
+@click.option("--is-cex", is_flag=True, default=False,
+              help="Mark as exchange-owned infrastructure (is_cex_wallet = TRUE)")
+def label_add(address, label_text, category, source, confidence, chain, is_cex):
+    """Add/update a label in BOTH the addresses table and the supplement JSON."""
+    address = address.lower()
+    # Exchange infrastructure gets a hot_wallet type; everything else stays
+    # 'unknown' unless a later enrichment pass refines it.
+    address_type = "hot_wallet" if is_cex else "unknown"
+
+    # 1) PostgreSQL addresses table — the safe ON CONFLICT DO UPDATE pattern
+    #    from database_reference_guide.md §3. last_active_at is bumped on
+    #    update so an existing row reflects this touch.
+    db.execute(
+        """INSERT INTO addresses (
+               address, chain, best_label, best_label_source,
+               address_type, confidence, is_cex_wallet, needs_review,
+               first_seen_at, last_active_at
+           )
+           VALUES (%s, %s, %s, %s, %s, %s, %s, FALSE, NOW(), NOW())
+           ON CONFLICT (address) DO UPDATE SET
+               best_label        = EXCLUDED.best_label,
+               best_label_source = EXCLUDED.best_label_source,
+               address_type      = EXCLUDED.address_type,
+               confidence        = EXCLUDED.confidence,
+               is_cex_wallet     = EXCLUDED.is_cex_wallet,
+               needs_review      = FALSE,
+               last_active_at    = NOW()""",
+        (address, chain, label_text, source, address_type, confidence, is_cex),
+    )
+
+    # 2) known_labels_supplement.json — add/update entry, preserve the rest,
+    #    write back atomically.
+    supplement = load_supplement()
+    supplement[address] = {"label": label_text, "category": category}
+    write_supplement(supplement)
+
+    click.echo(f"[DB]   {address[:6]}... → {label_text} ({source}, {confidence})")
+    click.echo(f"[JSON] known_labels_supplement.json → {len(supplement)} entries")
+
+
+@label.command(name="list")  # NEW: LabelManager
+def label_list():
+    """Show the 20 most recent investigator-sourced addresses."""
+    rows = db.fetch_all(
+        """SELECT address, best_label, confidence, created_at
+           FROM addresses
+           WHERE best_label_source = 'investigator'
+           ORDER BY created_at DESC
+           LIMIT 20"""
+    )
+    if not rows:
+        click.echo("No investigator-sourced addresses found.")
+        return
+    click.echo(tabulate(rows, headers="keys"))
+
+
+@label.command(name="remove")  # NEW: LabelManager
+@click.option("--address", required=True, help="Wallet address (stored lowercase)")
+def label_remove(address):
+    """
+    Remove a label from known_labels_supplement.json ONLY.
+
+    The DB row is never deleted — it is flagged needs_review = TRUE so the
+    address resurfaces in the review queue rather than silently vanishing.
+    """
+    address = address.lower()
+
+    supplement = load_supplement()
+    if address in supplement:
+        del supplement[address]
+        write_supplement(supplement)
+        click.echo(f"[JSON] removed {address[:6]}... → {len(supplement)} entries")
+    else:
+        click.echo(f"[JSON] {address[:6]}... not in supplement — nothing removed")
+
+    # Never DELETE from addresses — just re-queue it for review.
+    updated = db.execute(
+        "UPDATE addresses SET needs_review = TRUE WHERE address = %s",
+        (address,),
+    )
+    if updated:
+        click.echo(f"[DB]   {address[:6]}... → needs_review = TRUE")
+    else:
+        click.echo(f"[DB]   {address[:6]}... not in addresses table")
+
 
 if __name__ == "__main__":
     cli()
