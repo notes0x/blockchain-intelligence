@@ -250,7 +250,7 @@ function CustomLabel({ id, label, setLabels }) {
               }));
             }}
             style={{
-              color: "#94A3B8",
+              color: "#E2E8F0",
               fontSize: "11px",
               fontFamily: "monospace",
               display: "inline-block",
