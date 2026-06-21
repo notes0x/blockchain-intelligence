@@ -104,6 +104,9 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
         setTraceNodes(state.nodes || []);
         setLogLines(state.lines || []);
         setStreamDone(true);
+        setStreaming(false);   // prevent TraceTerminal reconnecting to old job
+        setJobId(null);        // prevent fetchWithRetry effect from re-firing
+        setEdgesLoading(false); // ensure graph renders immediately on restore
         setView("graph");
         setGraphSeed(state.address || "");
         setRestoredFrom({ address: state.address, completedAt: state.completedAt });
