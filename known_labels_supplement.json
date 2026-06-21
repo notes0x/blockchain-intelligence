@@ -27374,5 +27374,9 @@
   "0x3198af8d57cba0ba93a7f861432f148b37c3af98": {
     "label": "Scam: RHOC Token 9",
     "category": "scam"
+  },
+  "0xf89d7b9c864f589bbf53a82105107622b35eaa40": {
+    "label": "Bybit: Hot Wallet",
+    "category": "exchange"
   }
 }
