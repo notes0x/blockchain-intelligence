@@ -241,6 +241,27 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     };
   }, [contextMenu.visible]);
 
+  // Save active canvas note when clicking outside the note box
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      // If any label is in editing mode and click is outside a .graph-label-box
+      const clickedInsideLabel = e.target.closest?.(".graph-label-box");
+      if (!clickedInsideLabel) {
+        setLabels((prev) => {
+          const hasEditing = Object.values(prev).some((l) => l.isEditing);
+          if (!hasEditing) return prev;
+          const updated = {};
+          for (const [id, label] of Object.entries(prev)) {
+            updated[id] = label.isEditing ? { ...label, isEditing: false } : label;
+          }
+          return updated;
+        });
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
   // Add an annotation label (existing react-rnd feature) at the menu position
   function addLabelAtMenu() {
     const container = (expanded ? containerExpandRef : containerRef).current;
@@ -961,9 +982,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
                 ref={inputRef}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                onBlur={handleBlur}
                 onKeyDown={handleKeyDown}
                 onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                placeholder="Type note — Enter to save"
                 style={{
                   background: "transparent",
                   border: "none",
