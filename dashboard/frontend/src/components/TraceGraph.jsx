@@ -1164,9 +1164,35 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         ← Trace backward from here
       </MenuItem>
       <MenuItem onClick={async () => {
-        try { await navigator.clipboard.writeText(contextMenu.nodeId); } catch {}
-        setCopiedMenu(true);
-        setTimeout(closeMenu, 800);
+        const text = contextMenu.nodeId || "";
+        let success = false;
+        // Primary: Clipboard API (requires HTTPS or localhost)
+        try {
+          await navigator.clipboard.writeText(text);
+          success = true;
+        } catch {}
+        // Fallback: textarea execCommand (works on HTTP local network)
+        if (!success) {
+          try {
+            const el = document.createElement("textarea");
+            el.value = text;
+            el.style.position = "fixed";
+            el.style.opacity  = "0";
+            document.body.appendChild(el);
+            el.select();
+            document.execCommand("copy");
+            document.body.removeChild(el);
+            success = true;
+          } catch {}
+        }
+        if (success) {
+          setCopiedMenu(true);
+          setTimeout(closeMenu, 800);
+        } else {
+          // Last resort: prompt so the user can copy manually
+          window.prompt("Copy address (Ctrl+C / Cmd+C):", text);
+          closeMenu();
+        }
       }}>
         {copiedMenu ? "✓ Copied" : "📋 Copy address"}
       </MenuItem>
