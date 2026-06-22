@@ -551,15 +551,20 @@ class MultiHopTracer:
                 else:  # backward
                     sig = sig[sig["direction"] == "in"]
 
-                # NEW: EdgeWeightAggregation — sum weights across multiple
-                # transactions between the same address pair (do NOT overwrite)
+                # NEW: EdgeWeightAggregation + MultiTxEdges — sum weights and
+                # store each individual transaction for per-tx CSV output
                 for _, tx in sig.iterrows():
                     if tx["from"] and tx["to"]:
+                        tx_record = {
+                            "hash":       tx["hash"],
+                            "weight":     tx["value_eth"],
+                            "block":      tx["blockNumber"],
+                            "block_time": tx.get("timeStamp", ""),
+                        }
                         if G.has_edge(tx["from"], tx["to"]):
                             G[tx["from"]][tx["to"]]["weight"] += tx["value_eth"]
-                            G[tx["from"]][tx["to"]]["tx_count"] = (
-                                G[tx["from"]][tx["to"]].get("tx_count", 1) + 1
-                            )
+                            G[tx["from"]][tx["to"]]["tx_count"] += 1
+                            G[tx["from"]][tx["to"]]["transactions"].append(tx_record)
                         else:
                             G.add_edge(
                                 tx["from"], tx["to"],
@@ -567,6 +572,7 @@ class MultiHopTracer:
                                 tx_hash=tx["hash"],
                                 block=tx["blockNumber"],
                                 tx_count=1,
+                                transactions=[tx_record],
                             )
 
             # ── Add internal tx edges to graph ────────────────────
@@ -580,15 +586,21 @@ class MultiHopTracer:
                 else:  # backward
                     int_sig = int_sig[int_sig["direction"] == "in"]
 
-                # NEW: EdgeWeightAggregation — sum weights across multiple
-                # internal transactions between the same address pair
+                # NEW: EdgeWeightAggregation + MultiTxEdges — sum weights and
+                # store each individual internal tx for per-tx CSV output
                 for _, tx in int_sig.iterrows():
                     if tx["from"] and tx["to"]:
+                        tx_record = {
+                            "hash":       tx.get("hash", ""),
+                            "weight":     tx["value_eth"],
+                            "block":      0,
+                            "block_time": tx.get("timeStamp", ""),
+                            "internal":   True,
+                        }
                         if G.has_edge(tx["from"], tx["to"]):
                             G[tx["from"]][tx["to"]]["weight"] += tx["value_eth"]
-                            G[tx["from"]][tx["to"]]["tx_count"] = (
-                                G[tx["from"]][tx["to"]].get("tx_count", 1) + 1
-                            )
+                            G[tx["from"]][tx["to"]]["tx_count"] += 1
+                            G[tx["from"]][tx["to"]]["transactions"].append(tx_record)
                         else:
                             G.add_edge(
                                 tx["from"], tx["to"],
@@ -597,6 +609,7 @@ class MultiHopTracer:
                                 block=0,
                                 internal=True,
                                 tx_count=1,
+                                transactions=[tx_record],
                             )
 
             # ── Determine next addresses to queue ─────────────────
@@ -1595,14 +1608,39 @@ if __name__ == "__main__":
     out_dir = os.path.join(_SCRIPT_DIR, short)
     os.makedirs(out_dir, exist_ok=True)
 
-    edges = [
-        {"from": u, "to": v, "weight": d.get("weight", 0)}
-        for u, v, d in result["graph"].edges(data=True)
-    ]
-    if edges:
+    # Expand to one row per transaction so the frontend can draw
+    # individual edges between the same node pairs (like Breadcrumbs)
+    edge_rows = []
+    for u, v, d in result["graph"].edges(data=True):
+        transactions = d.get("transactions", [])
+        if transactions:
+            total = len(transactions)
+            for tx in transactions:
+                edge_rows.append({
+                    "from":          u,
+                    "to":            v,
+                    "weight":        tx["weight"],
+                    "tx_hash":       tx.get("hash", ""),
+                    "block_time":    tx.get("block_time", ""),
+                    "internal":      tx.get("internal", False),
+                    "tx_count_pair": total,
+                })
+        else:
+            # Fallback for edges without transaction list
+            edge_rows.append({
+                "from":          u,
+                "to":            v,
+                "weight":        d.get("weight", 0),
+                "tx_hash":       d.get("tx_hash", ""),
+                "block_time":    "",
+                "internal":      d.get("internal", False),
+                "tx_count_pair": 1,
+            })
+
+    if edge_rows:
         path = os.path.join(out_dir, f"trace_{short}_{direction}.csv")
-        pd.DataFrame(edges).to_csv(path, index=False)
-        print(f"[+] Edge list saved: {path}")
+        pd.DataFrame(edge_rows).to_csv(path, index=False)
+        print(f"[+] Edge list saved ({len(edge_rows)} rows): {path}")
     else:
         print("[!!] No edges to save — graph was empty")
 
