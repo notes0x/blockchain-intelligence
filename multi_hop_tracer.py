@@ -551,14 +551,23 @@ class MultiHopTracer:
                 else:  # backward
                     sig = sig[sig["direction"] == "in"]
 
+                # NEW: EdgeWeightAggregation — sum weights across multiple
+                # transactions between the same address pair (do NOT overwrite)
                 for _, tx in sig.iterrows():
                     if tx["from"] and tx["to"]:
-                        G.add_edge(
-                            tx["from"], tx["to"],
-                            weight=tx["value_eth"],
-                            tx_hash=tx["hash"],
-                            block=tx["blockNumber"],
-                        )
+                        if G.has_edge(tx["from"], tx["to"]):
+                            G[tx["from"]][tx["to"]]["weight"] += tx["value_eth"]
+                            G[tx["from"]][tx["to"]]["tx_count"] = (
+                                G[tx["from"]][tx["to"]].get("tx_count", 1) + 1
+                            )
+                        else:
+                            G.add_edge(
+                                tx["from"], tx["to"],
+                                weight=tx["value_eth"],
+                                tx_hash=tx["hash"],
+                                block=tx["blockNumber"],
+                                tx_count=1,
+                            )
 
             # ── Add internal tx edges to graph ────────────────────
             # Internal txs carry ETH moved by contracts — DeFi payouts,
@@ -571,15 +580,24 @@ class MultiHopTracer:
                 else:  # backward
                     int_sig = int_sig[int_sig["direction"] == "in"]
 
+                # NEW: EdgeWeightAggregation — sum weights across multiple
+                # internal transactions between the same address pair
                 for _, tx in int_sig.iterrows():
                     if tx["from"] and tx["to"]:
-                        G.add_edge(
-                            tx["from"], tx["to"],
-                            weight=tx["value_eth"],
-                            tx_hash=tx.get("hash", ""),
-                            block=0,
-                            internal=True,
-                        )
+                        if G.has_edge(tx["from"], tx["to"]):
+                            G[tx["from"]][tx["to"]]["weight"] += tx["value_eth"]
+                            G[tx["from"]][tx["to"]]["tx_count"] = (
+                                G[tx["from"]][tx["to"]].get("tx_count", 1) + 1
+                            )
+                        else:
+                            G.add_edge(
+                                tx["from"], tx["to"],
+                                weight=tx["value_eth"],
+                                tx_hash=tx.get("hash", ""),
+                                block=0,
+                                internal=True,
+                                tx_count=1,
+                            )
 
             # ── Determine next addresses to queue ─────────────────
             # Follow both normal and internal flows so contract-routed

@@ -1,0 +1,36 @@
+{
+  "projectId": "6de497d0-2eff-4d2c-8573-71ee8d84abca",
+  "pkg": "blockchain-intelligence-dashboard",
+  "globalName": "BlockchainUI",
+  "shape": "package",
+  "buildCmd": "node_modules/.bin/tailwindcss -i src/index.css -o .design-sync/compiled.css --minify",
+  "entry": "./.design-sync/ds-entry.jsx",
+  "cssEntry": ".design-sync/compiled.css",
+  "extraFonts": [".design-sync/fonts.css"],
+  "readmeHeader": ".design-sync/conventions.md",
+  "overrides": {
+    "ScoreCard": { "cardMode": "column" },
+    "AlertCard": { "cardMode": "column" },
+    "LabelModal": { "cardMode": "single", "primaryStory": "Dialog", "viewport": "560x780" }
+  },
+  "componentSrcMap": {
+    "TokenBadge": "src/components/TokenBadge.jsx",
+    "ScoreBadge": "src/components/ScoreBadge.jsx",
+    "ScoreCard": "src/components/ScoreCard.jsx",
+    "CopyAddress": "src/components/CopyAddress.jsx",
+    "AlertCard": "src/components/AlertCard.jsx",
+    "LabelButton": "src/components/LabelButton.jsx",
+    "LabelModal": "src/components/LabelModal.jsx",
+    "WatchButton": "src/components/WatchButton.jsx"
+  },
+  "dtsPropsFor": {
+    "TokenBadge": "/** Token ticker; USDC/USDT/ETH/WETH get color-coded styling. */\nsymbol?: string;",
+    "ScoreBadge": "/** Risk score 0-100; drives the color band and minibar fill. */\nscore?: number;\n/** Size variant. */\nsize?: \"sm\" | \"md\" | \"lg\";",
+    "ScoreCard": "/** Raw wallet_investigator.py report lines, parsed into sections. */\nlines?: string[];\n/** Originating job id. */\njobId?: string;\n/** Called with the computed priority (CRITICAL|HIGH|ELEVATED|REVIEW|LOW). */\nonPriority?: (priority: string) => void;",
+    "CopyAddress": "/** Full 0x… address; truncated to mono middle-dot form unless showFull. */\naddress?: string;\n/** Optional content rendered instead of the truncated address. */\nchildren?: React.ReactNode;\n/** Render the full address text (still copy-able). */\nshowFull?: boolean;",
+    "AlertCard": "/** Alert record (alert_type, matched_address, timestamp_utc, …). */\nalert: Record<string, any>;\n/** Open the matched address in the Investigate tab. */\nonInvestigate?: (address: string) => void;\n/** Open the label modal for an address. */\nonLabelAddress?: (address: string) => void;\n/** Count of duplicate alerts on the same address. */\naddressCount?: number;",
+    "LabelButton": "/** Address to label; renders nothing without it. */\naddress?: string;\n/** Required handler; renders nothing without it. */\nonLabelAddress?: (address: string) => void;\n/** Extra inline styles merged onto the button. */\nstyle?: React.CSSProperties;",
+    "LabelModal": "/** Pre-fills the address field. */\naddress?: string;\n/** Called with the saved label payload on success. */\nonSave?: (data: any) => void;\n/** Called when the modal is dismissed. */\nonClose?: () => void;",
+    "WatchButton": "/** Address to watch/unwatch. */\naddress?: string;\n/** Human label sent to the API on add. */\nlabel?: string;\n/** Investigator notes sent on add. */\nnotes?: string;\n/** Called after toggle with the new watched state. */\nonWatchChange?: (watched: boolean) => void;\n/** Button size variant. */\nsize?: \"sm\" | \"md\";"
+  }
+}
