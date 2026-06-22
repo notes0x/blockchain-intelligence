@@ -367,6 +367,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     s.labelRect.attr("display", nodeDisplay);
     s.badge?.attr("display", nodeDisplay);
     s.sanctText?.attr("display", nodeDisplay);
+    s.entityBadge?.attr("display", nodeDisplay);
     s.link.attr("display", linkDisplay);
     s.edgeLabel.attr("display", linkDisplay);
   }
@@ -448,6 +449,54 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const y = (screenY - zoomXY.y) / k;
     const newId = `label_${labelIdRef.current++}`;
     _setLabels((prev) => ({ ...prev, [newId]: { x, y, text: "", isEditing: true } }));
+  }
+
+  // NEW: bezierPath — quadratic bezier SVG path between two nodes.
+  // Clips endpoints to node boundaries so the arrowhead lands exactly
+  // at the node edge. Curve intensity scales with edge length.
+  function bezierPath(source, target, rScale) {
+    const rSrc = rScale(source.totalEth) + 2;
+    const rTgt = rScale(target.totalEth) + 2;
+    const dx = target.x - source.x;
+    const dy = target.y - source.y;
+    const len = Math.sqrt(dx * dx + dy * dy) || 1;
+    const x1 = source.x + (dx / len) * rSrc;
+    const y1 = source.y + (dy / len) * rSrc;
+    const x2 = target.x - (dx / len) * rTgt;
+    const y2 = target.y - (dy / len) * rTgt;
+    const midX      = (x1 + x2) / 2;
+    const midY      = (y1 + y2) / 2;
+    const edgeLen   = Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
+    const curvature = Math.min(edgeLen * 0.18, 50);
+    const nx = -(y2 - y1) / (edgeLen || 1) * curvature;
+    const ny =  (x2 - x1) / (edgeLen || 1) * curvature;
+    return `M ${x1} ${y1} Q ${midX + nx} ${midY + ny} ${x2} ${y2}`;
+  }
+
+  // NEW: bezierMidpoint — midpoint of the quadratic bezier at t=0.5.
+  // Used to position edge labels at the visual centre of the curve.
+  function bezierMidpoint(source, target, rScale) {
+    const rSrc = rScale(source.totalEth) + 2;
+    const rTgt = rScale(target.totalEth) + 2;
+    const dx = target.x - source.x;
+    const dy = target.y - source.y;
+    const len = Math.sqrt(dx * dx + dy * dy) || 1;
+    const x1 = source.x + (dx / len) * rSrc;
+    const y1 = source.y + (dy / len) * rSrc;
+    const x2 = target.x - (dx / len) * rTgt;
+    const y2 = target.y - (dy / len) * rTgt;
+    const midX      = (x1 + x2) / 2;
+    const midY      = (y1 + y2) / 2;
+    const edgeLen   = Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
+    const curvature = Math.min(edgeLen * 0.18, 50);
+    const nx = -(y2 - y1) / (edgeLen || 1) * curvature;
+    const ny =  (x2 - x1) / (edgeLen || 1) * curvature;
+    const cpX = midX + nx;
+    const cpY = midY + ny;
+    return {
+      x: 0.25 * x1 + 0.5 * cpX + 0.25 * x2,
+      y: 0.25 * y1 + 0.5 * cpY + 0.25 * y2,
+    };
   }
 
   function buildGraph(svgEl, width, height) {
@@ -603,10 +652,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const maxW = Math.max(...links.map((l) => l.weight), 1);
     const wScale = d3.scaleLinear().domain([0, maxW]).range([1, 5]);
 
-    const link = g.append("g").selectAll("line").data(links).join("line")
-      .attr("stroke", "#334155")
+    const link = g.append("g").selectAll("path").data(links).join("path")
+      .attr("fill",         "none")
+      .attr("stroke",       "#2D4A6B")
       .attr("stroke-width", (d) => wScale(d.weight))
-      .attr("marker-end", "url(#arrow)");
+      .attr("marker-end",   "url(#arrow)");
 
     // ENHANCEMENT 2: hover tooltip with full amount + tx hash (if present)
     link.append("title").text((d) => {
@@ -619,15 +669,46 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     // ENHANCEMENT 2: formatted edge amount labels with a dark halo so
     // they stay readable over edges (SVG text has no background fill)
     const edgeLabel = g.append("g").selectAll("text").data(links).join("text")
-      .attr("fill", "#64748B")
-      .attr("font-size", 10)
-      .attr("font-family", "monospace")
-      .attr("text-anchor", "middle")
-      .attr("stroke", "#0D0F17")
+      .attr("text-anchor",  "middle")
+      .attr("stroke",       "#060A14")
       .attr("stroke-width", 3)
-      .attr("paint-order", "stroke")
+      .attr("paint-order",  "stroke")
       .style("pointer-events", "none")
-      .text((d) => formatEdgeAmount(d.weight));
+      .each(function(d) {
+        const el  = d3.select(this);
+        const src = typeof d.source === "object" ? d.source.id : d.source;
+        const tgt = typeof d.target === "object" ? d.target.id : d.target;
+        const raw = edges.find((e) => e.from === src && e.to === tgt);
+
+        // Line 1: ETH amount + token
+        el.append("tspan")
+          .attr("x", 0).attr("dy", 0)
+          .attr("fill",        "#94A3B8")
+          .attr("font-size",   10)
+          .attr("font-family", "monospace")
+          .attr("font-weight", 500)
+          .text(formatEdgeAmount(d.weight, raw?.token || "ETH"));
+
+        // Line 2: date if block_time is present in edge data
+        if (raw?.block_time) {
+          const dt = new Date(
+            typeof raw.block_time === "number"
+              ? raw.block_time * 1000
+              : raw.block_time
+          );
+          const dateStr = dt.toLocaleDateString("en-GB", {
+            day:   "2-digit",
+            month: "short",
+            year:  "2-digit",
+          });
+          el.append("tspan")
+            .attr("x", 0).attr("dy", "1.3em")
+            .attr("fill",        "#4A5872")
+            .attr("font-size",   9)
+            .attr("font-family", "monospace")
+            .text(dateStr);
+        }
+      });
 
     let draggedNodeId = null;
     let lastAlpha = null;
@@ -635,46 +716,26 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     // Helper: update link positions and edge labels for a dragged node
     function updateConnectedEdges(draggedNode) {
       link.each(function(linkData) {
-        const src = linkData.source;
-        const tgt = linkData.target;
+        const src   = linkData.source;
+        const tgt   = linkData.target;
         const srcId = typeof src === "object" ? src.id : src;
         const tgtId = typeof tgt === "object" ? tgt.id : tgt;
-
         if (srcId === draggedNode.id || tgtId === draggedNode.id) {
           const sourceNode = typeof src === "object" ? src : graphNodes.find(n => n.id === srcId);
           const targetNode = typeof tgt === "object" ? tgt : graphNodes.find(n => n.id === tgtId);
-
-          // Compute clipped endpoints (same logic as tick handler)
-          const rSrc = rScale(sourceNode.totalEth) + 2;
-          const rTgt = rScale(targetNode.totalEth) + 2;
-          const dx = targetNode.x - sourceNode.x;
-          const dy = targetNode.y - sourceNode.y;
-          const len = Math.sqrt(dx * dx + dy * dy) || 1;
-
-          const x1 = sourceNode.x + (dx / len) * rSrc;
-          const y1 = sourceNode.y + (dy / len) * rSrc;
-          const x2 = targetNode.x - (dx / len) * rTgt;
-          const y2 = targetNode.y - (dy / len) * rTgt;
-
-          d3.select(this)
-            .attr("x1", x1)
-            .attr("y1", y1)
-            .attr("x2", x2)
-            .attr("y2", y2);
+          d3.select(this).attr("d", bezierPath(sourceNode, targetNode, rScale));
         }
       });
-
-      // Update edge weight labels
       edgeLabel.each(function(linkData) {
-        const src = linkData.source;
-        const tgt = linkData.target;
+        const src   = linkData.source;
+        const tgt   = linkData.target;
         const srcId = typeof src === "object" ? src.id : src;
         const tgtId = typeof tgt === "object" ? tgt.id : tgt;
-
         if (srcId === draggedNode.id || tgtId === draggedNode.id) {
-          d3.select(this)
-            .attr("x", (src.x + tgt.x) / 2)
-            .attr("y", (src.y + tgt.y) / 2);
+          const sourceNode = typeof src === "object" ? src : graphNodes.find(n => n.id === srcId);
+          const targetNode = typeof tgt === "object" ? tgt : graphNodes.find(n => n.id === tgtId);
+          const mid = bezierMidpoint(sourceNode, targetNode, rScale);
+          d3.select(this).attr("transform", `translate(${mid.x}, ${mid.y})`);
         }
       });
     }
@@ -759,6 +820,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             sanctText.filter(n => n.id === d.id)
               .attr("x", d.x)
               .attr("y", d.y + rScale(d.totalEth) + 22);
+            entityBadge.filter(n => n.id === d.id)
+              .attr("transform", `translate(${d.x + rScale(d.totalEth) * 0.7}, ${d.y - rScale(d.totalEth) * 0.7})`);
 
             // Log every 10th drag event to avoid spam
             if (!window.__dragCounter) window.__dragCounter = 0;
@@ -831,6 +894,64 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .style("pointer-events", "none")
       .text("SANCTIONED");
 
+    // NEW: entity abbreviation badges on labelled nodes
+    const ENTITY_ABBREVS = {
+      "binance":   "BN",
+      "coinbase":  "CB",
+      "bybit":     "BB",
+      "kraken":    "KR",
+      "okx":       "OK",
+      "kucoin":    "KC",
+      "huobi":     "HB",
+      "bitfinex":  "BF",
+      "gemini":    "GM",
+      "circle":    "CC",
+    };
+
+    function getAbbrev(label) {
+      if (!label) return null;
+      const lower = label.toLowerCase();
+      for (const [key, abbrev] of Object.entries(ENTITY_ABBREVS)) {
+        if (lower.includes(key)) return abbrev;
+      }
+      const word = label.trim().split(/\s+/)[0];
+      return word.length >= 2 ? word.slice(0, 2).toUpperCase() : null;
+    }
+
+    const entityBadge = g.append("g")
+      .selectAll("g")
+      .data(graphNodes.filter((d) => labelMap.get(d.id)))
+      .join("g")
+      .style("pointer-events", "none");
+
+    entityBadge.each(function(d) {
+      const abbrev = getAbbrev(labelMap.get(d.id) || "");
+      if (!abbrev) return;
+      const r    = rScale(d.totalEth);
+      const cat  = nodeTypeMap.get(d.id) || "unknown";
+      const col  = nodeColor(d.id, seedAddress, cat);
+      const bg   = cat === "cex"       ? "#1a3a6b"
+                 : cat === "defi"      ? "#2d1b5e"
+                 : cat === "high_risk" ? "#5e1a1a"
+                 : cat === "mixer"     ? "#5e1a1a"
+                 : "#1a2d3a";
+
+      d3.select(this).append("circle")
+        .attr("r",    9)
+        .attr("fill", bg)
+        .attr("stroke", col)
+        .attr("stroke-width", 1.5);
+
+      d3.select(this).append("text")
+        .attr("text-anchor", "middle")
+        .attr("dy", "0.35em")
+        .attr("fill",        col)
+        .attr("font-size",   7)
+        .attr("font-weight", 700)
+        .attr("font-family", "monospace")
+        .text(abbrev);
+    });
+
     // ENHANCEMENT 5: pulsing border on mixer nodes — alternate stroke color
     // (CSS animation can't reach individual SVG sim nodes cleanly)
     const mixerSel = node.filter((d) => nodeTypeMap.get(d.id) === "mixer");
@@ -900,35 +1021,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     // All position updates in one place so both the tick handler and the
     // seed whole-graph drag can repaint everything identically
     function redrawAll() {
-      // Clip line endpoints to node boundaries so arrowhead tip lands exactly at the node edge
-      link
-        .attr("x1", (d) => {
-          const r = rScale(d.source.totalEth) + 2;
-          const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
-          const len = Math.sqrt(dx * dx + dy * dy) || 1;
-          return d.source.x + (dx / len) * r;
-        })
-        .attr("y1", (d) => {
-          const r = rScale(d.source.totalEth) + 2;
-          const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
-          const len = Math.sqrt(dx * dx + dy * dy) || 1;
-          return d.source.y + (dy / len) * r;
-        })
-        .attr("x2", (d) => {
-          const r = rScale(d.target.totalEth) + 2;
-          const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
-          const len = Math.sqrt(dx * dx + dy * dy) || 1;
-          return d.target.x - (dx / len) * r;
-        })
-        .attr("y2", (d) => {
-          const r = rScale(d.target.totalEth) + 2;
-          const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
-          const len = Math.sqrt(dx * dx + dy * dy) || 1;
-          return d.target.y - (dy / len) * r;
-        });
-      edgeLabel
-        .attr("x", (d) => (d.source.x + d.target.x) / 2)
-        .attr("y", (d) => (d.source.y + d.target.y) / 2);
+      link.attr("d", (d) => bezierPath(d.source, d.target, rScale));
+      edgeLabel.attr("transform", (d) => {
+        const mid = bezierMidpoint(d.source, d.target, rScale);
+        return `translate(${mid.x}, ${mid.y})`;
+      });
       node.attr("cx", (d) => d.x).attr("cy", (d) => d.y);
       labelRect
         .attr("x", (d) => d.x - 35)
@@ -941,13 +1038,16 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       sanctText
         .attr("x", (d) => d.x)
         .attr("y", (d) => d.y + rScale(d.totalEth) + 22);
+      entityBadge.attr("transform", (d) =>
+        `translate(${d.x + rScale(d.totalEth) * 0.7}, ${d.y - rScale(d.totalEth) * 0.7})`
+      );
     }
 
     sim.on("tick", redrawAll);
 
     // Register selections so context-menu marks and category filters can
     // update the live graph without a rebuild
-    selRef.current = { node, link, label, labelRect, edgeLabel, badge, sanctText, nodeTypeMap, seed };
+    selRef.current = { node, link, label, labelRect, edgeLabel, badge, sanctText, entityBadge, nodeTypeMap, seed };
     applyCategoryFilters();
 
     return () => {
