@@ -453,8 +453,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
   // NEW: bezierPath — quadratic bezier SVG path between two nodes.
   // Clips endpoints to node boundaries so the arrowhead lands exactly
-  // at the node edge. Curve intensity scales with edge length.
-  function bezierPath(source, target, rScale) {
+  // at the node edge. curveOffset fans out multi-tx edges between same pair.
+  function bezierPath(source, target, rScale, curveOffset = 0) {
     const rSrc = rScale(source.totalEth) + 2;
     const rTgt = rScale(target.totalEth) + 2;
     const dx = target.x - source.x;
@@ -467,15 +467,17 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const midX      = (x1 + x2) / 2;
     const midY      = (y1 + y2) / 2;
     const edgeLen   = Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
-    const curvature = Math.min(edgeLen * 0.18, 50);
-    const nx = -(y2 - y1) / (edgeLen || 1) * curvature;
-    const ny =  (x2 - x1) / (edgeLen || 1) * curvature;
+    // Base curvature + per-edge offset to fan out multi-tx edges
+    const baseCurve   = Math.min(edgeLen * 0.18, 50);
+    const totalOffset = baseCurve + curveOffset;
+    const nx = -(y2 - y1) / (edgeLen || 1) * totalOffset;
+    const ny =  (x2 - x1) / (edgeLen || 1) * totalOffset;
     return `M ${x1} ${y1} Q ${midX + nx} ${midY + ny} ${x2} ${y2}`;
   }
 
   // NEW: bezierMidpoint — midpoint of the quadratic bezier at t=0.5.
   // Used to position edge labels at the visual centre of the curve.
-  function bezierMidpoint(source, target, rScale) {
+  function bezierMidpoint(source, target, rScale, curveOffset = 0) {
     const rSrc = rScale(source.totalEth) + 2;
     const rTgt = rScale(target.totalEth) + 2;
     const dx = target.x - source.x;
@@ -488,7 +490,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const midX      = (x1 + x2) / 2;
     const midY      = (y1 + y2) / 2;
     const edgeLen   = Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
-    const curvature = Math.min(edgeLen * 0.18, 50);
+    const baseCurve = Math.min(edgeLen * 0.18, 50);
+    const curvature = baseCurve + curveOffset;
     const nx = -(y2 - y1) / (edgeLen || 1) * curvature;
     const ny =  (x2 - x1) / (edgeLen || 1) * curvature;
     const cpX = midX + nx;
@@ -526,32 +529,63 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       if (!nodeMap.has(e.to))   nodeMap.set(e.to,   { id: e.to,   totalEth: 0 });
       nodeMap.get(e.from).totalEth += w;
       nodeMap.get(e.to).totalEth  += w;
-      links.push({ source: e.from, target: e.to, weight: w });
+      links.push({ source: e.from, target: e.to, weight: w,
+                   tx_hash: e.tx_hash || "", block_time: e.block_time || "" });
     }
+
+    // Assign curvature offsets to links that share the same (from, to) pair.
+    // Multiple transactions between the same addresses fan out visually.
+    const MULTI_TX_SPACING = 28;  // px between adjacent curves
+    const pairCount = new Map();
+    links.forEach(link => {
+      const key = `${link.source}|${link.target}`;
+      pairCount.set(key, (pairCount.get(key) || 0) + 1);
+    });
+    const pairIndex = new Map();
+    links.forEach(link => {
+      const key   = `${link.source}|${link.target}`;
+      const total = pairCount.get(key);
+      const idx   = pairIndex.get(key) || 0;
+      pairIndex.set(key, idx + 1);
+      // Distribute offsets symmetrically: single edge offset=0, pairs fan ±14px, etc.
+      link.curveOffset = total > 1
+        ? (idx - (total - 1) / 2) * MULTI_TX_SPACING
+        : 0;
+    });
 
     const graphNodes = Array.from(nodeMap.values());
     const maxEth = Math.max(...graphNodes.map((n) => n.totalEth), 1);
     const rScale = d3.scaleSqrt().domain([0, maxEth]).range([6, 28]);
 
-    // NEW: Restore node positions from localStorage if available
-    const saved = localStorage.getItem('blockchain_last_trace');
-    if (saved) {
+    // Restore node positions from seed-relative offsets.
+    // Seed centre in THIS canvas = width/2, height/2 (it gets pinned below).
+    // All other nodes offset from that centre — works in any canvas size.
+    const savedTrace = localStorage.getItem('blockchain_last_trace');
+    if (savedTrace) {
       try {
-        const state = JSON.parse(saved);
+        const state = JSON.parse(savedTrace);
         if (state.nodes) {
+          const centreX = width  / 2;
+          const centreY = height / 2;
           state.nodes.forEach(savedNode => {
             const node = graphNodes.find(n => n.id === savedNode.id);
-            if (node && savedNode.x !== undefined && savedNode.y !== undefined) {
-              node.x = savedNode.x;
-              node.y = savedNode.y;
+            if (!node) return;
+            if (savedNode.rdx !== undefined && savedNode.rdy !== undefined) {
+              // New format: seed-relative offsets
+              node.x  = centreX + savedNode.rdx;
+              node.y  = centreY + savedNode.rdy;
+              node.fx = node.x;
+              node.fy = node.y;
+            } else if (savedNode.x !== undefined && savedNode.y !== undefined) {
+              // Legacy format: absolute coords — use as-is for backwards compat
+              node.x  = savedNode.x;
+              node.y  = savedNode.y;
               node.fx = savedNode.x;
               node.fy = savedNode.y;
             }
           });
         }
-      } catch (e) {
-        console.error("[TraceGraph] Failed to restore node positions:", e);
-      }
+      } catch (e) { /* silent */ }
     }
 
     // FIX 3: Pin seed node to exact center before simulation starts —
@@ -656,14 +690,19 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .attr("fill",         "none")
       .attr("stroke",       "#2D4A6B")
       .attr("stroke-width", (d) => wScale(d.weight))
+      .attr("stroke-opacity", (d) => {
+        const srcId = typeof d.source === "string" ? d.source : d.source?.id;
+        const tgtId = typeof d.target === "string" ? d.target : d.target?.id;
+        const total = pairCount.get(`${srcId}|${tgtId}`) || 1;
+        return total > 1 ? 0.7 : 1.0;
+      })
       .attr("marker-end",   "url(#arrow)");
 
-    // ENHANCEMENT 2: hover tooltip with full amount + tx hash (if present)
+    // ENHANCEMENT 2: hover tooltip — use per-link tx_hash stored on datum
+    // (edges.find() would match the wrong row when multiple txs share the same pair)
     link.append("title").text((d) => {
-      const e = edges.find((x) => x.from === (typeof d.source === "object" ? d.source.id : d.source)
-                              && x.to === (typeof d.target === "object" ? d.target.id : d.target));
-      const tx = e?.tx_hash ? `\n${e.tx_hash}` : "";
-      return `${d.weight} ${e?.token || "ETH"}${tx}`;
+      const tx = d.tx_hash ? `\n${d.tx_hash}` : "";
+      return `${d.weight} ETH${tx}`;
     });
 
     // ENHANCEMENT 2: formatted edge amount labels with a dark halo so
@@ -675,26 +714,23 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .attr("paint-order",  "stroke")
       .style("pointer-events", "none")
       .each(function(d) {
-        const el  = d3.select(this);
-        const src = typeof d.source === "object" ? d.source.id : d.source;
-        const tgt = typeof d.target === "object" ? d.target.id : d.target;
-        const raw = edges.find((e) => e.from === src && e.to === tgt);
+        const el = d3.select(this);
 
-        // Line 1: ETH amount + token
+        // Line 1: ETH amount
         el.append("tspan")
           .attr("x", 0).attr("dy", 0)
           .attr("fill",        "#94A3B8")
           .attr("font-size",   10)
           .attr("font-family", "monospace")
           .attr("font-weight", 500)
-          .text(formatEdgeAmount(d.weight, raw?.token || "ETH"));
+          .text(formatEdgeAmount(d.weight, "ETH"));
 
-        // Line 2: date if block_time is present in edge data
-        if (raw?.block_time) {
+        // Line 2: date from per-link block_time (avoids ambiguous edges.find())
+        if (d.block_time) {
           const dt = new Date(
-            typeof raw.block_time === "number"
-              ? raw.block_time * 1000
-              : raw.block_time
+            typeof d.block_time === "number"
+              ? d.block_time * 1000
+              : d.block_time
           );
           const dateStr = dt.toLocaleDateString("en-GB", {
             day:   "2-digit",
@@ -723,7 +759,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         if (srcId === draggedNode.id || tgtId === draggedNode.id) {
           const sourceNode = typeof src === "object" ? src : graphNodes.find(n => n.id === srcId);
           const targetNode = typeof tgt === "object" ? tgt : graphNodes.find(n => n.id === tgtId);
-          d3.select(this).attr("d", bezierPath(sourceNode, targetNode, rScale));
+          d3.select(this).attr("d", bezierPath(sourceNode, targetNode, rScale, linkData.curveOffset || 0));
         }
       });
       edgeLabel.each(function(linkData) {
@@ -734,7 +770,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         if (srcId === draggedNode.id || tgtId === draggedNode.id) {
           const sourceNode = typeof src === "object" ? src : graphNodes.find(n => n.id === srcId);
           const targetNode = typeof tgt === "object" ? tgt : graphNodes.find(n => n.id === tgtId);
-          const mid = bezierMidpoint(sourceNode, targetNode, rScale);
+          const mid = bezierMidpoint(sourceNode, targetNode, rScale, linkData.curveOffset || 0);
           d3.select(this).attr("transform", `translate(${mid.x}, ${mid.y})`);
         }
       });
@@ -836,23 +872,30 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               // Restart simulation with low energy to settle surrounding nodes gently
               sim.alphaTarget(0.1).restart();
             }
-            // NEW: Save updated node positions to localStorage
+            // Save positions as seed-relative offsets so they restore
+            // correctly in both normal (500px) and expanded (fullscreen) views
             const saved = localStorage.getItem('blockchain_last_trace');
             if (saved) {
               try {
                 const state = JSON.parse(saved);
                 if (!state.nodes) state.nodes = [];
+                // Seed is always at canvas centre — use it as the reference origin
+                const seedPos = graphNodes.find(n => n.id.toLowerCase() === seed);
+                const originX = seedPos ? seedPos.x : width / 2;
+                const originY = seedPos ? seedPos.y : height / 2;
                 const existingNode = state.nodes.find(n => n.id === d.id);
+                const entry = {
+                  id:  d.id,
+                  rdx: d.x - originX,   // offset from seed
+                  rdy: d.y - originY,
+                };
                 if (existingNode) {
-                  existingNode.x = d.x;
-                  existingNode.y = d.y;
+                  Object.assign(existingNode, entry);
                 } else {
-                  state.nodes.push({ id: d.id, x: d.x, y: d.y });
+                  state.nodes.push(entry);
                 }
                 localStorage.setItem('blockchain_last_trace', JSON.stringify(state));
-              } catch (e) {
-                console.error("[TraceGraph] Failed to save node positions:", e);
-              }
+              } catch (e) { /* silent */ }
             }
             draggedNodeId = null;
           })
@@ -1021,9 +1064,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     // All position updates in one place so both the tick handler and the
     // seed whole-graph drag can repaint everything identically
     function redrawAll() {
-      link.attr("d", (d) => bezierPath(d.source, d.target, rScale));
+      link.attr("d", (d) => bezierPath(d.source, d.target, rScale, d.curveOffset || 0));
       edgeLabel.attr("transform", (d) => {
-        const mid = bezierMidpoint(d.source, d.target, rScale);
+        const mid = bezierMidpoint(d.source, d.target, rScale, d.curveOffset || 0);
         return `translate(${mid.x}, ${mid.y})`;
       });
       node.attr("cx", (d) => d.x).attr("cy", (d) => d.y);
