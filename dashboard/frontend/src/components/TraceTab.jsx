@@ -101,6 +101,13 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   useEffect(() => { traceNodesRef.current = traceNodes; }, [traceNodes]);
   useEffect(() => { graphSeedRef.current = graphSeed; }, [graphSeed]);
 
+  // Holds forward trace edges while backward phase is running.
+  // Prevents bothPhaseRef timing issues from corrupting the merge.
+  const forwardEdgesRef  = useRef([]);
+  const forwardNodesRef  = useRef([]);
+  const logLinesRef      = useRef([]);
+  useEffect(() => { logLinesRef.current = logLines; }, [logLines]);
+
   // NEW: Prompt16 — canvas annotation labels lifted here so they survive
   // TraceGraph re-renders (which reset any state defined inside TraceGraph).
   const [labels, setLabels] = useState(() => {
@@ -176,6 +183,8 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       setTraceNodes([]);
       setGraphSeed(addr);
       setLabels({}); // NEW: Prompt16 — reset canvas labels for new trace
+      forwardEdgesRef.current = [];
+      forwardNodesRef.current = [];
     }
 
     setError(null);
@@ -237,108 +246,146 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   }
 
   function handleDone({ status }) {
-    // BOTH mode: after forward trace completes, auto-run backward (merged)
-    if (bothPhaseRef.current === "forward" && status === "done") {
-      setBothPhase("backward");
-      bothPhaseRef.current = "backward";
-      setStreaming(false);
-      setStreamDone(false);
-      setJobId(null);
-      // Short delay so the forward graph renders before backward starts
-      setTimeout(() => {
-        runTrace(address.trim(), "backward", true);
-      }, 600);
-      // Still fetch the forward graph data before backward starts
-      // (fall through to the existing fetch logic below)
-    } else if (bothPhaseRef.current === "backward") {
-      // Both phases done
-      setBothPhase(null);
-      bothPhaseRef.current = null;
-    }
     setStreamDone(true);
     setStreamStatus(status);
     setStreaming(false);
-    if (jobId) {
-      setEdgesLoading(true);
-      // FIX 2: Retry with exponential backoff in case CSV is still being written
-      // Add explicit error handling and logging
-      const fetchWithRetry = async (maxRetries = 5) => {
-        for (let attempt = 0; attempt < maxRetries; attempt++) {
-          try {
-            const r = await fetch(`/api/trace/result/${jobId}`);
-            if (!r.ok) {
-              console.error(`[Trace] Graph data fetch failed: ${r.status} ${r.statusText} on attempt ${attempt + 1}`);
-              if (attempt < maxRetries - 1) {
-                await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
-              }
-              continue;
-            }
-            const d = await r.json();
-            console.log(`[Trace] Graph data received on attempt ${attempt + 1}:`, d.edges?.length, 'edges,', d.nodes?.length, 'nodes');
 
-            // Only accept result if it has edges; retry if empty
-            if (d.edges && d.edges.length > 0) {
-              fetchedRef.current = true; // NEW: Prompt16 — block duplicate fetch from useEffect
-              // ENHANCEMENT 1: merge mode appends new hops to the existing
-              // graph (dedup by edge identity / node id) instead of replacing
-              const merge    = mergeRef.current;
-              // Tag edges with their trace direction for directional layout
-              const edgeTag  = bothPhaseRef.current === "backward" ? "backward"
-                             : merge ? "forward" : null;
-              const newEdges = merge
-                ? mergeEdges(edgesRef.current, d.edges, edgeTag)
-                : (edgeTag ? d.edges.map(e => ({ ...e, traceDir: edgeTag })) : d.edges);
-              const newNodes = merge
+    if (!jobId) return;
+
+    setEdgesLoading(true);
+
+    const fetchWithRetry = async (maxRetries = 5) => {
+      for (let attempt = 0; attempt < maxRetries; attempt++) {
+        try {
+          const r = await fetch(`/api/trace/result/${jobId}`);
+          if (!r.ok) {
+            if (attempt < maxRetries - 1) {
+              await new Promise(res => setTimeout(res, 100 * Math.pow(2, attempt)));
+            }
+            continue;
+          }
+          const d = await r.json();
+
+          if (d.edges && d.edges.length > 0) {
+            fetchedRef.current = true;
+
+            // Read phase BEFORE any mutation so async timing can't corrupt the tag
+            const isForwardPhase  = bothPhaseRef.current === "forward";
+            const isBackwardPhase = bothPhaseRef.current === "backward";
+            const isMergeTrace    = mergeRef.current && !isForwardPhase && !isBackwardPhase;
+
+            let newEdges, newNodes;
+
+            if (isForwardPhase) {
+              // Phase 1 of BOTH: tag forward edges, store in dedicated ref
+              newEdges = d.edges.map(e => ({ ...e, traceDir: "forward" }));
+              newNodes = d.nodes || [];
+              forwardEdgesRef.current = newEdges;
+              forwardNodesRef.current = newNodes;
+              setEdges(newEdges);
+              setTraceNodes(newNodes);
+              setEdgesLoading(false);
+
+              const posMap = new Map();
+              try {
+                const prev = JSON.parse(localStorage.getItem('blockchain_last_trace') || 'null');
+                (prev?.nodes || []).forEach(n => {
+                  if (n.x !== undefined) posMap.set(n.id, [n.x, n.y]);
+                });
+              } catch {}
+              localStorage.setItem('blockchain_last_trace', JSON.stringify({
+                address: graphSeedRef.current || address.trim(),
+                direction, depth,
+                minEth: parseFloat(minEth) || 0.1,
+                chain,
+                edges: newEdges,
+                nodes: newNodes.map(n => { const p = posMap.get(n.id); return { ...n, x: p?.[0], y: p?.[1] }; }),
+                lines: logLinesRef.current,
+                completedAt: new Date().toISOString(),
+              }));
+
+              // Trigger backward phase — mutate ref AFTER edges are captured
+              bothPhaseRef.current = "backward";
+              setBothPhase("backward");
+              setTimeout(() => { runTrace(address.trim(), "backward", true); }, 600);
+
+            } else if (isBackwardPhase) {
+              // Phase 2 of BOTH: merge backward into stored forward edges
+              const backwardEdges = d.edges.map(e => ({ ...e, traceDir: "backward" }));
+              newEdges = mergeEdges(forwardEdgesRef.current, backwardEdges, "backward");
+              newNodes = mergeNodeLists(forwardNodesRef.current, d.nodes || []);
+              bothPhaseRef.current = null;
+              setBothPhase(null);
+              setEdges(newEdges);
+              setTraceNodes(newNodes);
+              setEdgesLoading(false);
+
+              const posMap = new Map();
+              try {
+                const prev = JSON.parse(localStorage.getItem('blockchain_last_trace') || 'null');
+                (prev?.nodes || []).forEach(n => {
+                  if (n.x !== undefined) posMap.set(n.id, [n.x, n.y]);
+                });
+              } catch {}
+              localStorage.setItem('blockchain_last_trace', JSON.stringify({
+                address: graphSeedRef.current || address.trim(),
+                direction, depth,
+                minEth: parseFloat(minEth) || 0.1,
+                chain,
+                edges: newEdges,
+                nodes: newNodes.map(n => { const p = posMap.get(n.id); return { ...n, x: p?.[0], y: p?.[1] }; }),
+                lines: logLinesRef.current,
+                completedAt: new Date().toISOString(),
+              }));
+
+            } else {
+              // Normal single-direction or context-menu merge trace
+              const merge = mergeRef.current;
+              newEdges = merge
+                ? mergeEdges(edgesRef.current, d.edges)
+                : d.edges;
+              newNodes = merge
                 ? mergeNodeLists(traceNodesRef.current, d.nodes || [])
                 : (d.nodes || []);
               setEdges(newEdges);
               setTraceNodes(newNodes);
               setEdgesLoading(false);
-              // Carry over previously dragged node positions so a merge
-              // does not scatter the analyst's arranged layout
+
               const posMap = new Map();
               try {
-                const prevSaved = JSON.parse(localStorage.getItem('blockchain_last_trace') || 'null');
-                (prevSaved?.nodes || []).forEach(n => {
-                  if (n.x !== undefined && n.y !== undefined) posMap.set(n.id, [n.x, n.y]);
+                const prev = JSON.parse(localStorage.getItem('blockchain_last_trace') || 'null');
+                (prev?.nodes || []).forEach(n => {
+                  if (n.x !== undefined) posMap.set(n.id, [n.x, n.y]);
                 });
               } catch {}
-              // NEW: Save trace state to localStorage for persistence across refreshes
-              const traceState = {
+              localStorage.setItem('blockchain_last_trace', JSON.stringify({
                 address: graphSeedRef.current || address.trim(),
-                direction,
-                depth,
+                direction, depth,
                 minEth: parseFloat(minEth) || 0.1,
                 chain,
                 edges: newEdges,
-                nodes: newNodes.map(n => {
-                  const p = posMap.get(n.id);
-                  return { ...n, x: p?.[0], y: p?.[1] };
-                }),
-                lines: logLines,
+                nodes: newNodes.map(n => { const p = posMap.get(n.id); return { ...n, x: p?.[0], y: p?.[1] }; }),
+                lines: logLinesRef.current,
                 completedAt: new Date().toISOString(),
-              };
-              localStorage.setItem('blockchain_last_trace', JSON.stringify(traceState));
-              return;
-            } else {
-              console.warn(`[Trace] No edges returned — graph will be empty on attempt ${attempt + 1}`);
-              if (attempt < maxRetries - 1) {
-                await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
-              }
+              }));
             }
-          } catch (err) {
-            console.error(`[Trace] Graph data fetch error on attempt ${attempt + 1}:`, err);
+            return;
+
+          } else {
             if (attempt < maxRetries - 1) {
-              await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempt)));
+              await new Promise(res => setTimeout(res, 100 * Math.pow(2, attempt)));
             }
           }
+        } catch (err) {
+          if (attempt < maxRetries - 1) {
+            await new Promise(res => setTimeout(res, 100 * Math.pow(2, attempt)));
+          }
         }
-        // After all retries, set whatever we have
-        console.warn('[Trace] All retries exhausted, setting empty graph state');
-        setEdgesLoading(false);
-      };
-      fetchWithRetry();
-    }
+      }
+      setEdgesLoading(false);
+    };
+
+    fetchWithRetry();
   }
 
   useEffect(() => {
