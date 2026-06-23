@@ -243,8 +243,14 @@ class NodeClassifier:
             return None
 
         except Exception as e:
-            print(f"    [!!] Volume check failed for {addr[:12]}: {e} — proceeding")
-            return None
+            print(f"    [!!] Volume check failed for {addr[:12]}: {e}")
+            print(f"         — treating as high volume, skipping")
+            return self._halt(
+                addr,
+                "high_volume_infrastructure",
+                "Volume check failed (connection error)",
+                f"Volume probe raised exception — skipping to avoid runaway trace: {e}",
+            )
 
     def _probe_internal(self, addr: str) -> list:
         """Single-page probe of internal transactions — volume check only."""

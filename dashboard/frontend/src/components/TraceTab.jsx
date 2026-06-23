@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import TraceGraph from "./TraceGraph.jsx";
 import CopyAddress from "./CopyAddress.jsx";
 import { NetworkIcon, ChevronDownIcon, ChevronUpIcon } from "./Icons.jsx";
@@ -107,6 +107,8 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   const forwardNodesRef  = useRef([]);
   const logLinesRef      = useRef([]);
   useEffect(() => { logLinesRef.current = logLines; }, [logLines]);
+  const jobIdRef = useRef(null);
+  useEffect(() => { jobIdRef.current = jobId; }, [jobId]);
 
   // NEW: Prompt16 — canvas annotation labels lifted here so they survive
   // TraceGraph re-renders (which reset any state defined inside TraceGraph).
@@ -246,18 +248,28 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   }
 
   function handleDone({ status }) {
+    // DIAG(both): entry state — phase/merge/job at the moment SSE reports done
+    console.log("[DIAG handleDone] entry", {
+      status,
+      bothPhaseRef: bothPhaseRef.current,
+      mergeRef: mergeRef.current,
+      jobId: jobIdRef.current,
+      edgesLen: edgesRef.current.length,
+      fetchedRef: fetchedRef.current,
+    });
     setStreamDone(true);
     setStreamStatus(status);
     setStreaming(false);
 
-    if (!jobId) return;
+    const currentJobId = jobIdRef.current;
+    if (!currentJobId) return;
 
     setEdgesLoading(true);
 
     const fetchWithRetry = async (maxRetries = 5) => {
       for (let attempt = 0; attempt < maxRetries; attempt++) {
         try {
-          const r = await fetch(`/api/trace/result/${jobId}`);
+          const r = await fetch(`/api/trace/result/${currentJobId}`);
           if (!r.ok) {
             if (attempt < maxRetries - 1) {
               await new Promise(res => setTimeout(res, 100 * Math.pow(2, attempt)));
@@ -273,6 +285,13 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
             const isForwardPhase  = bothPhaseRef.current === "forward";
             const isBackwardPhase = bothPhaseRef.current === "backward";
             const isMergeTrace    = mergeRef.current && !isForwardPhase && !isBackwardPhase;
+
+            // DIAG(both): which branch this completion takes + the data it got
+            console.log("[DIAG handleDone] branch", {
+              isForwardPhase, isBackwardPhase, isMergeTrace,
+              fetchedEdges: d.edges.length,
+              bothPhaseRef: bothPhaseRef.current,
+            });
 
             let newEdges, newNodes;
 
@@ -307,6 +326,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
               // Trigger backward phase — mutate ref AFTER edges are captured
               bothPhaseRef.current = "backward";
               setBothPhase("backward");
+              console.log("[DIAG handleDone] forward stored, scheduling BACKWARD trace in 600ms", { forwardEdges: newEdges.length });
               setTimeout(() => { runTrace(address.trim(), "backward", true); }, 600);
 
             } else if (isBackwardPhase) {
@@ -314,6 +334,11 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
               const backwardEdges = d.edges.map(e => ({ ...e, traceDir: "backward" }));
               newEdges = mergeEdges(forwardEdgesRef.current, backwardEdges, "backward");
               newNodes = mergeNodeLists(forwardNodesRef.current, d.nodes || []);
+              console.log("[DIAG handleDone] BACKWARD-phase merge", {
+                forwardStored: forwardEdgesRef.current.length,
+                backwardFetched: backwardEdges.length,
+                merged: newEdges.length,
+              });
               bothPhaseRef.current = null;
               setBothPhase(null);
               setEdges(newEdges);
@@ -341,6 +366,9 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
             } else {
               // Normal single-direction or context-menu merge trace
               const merge = mergeRef.current;
+              console.log("[DIAG handleDone] ELSE branch (no phase)", {
+                merge, existingEdges: edgesRef.current.length, fetchedEdges: d.edges.length,
+              });
               newEdges = merge
                 ? mergeEdges(edgesRef.current, d.edges)
                 : d.edges;
@@ -388,7 +416,22 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     fetchWithRetry();
   }
 
+  const handleDoneRef = useRef(handleDone);
+  useEffect(() => { handleDoneRef.current = handleDone; });
+  // No deps — updates after every render so the ref is always current
+
+  const stableHandleDone = useCallback(
+    (result) => handleDoneRef.current(result),
+    []  // empty deps — this reference never changes
+  );
+
   useEffect(() => {
+    // DIAG(both): does the fallback useEffect fire (and potentially clobber merge)?
+    console.log("[DIAG fallback useEffect] check", {
+      streamDone, jobId, edgesLen: edges.length, fetchedRef: fetchedRef.current,
+      willFire: !!(streamDone && jobId && edges.length === 0 && !fetchedRef.current),
+      bothPhaseRef: bothPhaseRef.current,
+    });
     if (streamDone && jobId && edges.length === 0 && !fetchedRef.current) { // NEW: Prompt16 — skip if handleDone already fetched
       setEdgesLoading(true);
       // FIX 2: Retry with exponential backoff if edges still empty after initial fetch
@@ -707,7 +750,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
           <TraceTerminal
             url={`/api/trace/stream/${jobId}`}
             active={streaming}
-            onDone={handleDone}
+            onDone={stableHandleDone}
             onLines={setLogLines}
           />
         )}
