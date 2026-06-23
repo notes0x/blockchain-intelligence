@@ -11,10 +11,18 @@ function isValidAddress(addr) {
 }
 
 // ENHANCEMENT 1 (merge traces): dedupe-append new results onto the graph
-function mergeEdges(prev, next) {
-  const key = (e) => `${e.from}|${e.to}|${e.weight}|${e.tx_hash || ""}`;
+function mergeEdges(prev, next, tag = null) {
+  const key  = (e) => `${e.from}|${e.to}|${e.weight}|${e.tx_hash || ""}`;
   const seen = new Set(prev.map(key));
-  return [...prev, ...next.filter((e) => !seen.has(key(e)))];
+  // Tag incoming edges with their trace direction if supplied
+  const taggedNext = next
+    .filter((e) => !seen.has(key(e)))
+    .map((e) => tag ? { ...e, traceDir: tag } : e);
+  // Ensure existing edges also have a traceDir (default "forward")
+  const taggedPrev = tag
+    ? prev.map((e) => e.traceDir ? e : { ...e, traceDir: "forward" })
+    : prev;
+  return [...taggedPrev, ...taggedNext];
 }
 
 function mergeNodeLists(prev, next) {
@@ -62,6 +70,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   const [address, setAddress] = useState(() => job?.address ?? "");
   const [chain, setChain] = useState(() => job?.chain ?? "ethereum");
   const [direction, setDirection] = useState(() => job?.direction ?? "forward");
+  // BOTH mode: tracks which phase of the bidirectional trace we're in
+  // null = not in BOTH mode | "forward" = running fwd | "backward" = running back
+  const [bothPhase, setBothPhase]   = useState(null);
+  const bothPhaseRef                = useRef(null);
   const [depth, setDepth] = useState(() => job?.depth ?? 2);
   const [minEth, setMinEth] = useState(() => job?.minEth ?? "0.1");
 
@@ -173,13 +185,26 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     setLogLines([]);
     setView("graph");
     fetchedRef.current = false; // NEW: Prompt16 — reset double-fetch guard
+    if (dir !== "both") {
+      setBothPhase(null);
+      bothPhaseRef.current = null;
+    }
     onJobStart?.(null);
 
     try {
+      // BOTH mode: start with forward first, backward auto-triggers on completion
+      const effectiveDir = dir === "both" ? "forward" : dir;
+      if (dir === "both") {
+        setBothPhase("forward");
+        bothPhaseRef.current = "forward";
+      } else {
+        setBothPhase(null);
+        bothPhaseRef.current = null;
+      }
       const res = await fetch("/api/trace", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address: addr, direction: dir, depth, min_eth: parseFloat(minEth) || 0.1, chain }),
+        body: JSON.stringify({ address: addr, direction: effectiveDir, depth, min_eth: parseFloat(minEth) || 0.1, chain }),
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error || "Server error"); return; }
@@ -212,6 +237,24 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   }
 
   function handleDone({ status }) {
+    // BOTH mode: after forward trace completes, auto-run backward (merged)
+    if (bothPhaseRef.current === "forward" && status === "done") {
+      setBothPhase("backward");
+      bothPhaseRef.current = "backward";
+      setStreaming(false);
+      setStreamDone(false);
+      setJobId(null);
+      // Short delay so the forward graph renders before backward starts
+      setTimeout(() => {
+        runTrace(address.trim(), "backward", true);
+      }, 600);
+      // Still fetch the forward graph data before backward starts
+      // (fall through to the existing fetch logic below)
+    } else if (bothPhaseRef.current === "backward") {
+      // Both phases done
+      setBothPhase(null);
+      bothPhaseRef.current = null;
+    }
     setStreamDone(true);
     setStreamStatus(status);
     setStreaming(false);
@@ -238,8 +281,13 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
               fetchedRef.current = true; // NEW: Prompt16 — block duplicate fetch from useEffect
               // ENHANCEMENT 1: merge mode appends new hops to the existing
               // graph (dedup by edge identity / node id) instead of replacing
-              const merge = mergeRef.current;
-              const newEdges = merge ? mergeEdges(edgesRef.current, d.edges) : d.edges;
+              const merge    = mergeRef.current;
+              // Tag edges with their trace direction for directional layout
+              const edgeTag  = bothPhaseRef.current === "backward" ? "backward"
+                             : merge ? "forward" : null;
+              const newEdges = merge
+                ? mergeEdges(edgesRef.current, d.edges, edgeTag)
+                : (edgeTag ? d.edges.map(e => ({ ...e, traceDir: edgeTag })) : d.edges);
               const newNodes = merge
                 ? mergeNodeLists(traceNodesRef.current, d.nodes || [])
                 : (d.nodes || []);
@@ -385,10 +433,14 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
         <div>
           <label style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", letterSpacing: "0.08em", display: "block", marginBottom: "5px" }}>DIRECTION</label>
           <div style={{ display: "flex", border: "1px solid var(--border-normal)", borderRadius: "2px", overflow: "hidden" }}>
-            {["forward", "backward"].map((d) => (
+            {[
+              { value: "forward",  label: "→ FWD"  },
+              { value: "backward", label: "← BACK" },
+              { value: "both",     label: "↔ BOTH" },
+            ].map(({ value, label }) => (
               <button
-                key={d}
-                onClick={() => setDirection(d)}
+                key={value}
+                onClick={() => setDirection(value)}
                 style={{
                   flex:        1,
                   padding:     "6px",
@@ -398,12 +450,12 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                   cursor:      "pointer",
                   border:      "none",
                   transition:  "all 0.12s",
-                  background:  direction === d ? "var(--accent-amber)" : "var(--bg-elevated)",
-                  color:       direction === d ? "#000" : "var(--text-secondary)",
-                  fontWeight:  direction === d ? 700 : 400,
+                  background:  direction === value ? "var(--accent-amber)" : "var(--bg-elevated)",
+                  color:       direction === value ? "#000" : "var(--text-secondary)",
+                  fontWeight:  direction === value ? 700 : 400,
                 }}
               >
-                {d === "forward" ? "→ FWD" : "← BACK"}
+                {label}
               </button>
             ))}
           </div>
@@ -501,7 +553,11 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
           onMouseEnter={(e) => { if (canRun) e.currentTarget.style.background = "#d4870e"; }}
           onMouseLeave={(e) => { if (canRun) e.currentTarget.style.background = "var(--accent-amber)"; }}
         >
-          {streaming ? "TRACING…" : "RUN TRACE"}
+          {streaming && bothPhase === "forward"  ? "TRACING FWD…"
+         : streaming && bothPhase === "backward" ? "TRACING BACK…"
+         : streaming                             ? "TRACING…"
+         : direction === "both"                  ? "RUN BOTH"
+         : "RUN TRACE"}
         </button>
 
         {streaming && jobId && (
