@@ -66,7 +66,6 @@ const CATEGORY_FILTERS = [
 ];
 
 function Legend({ direction }) {
-  const isForward = direction !== "backward";
   return (
     <div className="flex gap-4 px-4 py-2 bg-navy-900/60 border-b border-navy-700 text-xs flex-wrap items-center">
       {LEGEND_ITEMS.map(({ color, label }) => (
@@ -75,11 +74,26 @@ function Legend({ direction }) {
           <span className="text-slate-400">{label}</span>
         </div>
       ))}
-      {direction && (
-        <span className={`ml-auto text-xs font-mono px-2 py-0.5 rounded border ${isForward ? "border-slate-600 text-slate-400" : "border-slate-600 text-slate-400"}`}>
-          {isForward ? "→ forward" : "← backward"}
+      {direction === "both" ? (
+        <div style={{ marginLeft: "auto", display: "flex", gap: "12px" }}>
+          <span style={{
+            fontSize: "10px", fontFamily: "monospace",
+            padding: "2px 8px", borderRadius: "2px",
+            background: "rgba(45,90,90,0.3)", color: "#5DADE2",
+            border: "1px solid rgba(45,90,90,0.6)"
+          }}>← incoming</span>
+          <span style={{
+            fontSize: "10px", fontFamily: "monospace",
+            padding: "2px 8px", borderRadius: "2px",
+            background: "rgba(45,74,107,0.3)", color: "#85C1E9",
+            border: "1px solid rgba(45,74,107,0.6)"
+          }}>→ outgoing</span>
+        </div>
+      ) : direction ? (
+        <span className={`ml-auto text-xs font-mono px-2 py-0.5 rounded border border-slate-600 text-slate-400`}>
+          {direction === "forward" ? "→ forward" : "← backward"}
         </span>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -527,6 +541,25 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     // Build address → label lookup for wallet identification
     const labelMap = new Map(nodes.map((n) => [n.id, n.label || ""]));
 
+    // Build direction map: which side of the seed each node belongs to.
+    // forward = outgoing (RIGHT), backward = incoming (LEFT)
+    // Nodes appearing in both directions get "both" (stay near center).
+    const nodeDirMap = new Map();
+    for (const e of edges) {
+      const dir = e.traceDir || "forward";
+      const src = e.from?.toLowerCase();
+      const tgt = e.to?.toLowerCase();
+      if (src && src !== seed) {
+        const existing = nodeDirMap.get(src);
+        nodeDirMap.set(src, existing && existing !== dir ? "both" : dir);
+      }
+      if (tgt && tgt !== seed) {
+        const existing = nodeDirMap.get(tgt);
+        nodeDirMap.set(tgt, existing && existing !== dir ? "both" : dir);
+      }
+    }
+    const hasBothDirs = [...new Set(edges.map(e => e.traceDir))].filter(Boolean).length > 1;
+
     const nodeMap = new Map();
     const links = [];
 
@@ -540,7 +573,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       nodeMap.get(e.from).totalEth += w;
       nodeMap.get(e.to).totalEth  += w;
       links.push({ source: e.from, target: e.to, weight: w,
-                   tx_hash: e.tx_hash || "", block_time: e.block_time || "" });
+                   tx_hash: e.tx_hash || "", block_time: e.block_time || "",
+                   traceDir: e.traceDir || "forward" });
     }
 
     // Assign curvature offsets to links that share the same (from, to) pair.
@@ -681,12 +715,33 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .force("collision", d3.forceCollide().radius((d) => rScale(d.totalEth) + 15).iterations(2));
     // Note: no center force — seed node is pinned, other nodes arrange radially around it
 
+    // Directional x-force — active only in BOTH mode.
+    // Pushes forward (outgoing) nodes right, backward (incoming) nodes left.
+    // Seed stays pinned at center and is unaffected.
+    if (hasBothDirs) {
+      sim.force("x", d3.forceX((d) => {
+        if (d.id.toLowerCase() === seed) return width / 2;
+        const dir = nodeDirMap.get(d.id.toLowerCase());
+        if (dir === "forward")  return width * 0.70;  // outgoing → right 70%
+        if (dir === "backward") return width * 0.30;  // incoming → left 30%
+        return width / 2;                              // "both" or unknown → center
+      }).strength(0.25));
+
+      // Spread nodes vertically more generously when both directions present
+      sim.force("y", d3.forceY(height / 2).strength(0.04));
+    }
+
     const maxW = Math.max(...links.map((l) => l.weight), 1);
     const wScale = d3.scaleLinear().domain([0, maxW]).range([1, 5]);
 
     const link = g.append("g").selectAll("path").data(links).join("path")
       .attr("fill",         "none")
-      .attr("stroke",       "#2D4A6B")
+      .attr("stroke",       (d) => {
+        if (!hasBothDirs) return "#2D4A6B";
+        // Incoming (backward) edges: warm slate-teal
+        // Outgoing (forward) edges: current blue
+        return d.traceDir === "backward" ? "#2D5A5A" : "#2D4A6B";
+      })
       .attr("stroke-width", (d) => wScale(d.weight))
       .attr("stroke-opacity", (d) => {
         const srcId = typeof d.source === "string" ? d.source : d.source?.id;
@@ -753,9 +808,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .style("pointer-events", "none");
 
     flowDots.each(function(d, i) {
+      const dotColor = hasBothDirs
+        ? (d.traceDir === "backward" ? "#5DADE2" : "#85C1E9")
+        : "#64A4C4";
       d3.select(this).append("circle")
         .attr("r", 3)
-        .attr("fill", "#64A4C4")
+        .attr("fill", dotColor)
         .attr("opacity", 0.85);
 
       const mot = d3.select(this).append("animateMotion")
