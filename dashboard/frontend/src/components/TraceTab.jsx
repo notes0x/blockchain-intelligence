@@ -771,23 +771,39 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
         {(streamDone || edges.length > 0) && (
           view === "logs" && showToggle
             ? <LogPanel lines={logLines} />
-            : edgesLoading
+            // Only blank to "Loading" when we have NOTHING to show yet (initial
+            // forward fetch). Once edges exist, keep rendering them while a
+            // second phase (backward leg / context-menu merge) loads in — a
+            // slow backward trace must not hide the forward graph.
+            : edgesLoading && edges.length === 0
               ? <div className="text-slate-400 text-sm animate-pulse">Loading graph data…</div>
               : edges.length === 0
                 ? <div className="text-slate-400 text-sm">
                     No edges found — this trace produced an empty graph
                     (no transfers met the minimum threshold).
                   </div>
-                : <TraceGraph
-                    edges={edges}
-                    nodes={traceNodes}
-                    seedAddress={graphSeed || address.trim()}
-                    direction={direction}
-                    onNodeClick={(addr) => onInvestigate?.(addr)}
-                    onTrace={handleTraceFrom}
-                    labels={labels}
-                    setLabels={setLabels}
-                  />
+                : <div style={{ position: "relative" }}>
+                    {edgesLoading && (
+                      <div style={{
+                        position: "absolute", top: 8, right: 8, zIndex: 5,
+                        fontFamily: "var(--font-mono)", fontSize: "0.6rem", letterSpacing: "0.06em",
+                        color: "var(--accent-amber)", background: "rgba(232,152,32,0.08)",
+                        border: "1px solid rgba(232,152,32,0.3)", borderRadius: "2px", padding: "4px 8px",
+                      }} className="animate-pulse">
+                        ⟳ {bothPhase === "backward" ? "merging backward…" : "merging…"}
+                      </div>
+                    )}
+                    <TraceGraph
+                      edges={edges}
+                      nodes={traceNodes}
+                      seedAddress={graphSeed || address.trim()}
+                      direction={direction}
+                      onNodeClick={(addr) => onInvestigate?.(addr)}
+                      onTrace={handleTraceFrom}
+                      labels={labels}
+                      setLabels={setLabels}
+                    />
+                  </div>
         )}
 
         {/* Edge table — permanently visible below both toggle states */}
