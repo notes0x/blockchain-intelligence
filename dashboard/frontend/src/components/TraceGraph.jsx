@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as d3 from "d3";
 import { Rnd } from "react-rnd";
+import { EDGE_COLORS, edgeStroke, ensureArrowMarkers, markerUrlFor } from "./graph/edgeMarkers.js";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -79,14 +80,14 @@ function Legend({ direction }) {
           <span style={{
             fontSize: "10px", fontFamily: "monospace",
             padding: "2px 8px", borderRadius: "2px",
-            background: "rgba(45,90,90,0.3)", color: "#5DADE2",
-            border: "1px solid rgba(45,90,90,0.6)"
+            background: "rgba(45,212,191,0.15)", color: EDGE_COLORS.incoming,
+            border: `1px solid ${EDGE_COLORS.incoming}`
           }}>← incoming</span>
           <span style={{
             fontSize: "10px", fontFamily: "monospace",
             padding: "2px 8px", borderRadius: "2px",
-            background: "rgba(45,74,107,0.3)", color: "#85C1E9",
-            border: "1px solid rgba(45,74,107,0.6)"
+            background: "rgba(34,197,94,0.15)", color: EDGE_COLORS.outgoing,
+            border: `1px solid ${EDGE_COLORS.outgoing}`
           }}>→ outgoing</span>
         </div>
       ) : direction ? (
@@ -668,6 +669,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       }
     });
 
+    ensureArrowMarkers(svg, svgEl.__graphId);
+
     const g = svg.append("g");
 
     svg.call(
@@ -736,12 +739,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     const link = g.append("g").selectAll("path").data(links).join("path")
       .attr("fill",         "none")
-      .attr("stroke",       (d) => {
-        if (!hasBothDirs) return "#2D4A6B";
-        // Incoming (backward) edges: warm slate-teal
-        // Outgoing (forward) edges: current blue
-        return d.traceDir === "backward" ? "#2D5A5A" : "#2D4A6B";
-      })
+      .attr("stroke",       (d) => edgeStroke(d, hasBothDirs))
+      .attr("marker-end",   (d) => markerUrlFor(d, hasBothDirs, svgEl.__graphId))
       .attr("stroke-width", (d) => wScale(d.weight))
       .attr("stroke-opacity", (d) => {
         const srcId = typeof d.source === "string" ? d.source : d.source?.id;
