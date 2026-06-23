@@ -691,8 +691,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     // parent instead of every new node flying in from the origin. New nodes are
     // left unfrozen (no fx/fy) so only they settle while existing nodes hold.
     {
-      const posOf = (n) => (Number.isFinite(n.x) ? n.x : n.fx);
-      const isPlaced = (n) => Number.isFinite(posOf(n));
+      // Placed = has a finite position on BOTH axes (x or fx, y or fy). The seed
+      // carries fx/fy before D3 ticks; saved nodes carry x/y; new nodes neither.
+      const isPlaced = (n) =>
+        Number.isFinite(Number.isFinite(n.x) ? n.x : n.fx) &&
+        Number.isFinite(Number.isFinite(n.y) ? n.y : n.fy);
       const adj = new Map(graphNodes.map((n) => [n.id, []]));
       links.forEach((l) => {
         const s = typeof l.source === "object" ? l.source.id : l.source;
