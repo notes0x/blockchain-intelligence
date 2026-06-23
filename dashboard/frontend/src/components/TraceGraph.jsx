@@ -612,6 +612,27 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const maxEth = Math.max(...graphNodes.map((n) => n.totalEth), 1);
     const rScale = d3.scaleSqrt().domain([0, maxEth]).range([6, 28]);
 
+    // NEW: Phase A.3 — persist every node's ABSOLUTE position into the shared
+    // 'blockchain_last_trace' slot. Absolute (not seed-relative rdx/rdy) so the
+    // sim can re-seed pre-settled on reload → no opening jump. Merges into the
+    // existing entry written by TraceTab (which already stores x/y).
+    const persistPositions = () => {
+      try {
+        const prev = JSON.parse(localStorage.getItem('blockchain_last_trace') || 'null');
+        if (!prev) return;
+        const byId = new Map((prev.nodes || []).map((n) => [n.id, n]));
+        graphNodes.forEach((n) => {
+          if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) return;
+          const e = byId.get(n.id) || { id: n.id };
+          e.x = n.x; e.y = n.y;
+          delete e.rdx; delete e.rdy; // drop legacy seed-relative fields
+          byId.set(n.id, e);
+        });
+        prev.nodes = [...byId.values()];
+        localStorage.setItem('blockchain_last_trace', JSON.stringify(prev));
+      } catch { /* silent */ }
+    };
+
     // Restore node positions from seed-relative offsets.
     // Seed centre in THIS canvas = width/2, height/2 (it gets pinned below).
     // All other nodes offset from that centre — works in any canvas size.
@@ -625,19 +646,23 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           state.nodes.forEach(savedNode => {
             const node = graphNodes.find(n => n.id === savedNode.id);
             if (!node) return;
-            if (savedNode.rdx !== undefined && savedNode.rdy !== undefined) {
-              // New format: seed-relative offsets
-              node.x  = centreX + savedNode.rdx;
-              node.y  = centreY + savedNode.rdy;
-              node.fx = node.x;
-              node.fy = node.y;
-            } else if (savedNode.x !== undefined && savedNode.y !== undefined) {
-              // Legacy format: absolute coords — use as-is for backwards compat
-              node.x  = savedNode.x;
-              node.y  = savedNode.y;
-              node.fx = savedNode.x;
-              node.fy = savedNode.y;
+            if (savedNode.x !== undefined && savedNode.y !== undefined) {
+              // NEW: Phase A.3 — absolute coords (current format)
+              node.x = savedNode.x;
+              node.y = savedNode.y;
+            } else if (savedNode.rdx !== undefined && savedNode.rdy !== undefined) {
+              // Legacy format: seed-relative offsets
+              node.x = centreX + savedNode.rdx;
+              node.y = centreY + savedNode.rdy;
+            } else {
+              return;
             }
+            // NEW: Phase A.2 — freeze existing nodes at their saved spot so an
+            // expansion can't shove them around, and mark _saved so forceRadial
+            // (forceLayout.js) never pulls a hand-placed node toward the rings.
+            node.fx = node.x;
+            node.fy = node.y;
+            node._saved = true;
           });
         }
       } catch (e) { /* silent */ }
@@ -659,6 +684,32 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       }
     } else {
       console.warn(`[TraceGraph] WARNING: Seed node NOT found for ${seed}. Available nodes:`, graphNodes.map(n => n.id.toLowerCase()).slice(0, 5));
+    }
+
+    // NEW: Phase A.2 — pre-seed freshly-added nodes (no saved/seed position) at
+    // a positioned neighbour (their "parent") so an expansion grows OUT of the
+    // parent instead of every new node flying in from the origin. New nodes are
+    // left unfrozen (no fx/fy) so only they settle while existing nodes hold.
+    {
+      const posOf = (n) => (Number.isFinite(n.x) ? n.x : n.fx);
+      const isPlaced = (n) => Number.isFinite(posOf(n));
+      const adj = new Map(graphNodes.map((n) => [n.id, []]));
+      links.forEach((l) => {
+        const s = typeof l.source === "object" ? l.source.id : l.source;
+        const t = typeof l.target === "object" ? l.target.id : l.target;
+        adj.get(s)?.push(t);
+        adj.get(t)?.push(s);
+      });
+      graphNodes.forEach((n) => {
+        if (isPlaced(n)) return; // saved node or seed already has a position
+        const parent = (adj.get(n.id) || [])
+          .map((id) => graphNodes.find((g) => g.id === id))
+          .find((p) => p && isPlaced(p));
+        const px = parent ? (Number.isFinite(parent.x) ? parent.x : parent.fx) : width / 2;
+        const py = parent ? (Number.isFinite(parent.y) ? parent.y : parent.fy) : height / 2;
+        n.x = px + (Math.random() - 0.5) * 40;
+        n.y = py + (Math.random() - 0.5) * 40;
+      });
     }
 
     d3.select(svgEl).selectAll("*").remove();
@@ -720,6 +771,20 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     // buildSimulation handles link distance, charge, collision, x/y centering,
     // and radial pull (exempts saved/pinned nodes so positions are preserved).
     const sim = buildSimulation({ nodes: graphNodes, links, width, height, seedId: seed, rScale });
+
+    // NEW: Phase A.2/A.3 — deterministic release-and-persist when the layout
+    // settles (fires once alpha < alphaMin; replaces the old fixed-timeout idea).
+    // Newly-settled nodes get pinned where they landed and marked _saved, so the
+    // next expansion treats them as fixed; every position is persisted as
+    // absolute x/y so a reload re-seeds the sim pre-settled (no opening jump).
+    sim.on("end", () => {
+      graphNodes.forEach((n) => {
+        if (n.fx == null && Number.isFinite(n.x)) n.fx = n.x;
+        if (n.fy == null && Number.isFinite(n.y)) n.fy = n.y;
+        n._saved = true;
+      });
+      persistPositions();
+    });
 
     const maxW = Math.max(...links.map((l) => l.weight), 1);
     const wScale = d3.scaleLinear().domain([0, maxW]).range([1, 5]);
@@ -940,31 +1005,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               // alphaTarget stays at 0 so sim cools immediately — nodes don't chase.
               sim.alpha(0.03).alphaTarget(0).restart();
             }
-            // Save positions as seed-relative offsets so they restore
-            // correctly in both normal (500px) and expanded (fullscreen) views
-            const saved = localStorage.getItem('blockchain_last_trace');
-            if (saved) {
-              try {
-                const state = JSON.parse(saved);
-                if (!state.nodes) state.nodes = [];
-                // Seed is always at canvas centre — use it as the reference origin
-                const seedPos = graphNodes.find(n => n.id.toLowerCase() === seed);
-                const originX = seedPos ? seedPos.x : width / 2;
-                const originY = seedPos ? seedPos.y : height / 2;
-                const existingNode = state.nodes.find(n => n.id === d.id);
-                const entry = {
-                  id:  d.id,
-                  rdx: d.x - originX,   // offset from seed
-                  rdy: d.y - originY,
-                };
-                if (existingNode) {
-                  Object.assign(existingNode, entry);
-                } else {
-                  state.nodes.push(entry);
-                }
-                localStorage.setItem('blockchain_last_trace', JSON.stringify(state));
-              } catch (e) { /* silent */ }
-            }
+            // NEW: Phase A.3 — the drag already fixed this node via fx/fy above;
+            // persist ALL node positions as absolute x/y so the layout restores
+            // pixel-exact (replaces the old seed-relative rdx/rdy write).
+            persistPositions();
             draggedNodeId = null;
           })
       );
