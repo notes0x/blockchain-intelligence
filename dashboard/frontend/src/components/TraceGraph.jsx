@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as d3 from "d3";
 import { Rnd } from "react-rnd";
 import { EDGE_COLORS, edgeStroke, ensureArrowMarkers, markerUrlFor } from "./graph/edgeMarkers.js";
+import { buildSimulation } from "./graph/forceLayout.js";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -715,33 +716,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     // Analyst verdict marks (suspicious/verified) persisted per seed
     const marks = loadMarks();
 
-    // Professional fund-flow layout: stable hierarchical arrangement
-    // - Seed pinned to center
-    // - Strong link forces keep related nodes together
-    // - Reduced charge prevents excessive spreading
-    // - No center force (seed pin is sufficient)
-    const sim = d3
-      .forceSimulation(graphNodes)
-      .force("link", d3.forceLink(links).id((d) => d.id).distance(200).strength(0.8))
-      .force("charge", d3.forceManyBody().strength(-300).distanceMax(500))
-      .force("collision", d3.forceCollide().radius((d) => rScale(d.totalEth) + 15).iterations(2));
-    // Note: no center force — seed node is pinned, other nodes arrange radially around it
-
-    // Directional x-force — active only in BOTH mode.
-    // Pushes forward (outgoing) nodes right, backward (incoming) nodes left.
-    // Seed stays pinned at center and is unaffected.
-    if (hasBothDirs) {
-      sim.force("x", d3.forceX((d) => {
-        if (d.id.toLowerCase() === seed) return width / 2;
-        const dir = nodeDirMap.get(d.id.toLowerCase());
-        if (dir === "forward")  return width * 0.70;  // outgoing → right 70%
-        if (dir === "backward") return width * 0.30;  // incoming → left 30%
-        return width / 2;                              // "both" or unknown → center
-      }).strength(0.25));
-
-      // Spread nodes vertically more generously when both directions present
-      sim.force("y", d3.forceY(height / 2).strength(0.04));
-    }
+    // Force-directed layout: hop-radial rings with collision avoidance.
+    // buildSimulation handles link distance, charge, collision, x/y centering,
+    // and radial pull (exempts saved/pinned nodes so positions are preserved).
+    const sim = buildSimulation({ nodes: graphNodes, links, width, height, seedId: seed, rScale });
 
     const maxW = Math.max(...links.map((l) => l.weight), 1);
     const wScale = d3.scaleLinear().domain([0, maxW]).range([1, 5]);
@@ -1177,10 +1155,6 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     }
 
     sim.on("tick", redrawAll);
-    sim.on("end", () => {
-      // Lock every node permanently so no future simulation run can move them
-      graphNodes.forEach(n => { n.fx = n.x; n.fy = n.y; });
-    });
 
     // Register selections so context-menu marks and category filters can
     // update the live graph without a rebuild
