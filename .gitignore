@@ -50,3 +50,6 @@ Thumbs.db
 /multihop_*.txt
 /running_*.txt
 /new_trace_*.txt
+
+# DB query dumps
+/ds
