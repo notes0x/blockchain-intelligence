@@ -472,6 +472,15 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const totalOffset = baseCurve + curveOffset;
     const nx = -(y2 - y1) / (edgeLen || 1) * totalOffset;
     const ny =  (x2 - x1) / (edgeLen || 1) * totalOffset;
+    if (curveOffset !== 0) {
+      const baseAngle  = Math.atan2(dy, dx);
+      const angleShift = (curveOffset / 200) * 0.4;
+      const rx1 = source.x + (Math.cos(baseAngle + angleShift) * rSrc);
+      const ry1 = source.y + (Math.sin(baseAngle + angleShift) * rSrc);
+      const rx2 = target.x - (Math.cos(baseAngle + angleShift) * rTgt);
+      const ry2 = target.y - (Math.sin(baseAngle + angleShift) * rTgt);
+      return `M ${rx1} ${ry1} Q ${midX + nx} ${midY + ny} ${rx2} ${ry2}`;
+    }
     return `M ${x1} ${y1} Q ${midX + nx} ${midY + ny} ${x2} ${y2}`;
   }
 
@@ -504,6 +513,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
   function buildGraph(svgEl, width, height) {
     if (!svgEl || !edges || edges.length === 0) return () => {};
+    svgEl.__graphId = (svgEl.__graphId || 0) + 1;
 
     console.log("[TraceGraph] buildGraph called with", { width, height, edgesCount: edges.length, nodesCount: nodes.length, seedAddress });
 
@@ -535,7 +545,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     // Assign curvature offsets to links that share the same (from, to) pair.
     // Multiple transactions between the same addresses fan out visually.
-    const MULTI_TX_SPACING = 28;  // px between adjacent curves
+    const MULTI_TX_SPACING = 55;  // px between adjacent curves
     const pairCount = new Map();
     links.forEach(link => {
       const key = `${link.source}|${link.target}`;
@@ -624,18 +634,6 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       }
     });
 
-    svg.append("defs").append("marker")
-      .attr("id", "arrow")
-      .attr("viewBox", "0 -5 10 10")
-      .attr("refX", 10)   // tip at x=10 aligns with line endpoint at node boundary
-      .attr("refY", 0)
-      .attr("markerWidth", 8)
-      .attr("markerHeight", 8)
-      .attr("orient", "auto")
-      .append("path")
-      .attr("d", "M0,-5L10,0L0,5")
-      .attr("fill", "#94a3b8");
-
     const g = svg.append("g");
 
     svg.call(
@@ -695,8 +693,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         const tgtId = typeof d.target === "string" ? d.target : d.target?.id;
         const total = pairCount.get(`${srcId}|${tgtId}`) || 1;
         return total > 1 ? 0.7 : 1.0;
-      })
-      .attr("marker-end",   "url(#arrow)");
+      });
+
+    link.attr("id", (d, i) => `ep-${svgEl.__graphId}-${i}`);
 
     // ENHANCEMENT 2: hover tooltip — use per-link tx_hash stored on datum
     // (edges.find() would match the wrong row when multiple txs share the same pair)
@@ -739,12 +738,36 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           });
           el.append("tspan")
             .attr("x", 0).attr("dy", "1.3em")
-            .attr("fill",        "#4A5872")
-            .attr("font-size",   9)
+            .attr("fill",        "#94A3B8")
+            .attr("font-size",   8)
             .attr("font-family", "monospace")
             .text(dateStr);
         }
       });
+
+    const flowDots = g.append("g")
+      .attr("class", "flow-dots")
+      .selectAll("g")
+      .data(links)
+      .join("g")
+      .style("pointer-events", "none");
+
+    flowDots.each(function(d, i) {
+      d3.select(this).append("circle")
+        .attr("r", 3)
+        .attr("fill", "#64A4C4")
+        .attr("opacity", 0.85);
+
+      const mot = d3.select(this).append("animateMotion")
+        .attr("dur",         "2.5s")
+        .attr("repeatCount", "indefinite")
+        .attr("calcMode",    "linear")
+        .attr("keyTimes",    "0;1")
+        .attr("keyPoints",   "0;1");
+
+      mot.append("mpath")
+        .attr("href", `#ep-${svgEl.__graphId}-${i}`);
+    });
 
     let draggedNodeId = null;
     let lastAlpha = null;
@@ -869,8 +892,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           .on("end",   (event, d) => {
             console.log(`[D3 Drag] END node ${d.id.slice(0,6)}: final pos (${d.fx.toFixed(1)}, ${d.fy.toFixed(1)})`);
             if (!event.active) {
-              // Restart simulation with low energy to settle surrounding nodes gently
-              sim.alphaTarget(0.1).restart();
+              // Minimal restart just to update edge paths for settled neighbours.
+              // alphaTarget stays at 0 so sim cools immediately — nodes don't chase.
+              sim.alpha(0.03).alphaTarget(0).restart();
             }
             // Save positions as seed-relative offsets so they restore
             // correctly in both normal (500px) and expanded (fullscreen) views
@@ -1087,6 +1111,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     }
 
     sim.on("tick", redrawAll);
+    sim.on("end", () => {
+      // Lock every node permanently so no future simulation run can move them
+      graphNodes.forEach(n => { n.fx = n.x; n.fy = n.y; });
+    });
 
     // Register selections so context-menu marks and category filters can
     // update the live graph without a rebuild
