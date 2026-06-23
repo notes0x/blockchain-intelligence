@@ -494,7 +494,16 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       const ry1 = source.y + (Math.sin(baseAngle + angleShift) * rSrc);
       const rx2 = target.x - (Math.cos(baseAngle + angleShift) * rTgt);
       const ry2 = target.y - (Math.sin(baseAngle + angleShift) * rTgt);
-      return `M ${rx1} ${ry1} Q ${midX + nx} ${midY + ny} ${rx2} ${ry2}`;
+      // Recompute mid + perpendicular from the ROTATED endpoints so the control
+      // point is consistent with the actual path ends. Using the un-rotated
+      // midX/nx here left the endpoint tangent skewed, which made the arrowhead
+      // land off the node boundary and rotate against the curve on fanned edges.
+      const rMidX = (rx1 + rx2) / 2;
+      const rMidY = (ry1 + ry2) / 2;
+      const rLen  = Math.sqrt((rx2 - rx1) ** 2 + (ry2 - ry1) ** 2) || 1;
+      const rnx   = -(ry2 - ry1) / rLen * totalOffset;
+      const rny   =  (rx2 - rx1) / rLen * totalOffset;
+      return `M ${rx1} ${ry1} Q ${rMidX + rnx} ${rMidY + rny} ${rx2} ${ry2}`;
     }
     return `M ${x1} ${y1} Q ${midX + nx} ${midY + ny} ${x2} ${y2}`;
   }

@@ -25,10 +25,13 @@ export function ensureArrowMarkers(svgSel, graphId) {
     defs.append("marker")
       .attr("id", id)
       .attr("viewBox", "0 -5 10 10")
-      .attr("refX", 9)          // sit the tip at the clipped path end (node boundary)
+      .attr("refX", 10)         // tip (viewBox x=10) lands exactly on the path end (node boundary)
       .attr("refY", 0)
-      .attr("markerWidth", 6)
-      .attr("markerHeight", 6)
+      // userSpaceOnUse → constant arrowhead size; without it markers default to
+      // markerUnits="strokeWidth" and balloon on heavy multi-tx edges.
+      .attr("markerUnits", "userSpaceOnUse")
+      .attr("markerWidth", 9)
+      .attr("markerHeight", 9)
       .attr("orient", "auto")
       .append("path")
       .attr("d", "M0,-5L10,0L0,5")
