@@ -3,6 +3,7 @@ import * as d3 from "d3";
 import { Rnd } from "react-rnd";
 import { EDGE_COLORS, edgeStroke, ensureArrowMarkers, markerUrlFor } from "./graph/edgeMarkers.js";
 import { buildSimulation } from "./graph/forceLayout.js";
+import Toolbar from "./graph/Toolbar.jsx";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -324,6 +325,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   const [zoomK, setZoomK]   = useState(1);
   const [zoomXY, setZoomXY] = useState({ x: 0, y: 0 });
   const overlayRef = useRef(null); // direct DOM ref for transform (no re-render on tick)
+  // NEW: Phase C — live handle to the most-recently-built graph (zoom behaviour,
+  // sim, node array, dims, rScale, seed) so the floating tool palette can drive
+  // fit / recenter / search without rebuilding the graph.
+  const graphApiRef = useRef(null);
 
   // ── Context menu + category filters + analyst marks ──────────────
   const [contextMenu, setContextMenu] = useState({ visible: false, x: 0, y: 0, nodeId: null, nodeLabel: null });
@@ -737,8 +742,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     const g = svg.append("g");
 
-    svg.call(
-      d3.zoom()
+    const zoom = d3.zoom()
         .scaleExtent([0.2, 5])
         .on("zoom", (event) => {
           // Update SVG graph (D3 direct DOM — no React re-render)
@@ -756,8 +760,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           const { k, x, y } = event.transform;
           setZoomK(k);
           setZoomXY({ x, y });
-        })
-    );
+        });
+    svg.call(zoom);
 
     // Right-click on empty canvas: suppress browser menu, close ours.
     // Node-level contextmenu handlers stopPropagation, so this only
@@ -788,6 +792,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       });
       persistPositions();
     });
+
+    // NEW: Phase C — publish a live handle to this freshly-built graph so the
+    // floating tool palette can drive zoom/fit/recenter/search.
+    graphApiRef.current = { svg, zoom, sim, nodes: graphNodes, width, height, rScale, seed };
 
     const maxW = Math.max(...links.map((l) => l.weight), 1);
     const wScale = d3.scaleLinear().domain([0, maxW]).range([1, 5]);
@@ -1452,6 +1460,74 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     </div>
   );
 
+  // ── NEW: Phase C — tool-palette actions (drive the live graph via graphApiRef) ──
+  const addNoteLabel = () => {
+    const newId = `label_${labelIdRef.current++}`;
+    _setLabels(prev => ({ ...prev, [newId]: { x: 400, y: 250, text: "", isEditing: true } }));
+  };
+
+  const fitToView = () => {
+    const api = graphApiRef.current; if (!api) return;
+    const { svg, zoom, nodes, width, height } = api;
+    const xs = nodes.map(n => n.x).filter(Number.isFinite);
+    const ys = nodes.map(n => n.y).filter(Number.isFinite);
+    if (!xs.length) return;
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    const pad = 80;
+    const gw = (maxX - minX) + pad * 2, gh = (maxY - minY) + pad * 2;
+    const k = Math.max(0.2, Math.min(2, 0.95 / Math.max(gw / width, gh / height)));
+    const tx = width / 2 - k * (minX + maxX) / 2;
+    const ty = height / 2 - k * (minY + maxY) / 2;
+    svg.transition().duration(450).call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(k));
+  };
+
+  const recenterOnSeed = () => {
+    const api = graphApiRef.current; if (!api) return;
+    const { svg, zoom, nodes, width, height, seed } = api;
+    const s = nodes.find(n => (n.id || "").toLowerCase() === seed);
+    if (!s || !Number.isFinite(s.x)) return;
+    svg.transition().duration(450).call(zoom.transform,
+      d3.zoomIdentity.translate(width / 2 - s.x, height / 2 - s.y).scale(1));
+  };
+
+  const searchNode = (q) => {
+    const api = graphApiRef.current; if (!api) return false;
+    const t = (q || "").trim().toLowerCase(); if (!t) return false;
+    const { svg, zoom, nodes, width, height, rScale } = api;
+    const hit = nodes.find(n => (n.id || "").toLowerCase().includes(t));
+    if (!hit || !Number.isFinite(hit.x)) return false;
+    svg.transition().duration(450).call(zoom.transform,
+      d3.zoomIdentity.translate(width / 2 - hit.x * 1.6, height / 2 - hit.y * 1.6).scale(1.6));
+    if (selRef.current?.node) {
+      selRef.current.node.filter(d => d.id === hit.id)
+        .transition().duration(180).attr("r", d => rScale(d.totalEth) + 9)
+        .transition().duration(420).attr("r", d => rScale(d.totalEth));
+    }
+    return true;
+  };
+
+  const exportPng = () => {
+    const api = graphApiRef.current; if (!api) return;
+    const svgEl = api.svg.node();
+    const xml = new XMLSerializer().serializeToString(svgEl);
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = svgEl.clientWidth || api.width;
+      c.height = svgEl.clientHeight || api.height;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#060a14"; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0);
+      const a = document.createElement("a");
+      a.href = c.toDataURL("image/png");
+      a.download = `trace_${(seedAddress || "graph").slice(0, 10)}.png`;
+      a.click();
+    };
+    img.onerror = () => console.warn("[TraceGraph] PNG export failed to rasterise SVG");
+    img.src = "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(xml)));
+  };
+
   return (
     <>
       {contextMenuEl}
@@ -1474,19 +1550,6 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             </div>
             <div className="flex items-center gap-2">
               <button
-                onClick={() => {
-                  const newId = `label_${labelIdRef.current++}`;
-                  _setLabels(prev => ({
-                    ...prev,
-                    [newId]: { x: 400, y: 250, text: "", isEditing: true }
-                  }));
-                }}
-                className="flex items-center gap-1.5 text-xs font-mono text-slate-400 hover:text-white px-3 py-1.5 rounded border border-navy-600 hover:border-slate-400 transition-colors"
-                title="Add custom label to graph"
-              >
-                + Label
-              </button>
-              <button
                 onClick={() => setExpanded(false)}
                 className="flex items-center gap-1.5 text-xs font-mono text-slate-400 hover:text-white px-3 py-1.5 rounded border border-navy-600 hover:border-slate-400 transition-colors"
               >
@@ -1497,6 +1560,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           </div>
           <Legend direction={direction} />
           <div className="flex-1 overflow-hidden relative" ref={containerExpandRef}>
+            <Toolbar
+              onFit={fitToView} onRecenter={recenterOnSeed} onSearch={searchNode}
+              onScreenshot={exportPng}
+              onAddLabel={addNoteLabel}
+            />
             <svg
               ref={svgExpandRef}
               style={{ width: "100%", height: "100%", display: "block", position: "absolute", top: 0, left: 0 }}
@@ -1536,19 +1604,6 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           <span>Fund Flow Graph</span>
           <div className="flex items-center gap-3">
             <span className="text-slate-600">Drag nodes · Scroll to zoom · Click to investigate</span>
-            <button
-              onClick={() => {
-                const newId = `label_${labelIdRef.current++}`;
-                _setLabels(prev => ({
-                  ...prev,
-                  [newId]: { x: 400, y: 250, text: "", isEditing: true }
-                }));
-              }}
-              className="text-xs font-mono text-slate-400 hover:text-slate-100 transition-colors"
-              title="Add custom label to graph"
-            >
-              + Label
-            </button>
             {edges && edges.length > 0 && (
               <button
                 onClick={() => setExpanded(true)}
@@ -1568,6 +1623,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           ref={containerRef}
           style={{ width: "100%", height: 500, position: "relative" }}
         >
+          <Toolbar
+            onFit={fitToView} onRecenter={recenterOnSeed} onSearch={searchNode}
+            onScreenshot={exportPng}
+            onAddLabel={addNoteLabel}
+          />
           <svg ref={svgRef} style={{ width: "100%", height: "100%", display: "block" }} />
           {/* HTML overlay — transform kept in sync with D3 zoom via overlayRef */}
           <div
