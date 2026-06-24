@@ -4,6 +4,7 @@ import { Rnd } from "react-rnd";
 import { EDGE_COLORS, edgeStroke, ensureArrowMarkers, markerUrlFor } from "./graph/edgeMarkers.js";
 import { buildSimulation } from "./graph/forceLayout.js";
 import Toolbar from "./graph/Toolbar.jsx";
+import Minimap from "./graph/Minimap.jsx";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -329,6 +330,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   // sim, node array, dims, rScale, seed) so the floating tool palette can drive
   // fit / recenter / search without rebuilding the graph.
   const graphApiRef = useRef(null);
+  // bumped after each build + on settle so the minimap re-reads node positions
+  const [graphNonce, setGraphNonce] = useState(0);
+  const renderPinsRef = useRef(null);       // re-render lock glyphs without a rebuild
+  const persistPositionsRef = useRef(null); // persist positions/pins from outside buildGraph
 
   // ── Context menu + category filters + analyst marks ──────────────
   const [contextMenu, setContextMenu] = useState({ visible: false, x: 0, y: 0, nodeId: null, nodeLabel: null });
@@ -630,6 +635,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) return;
           const e = byId.get(n.id) || { id: n.id };
           e.x = n.x; e.y = n.y;
+          e.pinned = !!n._pinned; // NEW: Phase C — persist lock state
           delete e.rdx; delete e.rdy; // drop legacy seed-relative fields
           byId.set(n.id, e);
         });
@@ -668,6 +674,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             node.fx = node.x;
             node.fy = node.y;
             node._saved = true;
+            node._pinned = !!savedNode.pinned; // NEW: Phase C — restore lock state
           });
         }
       } catch (e) { /* silent */ }
@@ -791,11 +798,13 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         n._saved = true;
       });
       persistPositions();
+      setGraphNonce((v) => v + 1); // refresh minimap with settled positions
     });
 
     // NEW: Phase C — publish a live handle to this freshly-built graph so the
     // floating tool palette can drive zoom/fit/recenter/search.
     graphApiRef.current = { svg, zoom, sim, nodes: graphNodes, width, height, rScale, seed };
+    setGraphNonce((v) => v + 1); // initial minimap paint once the graph exists
 
     const maxW = Math.max(...links.map((l) => l.weight), 1);
     const wScale = d3.scaleLinear().domain([0, maxW]).range([1, 5]);
@@ -954,6 +963,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .call(
         d3.drag()
           .on("start", (event, d) => {
+            if (d._pinned) return; // pinned node is locked — drag is a no-op
             draggedNodeId = d.id;
             // Store current alpha to restore it on drag end
             lastAlpha = sim.alpha();
@@ -964,6 +974,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             console.log(`[D3 Drag] START node ${d.id.slice(0,6)}: pinned at (${d.x.toFixed(1)}, ${d.y.toFixed(1)})`);
           })
           .on("drag",  (event, d) => {
+            if (d._pinned) return; // locked node ignores drag movement
             // FIX: Use svg.node() NOT g.node() for coordinate space
             // svg.node() returns coords in SVG space (where simulation operates)
             // g.node() has zoom/pan transform applied, giving transformed coords (WRONG for setting fx/fy)
@@ -1010,6 +1021,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           })
           // Professional behavior: keep node fixed after dragging (don't snap back)
           .on("end",   (event, d) => {
+            if (d._pinned) return; // locked node — nothing to settle or persist
             console.log(`[D3 Drag] END node ${d.id.slice(0,6)}: final pos (${d.fx.toFixed(1)}, ${d.fy.toFixed(1)})`);
             if (!event.active) {
               // Minimal restart just to update edge paths for settled neighbours.
@@ -1186,6 +1198,34 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     // All position updates in one place so both the tick handler and the
     // seed whole-graph drag can repaint everything identically
+    // NEW: Phase C — lock-glyph layer for pinned nodes. Re-joined on toggle and
+    // repositioned each tick; a small amber padlock at the node's upper-right.
+    const pinLayer = g.append("g");
+    const renderPins = () => {
+      const sel = pinLayer.selectAll("g.pin-lock").data(graphNodes.filter((d) => d._pinned), (d) => d.id);
+      sel.exit().remove();
+      const ent = sel.enter().append("g").attr("class", "pin-lock").style("pointer-events", "none");
+      // dashed amber ring around the locked node — the obvious "this is pinned" cue
+      ent.append("circle").attr("class", "pin-ring").attr("fill", "none")
+        .attr("stroke", "#e89820").attr("stroke-width", 1.6).attr("stroke-dasharray", "4 3");
+      // padlock badge on a dark disc at the node's upper-right
+      const badge = ent.append("g").attr("class", "pin-badge");
+      badge.append("circle").attr("r", 8).attr("fill", "#0b0f1a").attr("stroke", "#e89820").attr("stroke-width", 1.2);
+      badge.append("rect").attr("x", -3).attr("y", -0.5).attr("width", 6).attr("height", 4.6).attr("rx", 1).attr("fill", "#e89820");
+      badge.append("path").attr("d", "M-1.8,-0.5 V-1.9 a1.8,1.8 0 0 1 3.6,0 V-0.5")
+        .attr("fill", "none").attr("stroke", "#e89820").attr("stroke-width", 1.1);
+      const merged = ent.merge(sel);
+      merged.select(".pin-ring")
+        .attr("cx", (d) => d.x).attr("cy", (d) => d.y).attr("r", (d) => rScale(d.totalEth) + 4);
+      merged.select(".pin-badge").attr("transform", (d) => {
+        const o = (rScale(d.totalEth) + 4) * 0.707;
+        return `translate(${d.x + o}, ${d.y - o})`;
+      });
+    };
+    renderPins();
+    renderPinsRef.current = renderPins;
+    persistPositionsRef.current = persistPositions;
+
     function redrawAll() {
       link.attr("d", (d) => bezierPath(d.source, d.target, rScale, d.curveOffset || 0));
       edgeLabel.attr("transform", (d) => {
@@ -1207,6 +1247,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       entityBadge.attr("transform", (d) =>
         `translate(${d.x + rScale(d.totalEth) * 0.7}, ${d.y - rScale(d.totalEth) * 0.7})`
       );
+      renderPins(); // keep lock glyphs attached to their nodes
     }
 
     sim.on("tick", redrawAll);
@@ -1457,6 +1498,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       <MenuItem onClick={() => { markNode(contextMenu.nodeId, "verified"); closeMenu(); }}>
         ✓ Mark verified
       </MenuItem>
+      <MenuItem onClick={() => { togglePin(contextMenu.nodeId); closeMenu(); }}>
+        {graphApiRef.current?.nodes?.find((n) => n.id === contextMenu.nodeId)?._pinned
+          ? "🔓 Unpin node" : "🔒 Pin node"}
+      </MenuItem>
     </div>
   );
 
@@ -1528,6 +1573,26 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     img.src = "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(xml)));
   };
 
+  const zoomBy = (factor) => {
+    const api = graphApiRef.current; if (!api) return;
+    api.svg.transition().duration(180).call(api.zoom.scaleBy, factor);
+  };
+
+  // NEW: Phase C — pin/unpin a node (lock it out of force rebalancing).
+  const togglePin = (id) => {
+    const api = graphApiRef.current; if (!api) return;
+    const d = api.nodes.find((n) => n.id === id); if (!d) return;
+    d._pinned = !d._pinned;
+    if (d._pinned) {
+      d.fx = d.x; d.fy = d.y;               // lock where it sits
+    } else if ((d.id || "").toLowerCase() !== api.seed) {
+      d.fx = null; d.fy = null;             // release (seed always stays pinned)
+      api.sim.alpha(0.2).restart();
+    }
+    renderPinsRef.current?.();
+    persistPositionsRef.current?.();
+  };
+
   return (
     <>
       {contextMenuEl}
@@ -1564,6 +1629,13 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               onFit={fitToView} onRecenter={recenterOnSeed} onSearch={searchNode}
               onScreenshot={exportPng}
               onAddLabel={addNoteLabel}
+            />
+            <Minimap
+              key={`mini-x-${graphNonce}`}
+              nodes={graphApiRef.current?.nodes} seed={(seedAddress || "").toLowerCase()}
+              width={graphApiRef.current?.width} height={graphApiRef.current?.height}
+              zoomK={zoomK} zoomX={zoomXY.x} zoomY={zoomXY.y}
+              onZoomIn={() => zoomBy(1.25)} onZoomOut={() => zoomBy(1 / 1.25)}
             />
             <svg
               ref={svgExpandRef}
@@ -1627,6 +1699,13 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             onFit={fitToView} onRecenter={recenterOnSeed} onSearch={searchNode}
             onScreenshot={exportPng}
             onAddLabel={addNoteLabel}
+          />
+          <Minimap
+            key={`mini-n-${graphNonce}`}
+            nodes={graphApiRef.current?.nodes} seed={(seedAddress || "").toLowerCase()}
+            width={graphApiRef.current?.width} height={graphApiRef.current?.height}
+            zoomK={zoomK} zoomX={zoomXY.x} zoomY={zoomXY.y}
+            onZoomIn={() => zoomBy(1.25)} onZoomOut={() => zoomBy(1 / 1.25)}
           />
           <svg ref={svgRef} style={{ width: "100%", height: "100%", display: "block" }} />
           {/* HTML overlay — transform kept in sync with D3 zoom via overlayRef */}
