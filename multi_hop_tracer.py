@@ -243,14 +243,14 @@ class NodeClassifier:
             return None
 
         except Exception as e:
-            print(f"    [!!] Volume check failed for {addr[:12]}: {e}")
-            print(f"         — treating as high volume, skipping")
-            return self._halt(
-                addr,
-                "high_volume_infrastructure",
-                "Volume check failed (connection error)",
-                f"Volume probe raised exception — skipping to avoid runaway trace: {e}",
-            )
+            # FIX: a probe EXCEPTION (rate-limit / connection blip) is NOT evidence
+            # of high volume. Treating it as such (the 0da05fe behaviour) halted the
+            # address and non-deterministically dropped already-discovered edges
+            # (e.g. the 0x7506→seed inflows). Per fail-safe rule, log and PROCEED;
+            # only a SUCCESSFUL probe with genuinely high counts halts (see the
+            # _halt calls in the try block above).
+            print(f"    [!!] Volume check failed for {addr[:12]}: {e} — proceeding")
+            return None
 
     def _probe_internal(self, addr: str) -> list:
         """Single-page probe of internal transactions — volume check only."""
