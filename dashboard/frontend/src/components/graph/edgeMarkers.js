@@ -1,7 +1,7 @@
 // Arrowhead marker defs + edge color helpers for the trace graph.
 export const EDGE_COLORS = {
-  outgoing: "#22C55E", // green — funds leaving (forward)
-  incoming: "#2DD4BF", // teal  — funds arriving (backward)
+  outgoing: "#FFFFFF", // white — funds leaving (forward)
+  incoming: "#22C55E", // green — funds arriving (backward)
 };
 
 // Direction of an edge datum. Backward-tagged edges are "incoming".

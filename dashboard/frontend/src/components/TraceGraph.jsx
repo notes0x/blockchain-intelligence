@@ -81,13 +81,13 @@ function Legend({ direction }) {
           <span style={{
             fontSize: "10px", fontFamily: "monospace",
             padding: "2px 8px", borderRadius: "2px",
-            background: "rgba(45,212,191,0.15)", color: EDGE_COLORS.incoming,
+            background: "rgba(34,197,94,0.15)", color: EDGE_COLORS.incoming,
             border: `1px solid ${EDGE_COLORS.incoming}`
           }}>← incoming</span>
           <span style={{
             fontSize: "10px", fontFamily: "monospace",
             padding: "2px 8px", borderRadius: "2px",
-            background: "rgba(34,197,94,0.15)", color: EDGE_COLORS.outgoing,
+            background: "rgba(255,255,255,0.15)", color: EDGE_COLORS.outgoing,
             border: `1px solid ${EDGE_COLORS.outgoing}`
           }}>→ outgoing</span>
         </div>
