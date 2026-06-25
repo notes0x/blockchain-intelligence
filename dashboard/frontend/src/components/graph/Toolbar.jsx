@@ -23,6 +23,13 @@ const CameraIcon = () => (
     <path d="M5.5 4.25l1-1.75h3l1 1.75" strokeLinecap="round" />
   </svg>
 );
+const ImageIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" />
+    <circle cx="5.4" cy="6" r="1.1" />
+    <path d="M2.4 12l3.6-3.5 2.4 2.4 2.6-2.6 2.6 2.6" strokeLinecap="round" />
+  </svg>
+);
 const PlusTagIcon = () => (
   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
     <path d="M8 4.5v7M4.5 8h7" />
@@ -30,11 +37,24 @@ const PlusTagIcon = () => (
   </svg>
 );
 
+const UndoIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M3 8h7.5a3 3 0 0 1 0 6H7" />
+    <path d="M5.5 5L3 8l2.5 3" />
+  </svg>
+);
+const RedoIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M13 8H5.5a3 3 0 0 0 0 6H9" />
+    <path d="M10.5 5L13 8l-2.5 3" />
+  </svg>
+);
+
 function Divider() {
   return <div style={{ height: 1, background: "var(--border-normal)", margin: "1px 3px" }} />;
 }
 
-function Tool({ label, active, onClick, children }) {
+function Tool({ label, active, disabled, onClick, children }) {
   const [hov, setHov] = useState(false);
   return (
     <div
@@ -43,18 +63,19 @@ function Tool({ label, active, onClick, children }) {
       onMouseLeave={() => setHov(false)}
     >
       <button
-        onClick={onClick}
+        onClick={disabled ? undefined : onClick}
         aria-label={label}
         title={label}
+        disabled={disabled}
         style={{
           width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center",
           background: active ? "rgba(232,152,32,0.12)" : "transparent",
           border: `1px solid ${active ? "var(--accent-amber)" : "transparent"}`,
-          borderRadius: 3, cursor: "pointer", padding: 0,
+          borderRadius: 3, cursor: disabled ? "default" : "pointer", padding: 0, opacity: disabled ? 0.4 : 1,
           color: active ? "var(--accent-amber)" : "var(--text-secondary)",
         }}
-        onMouseEnter={(e) => { if (!active) e.currentTarget.style.color = "var(--accent-amber)"; }}
-        onMouseLeave={(e) => { if (!active) e.currentTarget.style.color = "var(--text-secondary)"; }}
+        onMouseEnter={(e) => { if (!active && !disabled) e.currentTarget.style.color = "var(--accent-amber)"; }}
+        onMouseLeave={(e) => { if (!active && !disabled) e.currentTarget.style.color = "var(--text-secondary)"; }}
         onFocus={(e) => { e.currentTarget.style.outline = "1px solid var(--accent-amber)"; e.currentTarget.style.outlineOffset = "1px"; }}
         onBlur={(e)  => { e.currentTarget.style.outline = "none"; }}
       >
@@ -79,7 +100,7 @@ function Tool({ label, active, onClick, children }) {
   );
 }
 
-export default function Toolbar({ onFit, onRecenter, onSearch, onScreenshot, onAddLabel }) {
+export default function Toolbar({ onFit, onRecenter, onSearch, onScreenshot, onAddImage, onAddLabel, onUndo, onRedo, canUndo, canRedo }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [q, setQ] = useState("");
   const [miss, setMiss] = useState(false);
@@ -127,7 +148,11 @@ export default function Toolbar({ onFit, onRecenter, onSearch, onScreenshot, onA
       <Divider />
       <Tool label="SCREENSHOT (PNG)" onClick={onScreenshot}><CameraIcon /></Tool>
       <Divider />
+      <Tool label="ADD IMAGE" onClick={onAddImage}><ImageIcon /></Tool>
       <Tool label="ADD NOTE LABEL" onClick={onAddLabel}><PlusTagIcon /></Tool>
+      <Divider />
+      <Tool label="UNDO" onClick={onUndo} disabled={!canUndo}><UndoIcon /></Tool>
+      <Tool label="REDO" onClick={onRedo} disabled={!canRedo}><RedoIcon /></Tool>
     </div>
   );
 }
