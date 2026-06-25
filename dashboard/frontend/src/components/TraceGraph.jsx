@@ -5,6 +5,11 @@ import { EDGE_COLORS, edgeStroke, ensureArrowMarkers, markerUrlFor, isIncomingEd
 import { buildSimulation } from "./graph/forceLayout.js";
 import Toolbar from "./graph/Toolbar.jsx";
 import Minimap from "./graph/Minimap.jsx";
+import GraphImage from "./graph/GraphImage.jsx";
+import NodeExpander from "./graph/NodeExpander.jsx";
+import useAnnotationHistory from "./graph/useAnnotationHistory.js";
+import useEvidenceImages from "./graph/useEvidenceImages.js";
+import exportGraphPng from "./graph/exportGraphPng.js";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -312,92 +317,6 @@ function CustomLabel({ id, label, setLabels, zoomScale = 1 }) {
   );
 }
 
-// NEW: Phase C — Add Image. An evidence image annotation on the canvas: draggable
-// + resizable (react-rnd), aspect-locked, hover-delete. Lives in the same
-// zoom-synced overlay as the note labels, so it pans/scales with the graph.
-function GraphImage({ id, img, setImages, zoomScale = 1 }) {
-  const [hover, setHover] = useState(false);
-  const onDragStop = (e, d) =>
-    setImages(prev => ({ ...prev, [id]: { ...prev[id], x: d.x, y: d.y } }));
-  const onResizeStop = (e, dir, ref, delta, pos) =>
-    setImages(prev => ({
-      ...prev,
-      [id]: { ...prev[id], w: parseFloat(ref.style.width), h: parseFloat(ref.style.height), x: pos.x, y: pos.y },
-    }));
-  const del = (e) => {
-    e.stopPropagation();
-    setImages(prev => { const n = { ...prev }; delete n[id]; return n; });
-  };
-  return (
-    <Rnd
-      default={{ x: img.x, y: img.y, width: img.w, height: img.h }}
-      bounds={false}
-      onDragStop={onDragStop}
-      onResizeStop={onResizeStop}
-      lockAspectRatio
-      scale={zoomScale}
-      style={{ zIndex: 999 }}
-    >
-      <div
-        onMouseEnter={() => setHover(true)}
-        onMouseLeave={() => setHover(false)}
-        style={{
-          position: "relative", width: "100%", height: "100%",
-          border: "1px solid rgba(232,152,32,0.55)", borderRadius: 3, overflow: "hidden",
-          background: "#0b0f1a", cursor: "move", boxShadow: "0 2px 12px rgba(0,0,0,0.45)",
-        }}
-      >
-        <img
-          src={img.src} alt="evidence" draggable={false}
-          style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", pointerEvents: "none" }}
-        />
-        {hover && (
-          <button
-            onClick={del} title="Remove image"
-            style={{
-              position: "absolute", top: 3, right: 3, width: 18, height: 18, borderRadius: 3,
-              border: "1px solid rgba(229,57,53,0.5)", background: "rgba(11,15,26,0.92)",
-              color: "var(--accent-red)", cursor: "pointer", fontSize: 11, lineHeight: 1, padding: 0,
-            }}
-          >✕</button>
-        )}
-      </div>
-    </Rnd>
-  );
-}
-
-// NEW: Phase D — inline node expander. On node hover a "+" appears; hovering it
-// reveals ← in / ↔ both / → out, each firing a one-hop merge-trace from that node.
-function NodeExpander({ screenX, screenY, rScreen, onExpand, onEnter, onLeave }) {
-  const [open, setOpen] = useState(false);
-  const base = {
-    width: 22, height: 20, display: "flex", alignItems: "center", justifyContent: "center",
-    background: "rgba(11,15,26,0.95)", border: "1px solid var(--border-normal)", borderRadius: 3,
-    color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: "0.72rem", lineHeight: 1,
-    cursor: "pointer", padding: 0,
-  };
-  const amber = (e) => { e.currentTarget.style.color = "var(--accent-amber)"; e.currentTarget.style.borderColor = "var(--accent-amber)"; };
-  const reset = (e) => { e.currentTarget.style.color = "var(--text-secondary)"; e.currentTarget.style.borderColor = "var(--border-normal)"; };
-  return (
-    <div
-      style={{ position: "absolute", left: screenX, top: screenY + rScreen + 8, transform: "translateX(-50%)", zIndex: 26, display: "flex", gap: 3 }}
-      onMouseEnter={onEnter}
-      onMouseLeave={() => { setOpen(false); onLeave(); }}
-    >
-      {!open ? (
-        <button title="Expand node" style={base} onClick={() => setOpen(true)}
-          onMouseEnter={(e) => { setOpen(true); amber(e); }}>+</button>
-      ) : (
-        <>
-          <button title="Trace incoming" style={base} onClick={() => onExpand("backward")} onMouseEnter={amber} onMouseLeave={reset}>←</button>
-          <button title="Trace both"     style={base} onClick={() => onExpand("both")}     onMouseEnter={amber} onMouseLeave={reset}>↔</button>
-          <button title="Trace outgoing" style={base} onClick={() => onExpand("forward")}  onMouseEnter={amber} onMouseLeave={reset}>→</button>
-        </>
-      )}
-    </div>
-  );
-}
-
 export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels }) {
   // Safety aliases — guard against callers that don't pass these props yet
   const _labels    = labels    ?? {};
@@ -430,133 +349,14 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     expHideTimer.current = setTimeout(() => setHovNode(null), 220);
   };
 
-  // NEW: Phase C — Add Image: evidence images stored SERVER-SIDE (durable + shared).
-  // The original file uploads to dashboard/evidence/<seed>/; a per-trace manifest
-  // holds each image's on-canvas layout. State carries the server URL, not base64.
-  const imageInputRef = useRef(null);
-  const imagesReadyRef = useRef(false);   // gate persistence until the load completes
-  const imagesSaveTimer = useRef(null);
-  const [images, setImages] = useState({});
+  // Phase C — Add Image: server-side evidence images (durable + shared)
+  const { images, setImages, imageInputRef, onAddImageClick, onImageFile } = useEvidenceImages(seedAddress);
 
-  // load the server manifest whenever the trace (seed) changes
-  useEffect(() => {
-    const seed = (seedAddress || "").toLowerCase();
-    imagesReadyRef.current = false;
-    if (!seed) { setImages({}); imagesReadyRef.current = true; return; }
-    fetch(`/api/trace/evidence/${seed}/manifest`)
-      .then((r) => (r.ok ? r.json() : { images: {} }))
-      .then((d) => { setImages(d.images || {}); imagesReadyRef.current = true; })
-      .catch(() => { setImages({}); imagesReadyRef.current = true; });
-  }, [seedAddress]);
-
-  // persist layout (positions/sizes) to the server when images change (debounced)
-  useEffect(() => {
-    if (!imagesReadyRef.current) return;          // skip the load-induced change
-    const seed = (seedAddress || "").toLowerCase();
-    if (!seed) return;
-    clearTimeout(imagesSaveTimer.current);
-    imagesSaveTimer.current = setTimeout(() => {
-      fetch(`/api/trace/evidence/${seed}/manifest`, {
-        method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ images }),
-      }).catch(() => {});
-    }, 500);
-  }, [images]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const onAddImageClick = () => imageInputRef.current?.click();
-  const onImageFile = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = ""; // allow re-picking the same file
-    if (!file || !file.type.startsWith("image/")) return;
-    const seed = (seedAddress || "").toLowerCase();
-    if (!seed) { console.warn("[TraceGraph] run a trace before adding evidence"); return; }
-    const fd = new FormData();
-    fd.append("file", file);
-    try {
-      const r = await fetch(`/api/trace/evidence/${seed}`, { method: "POST", body: fd });
-      const data = await r.json();
-      if (!r.ok || !data.url) { console.warn("[TraceGraph] evidence upload failed", data); return; }
-      // initial on-canvas size from the image's natural dimensions
-      const dim = await new Promise((res) => {
-        const im = new Image();
-        im.onload = () => res({ w: im.naturalWidth || 240, h: im.naturalHeight || 180 });
-        im.onerror = () => res({ w: 240, h: 180 });
-        im.src = data.url;
-      });
-      const ds = Math.min(1, 240 / Math.max(dim.w, dim.h));
-      setImages((prev) => ({
-        ...prev,
-        [data.id]: { src: data.url, filename: data.filename, x: 360, y: 200, w: Math.round(dim.w * ds), h: Math.round(dim.h * ds) },
-      }));
-    } catch (err) {
-      console.warn("[TraceGraph] evidence upload error", err);
-    }
-  };
-
-  // ── NEW: Phase C — Undo/Redo for canvas annotations (labels, images, pins) ──
-  const histRef = useRef({ stack: [], pos: -1, until: 0 });
-  const [histVer, setHistVer] = useState(0);
-  const [pinsVer, setPinsVer] = useState(0); // bumped on pin toggle so history captures it
-
-  const snapAnnotations = () => ({
-    labels: JSON.parse(JSON.stringify(_labels || {})),
-    images: JSON.parse(JSON.stringify(images || {})),
-    pins: (graphApiRef.current?.nodes || []).filter((n) => n._pinned).map((n) => n.id),
+  // Phase C — Undo/Redo for canvas annotations (labels, images, pins)
+  const { undo, redo, canUndo, canRedo, recordPinChange } = useAnnotationHistory({
+    labels: _labels, setLabels: _setLabels, images, setImages,
+    graphApiRef, renderPinsRef, persistPositionsRef,
   });
-  const applyPins = (ids) => {
-    const nodes = graphApiRef.current?.nodes || [];
-    const seed = graphApiRef.current?.seed;
-    const want = new Set(ids);
-    nodes.forEach((n) => {
-      if (want.has(n.id) && !n._pinned) { n._pinned = true; n.fx = n.x; n.fy = n.y; }
-      else if (!want.has(n.id) && n._pinned && (n.id || "").toLowerCase() !== seed) { n._pinned = false; n.fx = null; n.fy = null; }
-    });
-    renderPinsRef.current?.();
-    persistPositionsRef.current?.();
-  };
-  const restoreSnap = (snap) => {
-    histRef.current.until = Date.now() + 90; // ignore captures this restore triggers
-    _setLabels(snap.labels || {});
-    setImages(snap.images || {});
-    applyPins(snap.pins || []);
-  };
-
-  // capture one snapshot per discrete annotation change (drag/resize fire once on stop)
-  useEffect(() => {
-    const h = histRef.current;
-    if (Date.now() < h.until) return; // skip restore-induced changes
-    h.stack = h.stack.slice(0, h.pos + 1);
-    h.stack.push(snapAnnotations());
-    if (h.stack.length > 60) h.stack.shift();
-    h.pos = h.stack.length - 1;
-    setHistVer((v) => v + 1);
-  }, [_labels, images, pinsVer]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const undo = () => {
-    const h = histRef.current;
-    if (h.pos > 0) { h.pos -= 1; restoreSnap(h.stack[h.pos]); setHistVer((v) => v + 1); }
-  };
-  const redo = () => {
-    const h = histRef.current;
-    if (h.pos < h.stack.length - 1) { h.pos += 1; restoreSnap(h.stack[h.pos]); setHistVer((v) => v + 1); }
-  };
-
-  // keyboard: Ctrl/Cmd+Z = undo, Ctrl/Cmd+Y = redo (not while typing)
-  useEffect(() => {
-    const onKey = (e) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      const tag = (e.target?.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea" || e.target?.isContentEditable) return;
-      const k = e.key.toLowerCase();
-      if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
-      else if (k === "y") { e.preventDefault(); redo(); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []); // undo/redo read from refs + stable setters, so no stale-closure issue
-
-  const canUndo = histRef.current.pos > 0;
-  const canRedo = histRef.current.pos < histRef.current.stack.length - 1;
 
   // ── Context menu + category filters + analyst marks ──────────────
   const [contextMenu, setContextMenu] = useState({ visible: false, x: 0, y: 0, nodeId: null, nodeLabel: null });
@@ -1777,56 +1577,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     return true;
   };
 
-  const exportPng = () => {
-    const api = graphApiRef.current; if (!api) return;
-    const svgEl = api.svg.node();
-    const W = svgEl.clientWidth || api.width;
-    const H = svgEl.clientHeight || api.height;
-    const c = document.createElement("canvas");
-    c.width = W; c.height = H;
-    const ctx = c.getContext("2d");
-    ctx.fillStyle = "#060a14"; ctx.fillRect(0, 0, W, H);
-    // overlay annotations live in screen space = translate(zoomXY) scale(zoomK),
-    // the SAME transform baked into the rasterised SVG's <g>, so they line up.
-    const k = zoomK, tx = zoomXY.x, ty = zoomXY.y;
-
-    const finalize = () => {
-      // note labels — a dark chip with a blue accent bar + the text
-      Object.values(_labels || {}).forEach((lb) => {
-        if (lb.isEditing || !lb.text) return;
-        const x = tx + lb.x * k, y = ty + lb.y * k, fs = 12 * k, padX = 8 * k, h = 20 * k;
-        ctx.font = `${fs}px monospace`;
-        const tw = ctx.measureText(lb.text).width;
-        ctx.fillStyle = "rgba(15,23,42,0.88)"; ctx.fillRect(x, y, tw + padX * 2, h);
-        ctx.fillStyle = "#3B82F6"; ctx.fillRect(x, y, 2 * k, h);
-        ctx.fillStyle = "#e2e8f0"; ctx.textBaseline = "middle";
-        ctx.fillText(lb.text, x + padX, y + h / 2);
-      });
-      const a = document.createElement("a");
-      a.href = c.toDataURL("image/png");
-      a.download = `trace_${(seedAddress || "graph").slice(0, 10)}.png`;
-      a.click();
-    };
-
-    const drawOverlayImages = () => {
-      const entries = Object.values(images || {});
-      if (!entries.length) { finalize(); return; }
-      let pending = entries.length;
-      const done = () => { if (--pending === 0) finalize(); };
-      entries.forEach((im) => {
-        const i = new Image();
-        i.onload = () => { ctx.drawImage(i, tx + im.x * k, ty + im.y * k, im.w * k, im.h * k); done(); };
-        i.onerror = done;
-        i.src = im.src;
-      });
-    };
-
-    const xml = new XMLSerializer().serializeToString(svgEl);
-    const svgImg = new Image();
-    svgImg.onload = () => { ctx.drawImage(svgImg, 0, 0, W, H); drawOverlayImages(); };
-    svgImg.onerror = () => { console.warn("[TraceGraph] PNG export failed to rasterise SVG"); drawOverlayImages(); };
-    svgImg.src = "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(xml)));
-  };
+  const exportPng = () =>
+    exportGraphPng({ graphApiRef, zoomK, zoomXY, labels: _labels, images, seedAddress });
 
   const zoomBy = (factor) => {
     const api = graphApiRef.current; if (!api) return;
@@ -1846,7 +1598,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     }
     renderPinsRef.current?.();
     persistPositionsRef.current?.();
-    setPinsVer((v) => v + 1); // record pin change for undo history
+    recordPinChange(); // record pin change for undo history
   };
 
   return (
