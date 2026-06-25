@@ -366,6 +366,38 @@ function GraphImage({ id, img, setImages, zoomScale = 1 }) {
   );
 }
 
+// NEW: Phase D — inline node expander. On node hover a "+" appears; hovering it
+// reveals ← in / ↔ both / → out, each firing a one-hop merge-trace from that node.
+function NodeExpander({ screenX, screenY, rScreen, onExpand, onEnter, onLeave }) {
+  const [open, setOpen] = useState(false);
+  const base = {
+    width: 22, height: 20, display: "flex", alignItems: "center", justifyContent: "center",
+    background: "rgba(11,15,26,0.95)", border: "1px solid var(--border-normal)", borderRadius: 3,
+    color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: "0.72rem", lineHeight: 1,
+    cursor: "pointer", padding: 0,
+  };
+  const amber = (e) => { e.currentTarget.style.color = "var(--accent-amber)"; e.currentTarget.style.borderColor = "var(--accent-amber)"; };
+  const reset = (e) => { e.currentTarget.style.color = "var(--text-secondary)"; e.currentTarget.style.borderColor = "var(--border-normal)"; };
+  return (
+    <div
+      style={{ position: "absolute", left: screenX, top: screenY + rScreen + 8, transform: "translateX(-50%)", zIndex: 26, display: "flex", gap: 3 }}
+      onMouseEnter={onEnter}
+      onMouseLeave={() => { setOpen(false); onLeave(); }}
+    >
+      {!open ? (
+        <button title="Expand node" style={base} onClick={() => setOpen(true)}
+          onMouseEnter={(e) => { setOpen(true); amber(e); }}>+</button>
+      ) : (
+        <>
+          <button title="Trace incoming" style={base} onClick={() => onExpand("backward")} onMouseEnter={amber} onMouseLeave={reset}>←</button>
+          <button title="Trace both"     style={base} onClick={() => onExpand("both")}     onMouseEnter={amber} onMouseLeave={reset}>↔</button>
+          <button title="Trace outgoing" style={base} onClick={() => onExpand("forward")}  onMouseEnter={amber} onMouseLeave={reset}>→</button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels }) {
   // Safety aliases — guard against callers that don't pass these props yet
   const _labels    = labels    ?? {};
@@ -388,6 +420,15 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   const [graphNonce, setGraphNonce] = useState(0);
   const renderPinsRef = useRef(null);       // re-render lock glyphs without a rebuild
   const persistPositionsRef = useRef(null); // persist positions/pins from outside buildGraph
+
+  // NEW: Phase D — inline node expander hover state ({id,x,y,r} in graph-space)
+  const [hovNode, setHovNode] = useState(null);
+  const expHideTimer = useRef(null);
+  const showExpander = (info) => { clearTimeout(expHideTimer.current); setHovNode(info); };
+  const scheduleHideExpander = () => {
+    clearTimeout(expHideTimer.current);
+    expHideTimer.current = setTimeout(() => setHovNode(null), 220);
+  };
 
   // NEW: Phase C — Add Image: evidence images stored SERVER-SIDE (durable + shared).
   // The original file uploads to dashboard/evidence/<seed>/; a per-trace manifest
@@ -1121,6 +1162,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .attr("stroke-width", (d) => (nodeTypeMap.get(d.id) === "sanctioned" ? 3 : 1.5))
       .style("cursor", "pointer")
       .on("click", (_, d) => onNodeClick?.(d.id))
+      // NEW: Phase D — reveal the inline "+" expander on node hover
+      .on("mouseenter.exp", (_, d) => showExpander({ id: d.id, x: d.x, y: d.y, r: rScale(d.totalEth) }))
+      .on("mouseleave.exp", scheduleHideExpander)
       // ENHANCEMENT 1: right-click context menu
       .on("contextmenu", (event, d) => {
         event.preventDefault();
@@ -1157,15 +1201,16 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           })
           .on("drag",  (event, d) => {
             if (d._pinned) return; // locked node ignores drag movement
-            // FIX: Use svg.node() NOT g.node() for coordinate space
-            // svg.node() returns coords in SVG space (where simulation operates)
-            // g.node() has zoom/pan transform applied, giving transformed coords (WRONG for setting fx/fy)
-            const coords = d3.pointer(event.sourceEvent, svg.node());
-            d.fx = coords[0];
-            d.fy = coords[1];
+            // Map the SVG-space pointer into the graph's g-space by inverting the
+            // LIVE zoom transform. fx/fy live in g-space; without the invert a
+            // panned/zoomed graph (e.g. fullscreen) makes the node jump by the
+            // transform offset on the first drag tick.
+            const [gx, gy] = d3.zoomTransform(svg.node()).invert(d3.pointer(event.sourceEvent, svg.node()));
+            d.fx = gx;
+            d.fy = gy;
             // Also update x/y directly so edge rendering picks up the position immediately
-            d.x = coords[0];
-            d.y = coords[1];
+            d.x = gx;
+            d.y = gy;
 
             // Update connected edges and their labels in real time (simulation is stopped)
             updateConnectedEdges(d);
@@ -1888,6 +1933,16 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
                 </div>
               ))}
             </div>
+            {hovNode && (
+              <NodeExpander
+                screenX={zoomXY.x + hovNode.x * zoomK}
+                screenY={zoomXY.y + hovNode.y * zoomK}
+                rScreen={hovNode.r * zoomK}
+                onExpand={(dir) => { clearTimeout(expHideTimer.current); setHovNode(null); onTrace?.(hovNode.id, dir); }}
+                onEnter={() => clearTimeout(expHideTimer.current)}
+                onLeave={scheduleHideExpander}
+              />
+            )}
             <FilterBar />
           </div>
         </div>
@@ -1962,6 +2017,16 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               </div>
             ))}
           </div>
+          {hovNode && (
+            <NodeExpander
+              screenX={zoomXY.x + hovNode.x * zoomK}
+              screenY={zoomXY.y + hovNode.y * zoomK}
+              rScreen={hovNode.r * zoomK}
+              onExpand={(dir) => { clearTimeout(expHideTimer.current); setHovNode(null); onTrace?.(hovNode.id, dir); }}
+              onEnter={() => clearTimeout(expHideTimer.current)}
+              onLeave={scheduleHideExpander}
+            />
+          )}
           {edges && edges.length > 0 && <FilterBar />}
         </div>
 

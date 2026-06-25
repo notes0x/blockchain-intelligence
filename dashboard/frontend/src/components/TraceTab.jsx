@@ -287,9 +287,13 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
             let newEdges, newNodes;
 
             if (isForwardPhase) {
-              // Phase 1 of BOTH: tag forward edges, store in dedicated ref
-              newEdges = d.edges.map(e => ({ ...e, traceDir: "forward" }));
-              newNodes = d.nodes || [];
+              // Phase 1 of BOTH: tag forward edges. For a MERGE-both (expanding a
+              // node via the inline "+") fold them into the existing graph; for a
+              // fresh RUN BOTH (merge=false) they replace. Either way the combined
+              // set becomes the forward baseline the backward phase merges onto.
+              const fwd = d.edges.map(e => ({ ...e, traceDir: "forward" }));
+              newEdges = mergeRef.current ? mergeEdges(edgesRef.current, fwd, "forward") : fwd;
+              newNodes = mergeRef.current ? mergeNodeLists(traceNodesRef.current, d.nodes || []) : (d.nodes || []);
               forwardEdgesRef.current = newEdges;
               forwardNodesRef.current = newNodes;
               setEdges(newEdges);
