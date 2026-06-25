@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as d3 from "d3";
 import { Rnd } from "react-rnd";
-import { EDGE_COLORS, edgeStroke, ensureArrowMarkers, markerUrlFor } from "./graph/edgeMarkers.js";
+import { EDGE_COLORS, edgeStroke, ensureArrowMarkers, markerUrlFor, isIncomingEdge } from "./graph/edgeMarkers.js";
 import { buildSimulation } from "./graph/forceLayout.js";
 import Toolbar from "./graph/Toolbar.jsx";
 import Minimap from "./graph/Minimap.jsx";
@@ -802,7 +802,6 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         nodeDirMap.set(tgt, existing && existing !== dir ? "both" : dir);
       }
     }
-    const hasBothDirs = [...new Set(edges.map(e => e.traceDir))].filter(Boolean).length > 1;
 
     const nodeMap = new Map();
     const links = [];
@@ -1034,8 +1033,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     const link = g.append("g").selectAll("path").data(links).join("path")
       .attr("fill",         "none")
-      .attr("stroke",       (d) => edgeStroke(d, hasBothDirs))
-      .attr("marker-end",   (d) => markerUrlFor(d, hasBothDirs, svgEl.__graphId))
+      .attr("stroke",       (d) => edgeStroke(d, direction))
+      .attr("marker-end",   (d) => markerUrlFor(d, direction, svgEl.__graphId))
       .attr("stroke-width", (d) => wScale(d.weight))
       .attr("stroke-opacity", (d) => {
         const srcId = typeof d.source === "string" ? d.source : d.source?.id;
@@ -1102,9 +1101,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .style("pointer-events", "none");
 
     flowDots.each(function(d, i) {
-      const dotColor = hasBothDirs
-        ? (d.traceDir === "backward" ? "#5DADE2" : "#85C1E9")
-        : "#64A4C4";
+      // Match the edge theme so dots read the same as their edge (green in / white out)
+      const dotColor = isIncomingEdge(d, direction) ? EDGE_COLORS.incoming : EDGE_COLORS.outgoing;
       d3.select(this).append("circle")
         .attr("r", 3)
         .attr("fill", dotColor)

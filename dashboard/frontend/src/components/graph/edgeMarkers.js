@@ -4,10 +4,14 @@ export const EDGE_COLORS = {
   incoming: "#22C55E", // green — funds arriving (backward)
 };
 
-// Direction of an edge datum. Backward-tagged edges are "incoming".
-export function edgeStroke(d, hasBothDirs) {
-  if (hasBothDirs && d.traceDir === "backward") return EDGE_COLORS.incoming;
-  return EDGE_COLORS.outgoing;
+// An edge is "incoming" if it's tagged backward (BOTH mode), or — for an
+// untagged single-direction trace — when the trace itself is a backward trace.
+// Colour by that, NOT by hasBothDirs, so a lone backward trace reads green.
+export function isIncomingEdge(d, direction) {
+  return d.traceDir ? d.traceDir === "backward" : direction === "backward";
+}
+export function edgeStroke(d, direction) {
+  return isIncomingEdge(d, direction) ? EDGE_COLORS.incoming : EDGE_COLORS.outgoing;
 }
 
 // Append one <marker> per color into the svg <defs>, id-scoped per graph
@@ -39,7 +43,7 @@ export function ensureArrowMarkers(svgSel, graphId) {
   });
 }
 
-export function markerUrlFor(d, hasBothDirs, graphId) {
-  const name = (hasBothDirs && d.traceDir === "backward") ? "arrow-in" : "arrow-out";
+export function markerUrlFor(d, direction, graphId) {
+  const name = isIncomingEdge(d, direction) ? "arrow-in" : "arrow-out";
   return `url(#${name}-${graphId})`;
 }

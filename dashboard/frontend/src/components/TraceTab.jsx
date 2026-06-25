@@ -396,6 +396,21 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
           }
         }
       }
+      // Retries exhausted with no edges. In BOTH mode the forward leg can be
+      // legitimately empty (a seed with only inflows) — don't strand the trace:
+      // record an empty forward baseline and still run the backward leg.
+      if (bothPhaseRef.current === "forward") {
+        forwardEdgesRef.current = [];
+        forwardNodesRef.current = [];
+        bothPhaseRef.current = "backward";
+        setBothPhase("backward");
+        setTimeout(() => { runTrace(address.trim(), "backward", true); }, 600);
+        return;
+      }
+      // Backward-empty (or single-direction empty): clear the phase so the next
+      // trace starts clean, then stop the loader.
+      bothPhaseRef.current = null;
+      setBothPhase(null);
       setEdgesLoading(false);
     };
 
@@ -412,7 +427,9 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   );
 
   useEffect(() => {
-    if (streamDone && jobId && edges.length === 0 && !fetchedRef.current && bothPhaseRef.current === null) { // NEW: Prompt16 — skip if handleDone already fetched
+    // Fallback fetch only when handleDone hasn't claimed it (fetchedRef) AND we're
+    // not mid-BOTH (bothPhaseRef null) — otherwise it races/clobbers the merge.
+    if (streamDone && jobId && edges.length === 0 && !fetchedRef.current && bothPhaseRef.current === null) {
       setEdgesLoading(true);
       // FIX 2: Retry with exponential backoff if edges still empty after initial fetch
       const fetchWithRetry = async (maxRetries = 5) => {
