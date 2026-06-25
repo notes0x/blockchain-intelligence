@@ -266,3 +266,10 @@
 .watch-btn--loading { opacity: 0.5; cursor: wait; }
 .watch-btn--error   { border-color: #e74c3c; color: #e74c3c; }
 .watch-btn:disabled { cursor: not-allowed; opacity: 0.4; }
+
+/* Graph tool-palette slide-out labels (the instrument-tray signature) */
+.graph-tool-label { transition: opacity .14s ease, transform .14s ease; }
+@media (prefers-reduced-motion: reduce) {
+  /* honour reduced-motion: fade only, no slide */
+  .graph-tool-label { transition: opacity .14s ease; transform: translateY(-50%) !important; }
+}

@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import * as d3 from "d3";
 import { Rnd } from "react-rnd";
+import { EDGE_COLORS, edgeStroke, ensureArrowMarkers, markerUrlFor, isIncomingEdge } from "./graph/edgeMarkers.js";
+import { buildSimulation } from "./graph/forceLayout.js";
+import Toolbar from "./graph/Toolbar.jsx";
+import Minimap from "./graph/Minimap.jsx";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -79,14 +83,14 @@ function Legend({ direction }) {
           <span style={{
             fontSize: "10px", fontFamily: "monospace",
             padding: "2px 8px", borderRadius: "2px",
-            background: "rgba(45,90,90,0.3)", color: "#5DADE2",
-            border: "1px solid rgba(45,90,90,0.6)"
+            background: "rgba(34,197,94,0.15)", color: EDGE_COLORS.incoming,
+            border: `1px solid ${EDGE_COLORS.incoming}`
           }}>← incoming</span>
           <span style={{
             fontSize: "10px", fontFamily: "monospace",
             padding: "2px 8px", borderRadius: "2px",
-            background: "rgba(45,74,107,0.3)", color: "#85C1E9",
-            border: "1px solid rgba(45,74,107,0.6)"
+            background: "rgba(255,255,255,0.15)", color: EDGE_COLORS.outgoing,
+            border: `1px solid ${EDGE_COLORS.outgoing}`
           }}>→ outgoing</span>
         </div>
       ) : direction ? (
@@ -308,6 +312,92 @@ function CustomLabel({ id, label, setLabels, zoomScale = 1 }) {
   );
 }
 
+// NEW: Phase C — Add Image. An evidence image annotation on the canvas: draggable
+// + resizable (react-rnd), aspect-locked, hover-delete. Lives in the same
+// zoom-synced overlay as the note labels, so it pans/scales with the graph.
+function GraphImage({ id, img, setImages, zoomScale = 1 }) {
+  const [hover, setHover] = useState(false);
+  const onDragStop = (e, d) =>
+    setImages(prev => ({ ...prev, [id]: { ...prev[id], x: d.x, y: d.y } }));
+  const onResizeStop = (e, dir, ref, delta, pos) =>
+    setImages(prev => ({
+      ...prev,
+      [id]: { ...prev[id], w: parseFloat(ref.style.width), h: parseFloat(ref.style.height), x: pos.x, y: pos.y },
+    }));
+  const del = (e) => {
+    e.stopPropagation();
+    setImages(prev => { const n = { ...prev }; delete n[id]; return n; });
+  };
+  return (
+    <Rnd
+      default={{ x: img.x, y: img.y, width: img.w, height: img.h }}
+      bounds={false}
+      onDragStop={onDragStop}
+      onResizeStop={onResizeStop}
+      lockAspectRatio
+      scale={zoomScale}
+      style={{ zIndex: 999 }}
+    >
+      <div
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
+        style={{
+          position: "relative", width: "100%", height: "100%",
+          border: "1px solid rgba(232,152,32,0.55)", borderRadius: 3, overflow: "hidden",
+          background: "#0b0f1a", cursor: "move", boxShadow: "0 2px 12px rgba(0,0,0,0.45)",
+        }}
+      >
+        <img
+          src={img.src} alt="evidence" draggable={false}
+          style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", pointerEvents: "none" }}
+        />
+        {hover && (
+          <button
+            onClick={del} title="Remove image"
+            style={{
+              position: "absolute", top: 3, right: 3, width: 18, height: 18, borderRadius: 3,
+              border: "1px solid rgba(229,57,53,0.5)", background: "rgba(11,15,26,0.92)",
+              color: "var(--accent-red)", cursor: "pointer", fontSize: 11, lineHeight: 1, padding: 0,
+            }}
+          >✕</button>
+        )}
+      </div>
+    </Rnd>
+  );
+}
+
+// NEW: Phase D — inline node expander. On node hover a "+" appears; hovering it
+// reveals ← in / ↔ both / → out, each firing a one-hop merge-trace from that node.
+function NodeExpander({ screenX, screenY, rScreen, onExpand, onEnter, onLeave }) {
+  const [open, setOpen] = useState(false);
+  const base = {
+    width: 22, height: 20, display: "flex", alignItems: "center", justifyContent: "center",
+    background: "rgba(11,15,26,0.95)", border: "1px solid var(--border-normal)", borderRadius: 3,
+    color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: "0.72rem", lineHeight: 1,
+    cursor: "pointer", padding: 0,
+  };
+  const amber = (e) => { e.currentTarget.style.color = "var(--accent-amber)"; e.currentTarget.style.borderColor = "var(--accent-amber)"; };
+  const reset = (e) => { e.currentTarget.style.color = "var(--text-secondary)"; e.currentTarget.style.borderColor = "var(--border-normal)"; };
+  return (
+    <div
+      style={{ position: "absolute", left: screenX, top: screenY + rScreen + 8, transform: "translateX(-50%)", zIndex: 26, display: "flex", gap: 3 }}
+      onMouseEnter={onEnter}
+      onMouseLeave={() => { setOpen(false); onLeave(); }}
+    >
+      {!open ? (
+        <button title="Expand node" style={base} onClick={() => setOpen(true)}
+          onMouseEnter={(e) => { setOpen(true); amber(e); }}>+</button>
+      ) : (
+        <>
+          <button title="Trace incoming" style={base} onClick={() => onExpand("backward")} onMouseEnter={amber} onMouseLeave={reset}>←</button>
+          <button title="Trace both"     style={base} onClick={() => onExpand("both")}     onMouseEnter={amber} onMouseLeave={reset}>↔</button>
+          <button title="Trace outgoing" style={base} onClick={() => onExpand("forward")}  onMouseEnter={amber} onMouseLeave={reset}>→</button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels }) {
   // Safety aliases — guard against callers that don't pass these props yet
   const _labels    = labels    ?? {};
@@ -322,6 +412,151 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   const [zoomK, setZoomK]   = useState(1);
   const [zoomXY, setZoomXY] = useState({ x: 0, y: 0 });
   const overlayRef = useRef(null); // direct DOM ref for transform (no re-render on tick)
+  // NEW: Phase C — live handle to the most-recently-built graph (zoom behaviour,
+  // sim, node array, dims, rScale, seed) so the floating tool palette can drive
+  // fit / recenter / search without rebuilding the graph.
+  const graphApiRef = useRef(null);
+  // bumped after each build + on settle so the minimap re-reads node positions
+  const [graphNonce, setGraphNonce] = useState(0);
+  const renderPinsRef = useRef(null);       // re-render lock glyphs without a rebuild
+  const persistPositionsRef = useRef(null); // persist positions/pins from outside buildGraph
+
+  // NEW: Phase D — inline node expander hover state ({id,x,y,r} in graph-space)
+  const [hovNode, setHovNode] = useState(null);
+  const expHideTimer = useRef(null);
+  const showExpander = (info) => { clearTimeout(expHideTimer.current); setHovNode(info); };
+  const scheduleHideExpander = () => {
+    clearTimeout(expHideTimer.current);
+    expHideTimer.current = setTimeout(() => setHovNode(null), 220);
+  };
+
+  // NEW: Phase C — Add Image: evidence images stored SERVER-SIDE (durable + shared).
+  // The original file uploads to dashboard/evidence/<seed>/; a per-trace manifest
+  // holds each image's on-canvas layout. State carries the server URL, not base64.
+  const imageInputRef = useRef(null);
+  const imagesReadyRef = useRef(false);   // gate persistence until the load completes
+  const imagesSaveTimer = useRef(null);
+  const [images, setImages] = useState({});
+
+  // load the server manifest whenever the trace (seed) changes
+  useEffect(() => {
+    const seed = (seedAddress || "").toLowerCase();
+    imagesReadyRef.current = false;
+    if (!seed) { setImages({}); imagesReadyRef.current = true; return; }
+    fetch(`/api/trace/evidence/${seed}/manifest`)
+      .then((r) => (r.ok ? r.json() : { images: {} }))
+      .then((d) => { setImages(d.images || {}); imagesReadyRef.current = true; })
+      .catch(() => { setImages({}); imagesReadyRef.current = true; });
+  }, [seedAddress]);
+
+  // persist layout (positions/sizes) to the server when images change (debounced)
+  useEffect(() => {
+    if (!imagesReadyRef.current) return;          // skip the load-induced change
+    const seed = (seedAddress || "").toLowerCase();
+    if (!seed) return;
+    clearTimeout(imagesSaveTimer.current);
+    imagesSaveTimer.current = setTimeout(() => {
+      fetch(`/api/trace/evidence/${seed}/manifest`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ images }),
+      }).catch(() => {});
+    }, 500);
+  }, [images]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onAddImageClick = () => imageInputRef.current?.click();
+  const onImageFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allow re-picking the same file
+    if (!file || !file.type.startsWith("image/")) return;
+    const seed = (seedAddress || "").toLowerCase();
+    if (!seed) { console.warn("[TraceGraph] run a trace before adding evidence"); return; }
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const r = await fetch(`/api/trace/evidence/${seed}`, { method: "POST", body: fd });
+      const data = await r.json();
+      if (!r.ok || !data.url) { console.warn("[TraceGraph] evidence upload failed", data); return; }
+      // initial on-canvas size from the image's natural dimensions
+      const dim = await new Promise((res) => {
+        const im = new Image();
+        im.onload = () => res({ w: im.naturalWidth || 240, h: im.naturalHeight || 180 });
+        im.onerror = () => res({ w: 240, h: 180 });
+        im.src = data.url;
+      });
+      const ds = Math.min(1, 240 / Math.max(dim.w, dim.h));
+      setImages((prev) => ({
+        ...prev,
+        [data.id]: { src: data.url, filename: data.filename, x: 360, y: 200, w: Math.round(dim.w * ds), h: Math.round(dim.h * ds) },
+      }));
+    } catch (err) {
+      console.warn("[TraceGraph] evidence upload error", err);
+    }
+  };
+
+  // ── NEW: Phase C — Undo/Redo for canvas annotations (labels, images, pins) ──
+  const histRef = useRef({ stack: [], pos: -1, until: 0 });
+  const [histVer, setHistVer] = useState(0);
+  const [pinsVer, setPinsVer] = useState(0); // bumped on pin toggle so history captures it
+
+  const snapAnnotations = () => ({
+    labels: JSON.parse(JSON.stringify(_labels || {})),
+    images: JSON.parse(JSON.stringify(images || {})),
+    pins: (graphApiRef.current?.nodes || []).filter((n) => n._pinned).map((n) => n.id),
+  });
+  const applyPins = (ids) => {
+    const nodes = graphApiRef.current?.nodes || [];
+    const seed = graphApiRef.current?.seed;
+    const want = new Set(ids);
+    nodes.forEach((n) => {
+      if (want.has(n.id) && !n._pinned) { n._pinned = true; n.fx = n.x; n.fy = n.y; }
+      else if (!want.has(n.id) && n._pinned && (n.id || "").toLowerCase() !== seed) { n._pinned = false; n.fx = null; n.fy = null; }
+    });
+    renderPinsRef.current?.();
+    persistPositionsRef.current?.();
+  };
+  const restoreSnap = (snap) => {
+    histRef.current.until = Date.now() + 90; // ignore captures this restore triggers
+    _setLabels(snap.labels || {});
+    setImages(snap.images || {});
+    applyPins(snap.pins || []);
+  };
+
+  // capture one snapshot per discrete annotation change (drag/resize fire once on stop)
+  useEffect(() => {
+    const h = histRef.current;
+    if (Date.now() < h.until) return; // skip restore-induced changes
+    h.stack = h.stack.slice(0, h.pos + 1);
+    h.stack.push(snapAnnotations());
+    if (h.stack.length > 60) h.stack.shift();
+    h.pos = h.stack.length - 1;
+    setHistVer((v) => v + 1);
+  }, [_labels, images, pinsVer]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const undo = () => {
+    const h = histRef.current;
+    if (h.pos > 0) { h.pos -= 1; restoreSnap(h.stack[h.pos]); setHistVer((v) => v + 1); }
+  };
+  const redo = () => {
+    const h = histRef.current;
+    if (h.pos < h.stack.length - 1) { h.pos += 1; restoreSnap(h.stack[h.pos]); setHistVer((v) => v + 1); }
+  };
+
+  // keyboard: Ctrl/Cmd+Z = undo, Ctrl/Cmd+Y = redo (not while typing)
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || e.target?.isContentEditable) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+      else if (k === "y") { e.preventDefault(); redo(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []); // undo/redo read from refs + stable setters, so no stale-closure issue
+
+  const canUndo = histRef.current.pos > 0;
+  const canRedo = histRef.current.pos < histRef.current.stack.length - 1;
 
   // ── Context menu + category filters + analyst marks ──────────────
   const [contextMenu, setContextMenu] = useState({ visible: false, x: 0, y: 0, nodeId: null, nodeLabel: null });
@@ -493,7 +728,16 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       const ry1 = source.y + (Math.sin(baseAngle + angleShift) * rSrc);
       const rx2 = target.x - (Math.cos(baseAngle + angleShift) * rTgt);
       const ry2 = target.y - (Math.sin(baseAngle + angleShift) * rTgt);
-      return `M ${rx1} ${ry1} Q ${midX + nx} ${midY + ny} ${rx2} ${ry2}`;
+      // Recompute mid + perpendicular from the ROTATED endpoints so the control
+      // point is consistent with the actual path ends. Using the un-rotated
+      // midX/nx here left the endpoint tangent skewed, which made the arrowhead
+      // land off the node boundary and rotate against the curve on fanned edges.
+      const rMidX = (rx1 + rx2) / 2;
+      const rMidY = (ry1 + ry2) / 2;
+      const rLen  = Math.sqrt((rx2 - rx1) ** 2 + (ry2 - ry1) ** 2) || 1;
+      const rnx   = -(ry2 - ry1) / rLen * totalOffset;
+      const rny   =  (rx2 - rx1) / rLen * totalOffset;
+      return `M ${rx1} ${ry1} Q ${rMidX + rnx} ${rMidY + rny} ${rx2} ${ry2}`;
     }
     return `M ${x1} ${y1} Q ${midX + nx} ${midY + ny} ${x2} ${y2}`;
   }
@@ -558,7 +802,6 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         nodeDirMap.set(tgt, existing && existing !== dir ? "both" : dir);
       }
     }
-    const hasBothDirs = [...new Set(edges.map(e => e.traceDir))].filter(Boolean).length > 1;
 
     const nodeMap = new Map();
     const links = [];
@@ -601,6 +844,28 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const maxEth = Math.max(...graphNodes.map((n) => n.totalEth), 1);
     const rScale = d3.scaleSqrt().domain([0, maxEth]).range([6, 28]);
 
+    // NEW: Phase A.3 — persist every node's ABSOLUTE position into the shared
+    // 'blockchain_last_trace' slot. Absolute (not seed-relative rdx/rdy) so the
+    // sim can re-seed pre-settled on reload → no opening jump. Merges into the
+    // existing entry written by TraceTab (which already stores x/y).
+    const persistPositions = () => {
+      try {
+        const prev = JSON.parse(localStorage.getItem('blockchain_last_trace') || 'null');
+        if (!prev) return;
+        const byId = new Map((prev.nodes || []).map((n) => [n.id, n]));
+        graphNodes.forEach((n) => {
+          if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) return;
+          const e = byId.get(n.id) || { id: n.id };
+          e.x = n.x; e.y = n.y;
+          e.pinned = !!n._pinned; // NEW: Phase C — persist lock state
+          delete e.rdx; delete e.rdy; // drop legacy seed-relative fields
+          byId.set(n.id, e);
+        });
+        prev.nodes = [...byId.values()];
+        localStorage.setItem('blockchain_last_trace', JSON.stringify(prev));
+      } catch { /* silent */ }
+    };
+
     // Restore node positions from seed-relative offsets.
     // Seed centre in THIS canvas = width/2, height/2 (it gets pinned below).
     // All other nodes offset from that centre — works in any canvas size.
@@ -614,19 +879,24 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           state.nodes.forEach(savedNode => {
             const node = graphNodes.find(n => n.id === savedNode.id);
             if (!node) return;
-            if (savedNode.rdx !== undefined && savedNode.rdy !== undefined) {
-              // New format: seed-relative offsets
-              node.x  = centreX + savedNode.rdx;
-              node.y  = centreY + savedNode.rdy;
-              node.fx = node.x;
-              node.fy = node.y;
-            } else if (savedNode.x !== undefined && savedNode.y !== undefined) {
-              // Legacy format: absolute coords — use as-is for backwards compat
-              node.x  = savedNode.x;
-              node.y  = savedNode.y;
-              node.fx = savedNode.x;
-              node.fy = savedNode.y;
+            if (savedNode.x !== undefined && savedNode.y !== undefined) {
+              // NEW: Phase A.3 — absolute coords (current format)
+              node.x = savedNode.x;
+              node.y = savedNode.y;
+            } else if (savedNode.rdx !== undefined && savedNode.rdy !== undefined) {
+              // Legacy format: seed-relative offsets
+              node.x = centreX + savedNode.rdx;
+              node.y = centreY + savedNode.rdy;
+            } else {
+              return;
             }
+            // NEW: Phase A.2 — freeze existing nodes at their saved spot so an
+            // expansion can't shove them around, and mark _saved so forceRadial
+            // (forceLayout.js) never pulls a hand-placed node toward the rings.
+            node.fx = node.x;
+            node.fy = node.y;
+            node._saved = true;
+            node._pinned = !!savedNode.pinned; // NEW: Phase C — restore lock state
           });
         }
       } catch (e) { /* silent */ }
@@ -650,6 +920,35 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       console.warn(`[TraceGraph] WARNING: Seed node NOT found for ${seed}. Available nodes:`, graphNodes.map(n => n.id.toLowerCase()).slice(0, 5));
     }
 
+    // NEW: Phase A.2 — pre-seed freshly-added nodes (no saved/seed position) at
+    // a positioned neighbour (their "parent") so an expansion grows OUT of the
+    // parent instead of every new node flying in from the origin. New nodes are
+    // left unfrozen (no fx/fy) so only they settle while existing nodes hold.
+    {
+      // Placed = has a finite position on BOTH axes (x or fx, y or fy). The seed
+      // carries fx/fy before D3 ticks; saved nodes carry x/y; new nodes neither.
+      const isPlaced = (n) =>
+        Number.isFinite(Number.isFinite(n.x) ? n.x : n.fx) &&
+        Number.isFinite(Number.isFinite(n.y) ? n.y : n.fy);
+      const adj = new Map(graphNodes.map((n) => [n.id, []]));
+      links.forEach((l) => {
+        const s = typeof l.source === "object" ? l.source.id : l.source;
+        const t = typeof l.target === "object" ? l.target.id : l.target;
+        adj.get(s)?.push(t);
+        adj.get(t)?.push(s);
+      });
+      graphNodes.forEach((n) => {
+        if (isPlaced(n)) return; // saved node or seed already has a position
+        const parent = (adj.get(n.id) || [])
+          .map((id) => graphNodes.find((g) => g.id === id))
+          .find((p) => p && isPlaced(p));
+        const px = parent ? (Number.isFinite(parent.x) ? parent.x : parent.fx) : width / 2;
+        const py = parent ? (Number.isFinite(parent.y) ? parent.y : parent.fy) : height / 2;
+        n.x = px + (Math.random() - 0.5) * 40;
+        n.y = py + (Math.random() - 0.5) * 40;
+      });
+    }
+
     d3.select(svgEl).selectAll("*").remove();
 
     const svg = d3
@@ -668,10 +967,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       }
     });
 
+    ensureArrowMarkers(svg, svgEl.__graphId);
+
     const g = svg.append("g");
 
-    svg.call(
-      d3.zoom()
+    const zoom = d3.zoom()
         .scaleExtent([0.2, 5])
         .on("zoom", (event) => {
           // Update SVG graph (D3 direct DOM — no React re-render)
@@ -689,8 +989,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           const { k, x, y } = event.transform;
           setZoomK(k);
           setZoomXY({ x, y });
-        })
-    );
+        });
+    svg.call(zoom);
 
     // Right-click on empty canvas: suppress browser menu, close ours.
     // Node-level contextmenu handlers stopPropagation, so this only
@@ -703,45 +1003,38 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     // Analyst verdict marks (suspicious/verified) persisted per seed
     const marks = loadMarks();
 
-    // Professional fund-flow layout: stable hierarchical arrangement
-    // - Seed pinned to center
-    // - Strong link forces keep related nodes together
-    // - Reduced charge prevents excessive spreading
-    // - No center force (seed pin is sufficient)
-    const sim = d3
-      .forceSimulation(graphNodes)
-      .force("link", d3.forceLink(links).id((d) => d.id).distance(200).strength(0.8))
-      .force("charge", d3.forceManyBody().strength(-300).distanceMax(500))
-      .force("collision", d3.forceCollide().radius((d) => rScale(d.totalEth) + 15).iterations(2));
-    // Note: no center force — seed node is pinned, other nodes arrange radially around it
+    // Force-directed layout: hop-radial rings with collision avoidance.
+    // buildSimulation handles link distance, charge, collision, x/y centering,
+    // and radial pull (exempts saved/pinned nodes so positions are preserved).
+    const sim = buildSimulation({ nodes: graphNodes, links, width, height, seedId: seed, rScale });
 
-    // Directional x-force — active only in BOTH mode.
-    // Pushes forward (outgoing) nodes right, backward (incoming) nodes left.
-    // Seed stays pinned at center and is unaffected.
-    if (hasBothDirs) {
-      sim.force("x", d3.forceX((d) => {
-        if (d.id.toLowerCase() === seed) return width / 2;
-        const dir = nodeDirMap.get(d.id.toLowerCase());
-        if (dir === "forward")  return width * 0.70;  // outgoing → right 70%
-        if (dir === "backward") return width * 0.30;  // incoming → left 30%
-        return width / 2;                              // "both" or unknown → center
-      }).strength(0.25));
+    // NEW: Phase A.2/A.3 — deterministic release-and-persist when the layout
+    // settles (fires once alpha < alphaMin; replaces the old fixed-timeout idea).
+    // Newly-settled nodes get pinned where they landed and marked _saved, so the
+    // next expansion treats them as fixed; every position is persisted as
+    // absolute x/y so a reload re-seeds the sim pre-settled (no opening jump).
+    sim.on("end", () => {
+      graphNodes.forEach((n) => {
+        if (n.fx == null && Number.isFinite(n.x)) n.fx = n.x;
+        if (n.fy == null && Number.isFinite(n.y)) n.fy = n.y;
+        n._saved = true;
+      });
+      persistPositions();
+      setGraphNonce((v) => v + 1); // refresh minimap with settled positions
+    });
 
-      // Spread nodes vertically more generously when both directions present
-      sim.force("y", d3.forceY(height / 2).strength(0.04));
-    }
+    // NEW: Phase C — publish a live handle to this freshly-built graph so the
+    // floating tool palette can drive zoom/fit/recenter/search.
+    graphApiRef.current = { svg, zoom, sim, nodes: graphNodes, width, height, rScale, seed };
+    setGraphNonce((v) => v + 1); // initial minimap paint once the graph exists
 
     const maxW = Math.max(...links.map((l) => l.weight), 1);
     const wScale = d3.scaleLinear().domain([0, maxW]).range([1, 5]);
 
     const link = g.append("g").selectAll("path").data(links).join("path")
       .attr("fill",         "none")
-      .attr("stroke",       (d) => {
-        if (!hasBothDirs) return "#2D4A6B";
-        // Incoming (backward) edges: warm slate-teal
-        // Outgoing (forward) edges: current blue
-        return d.traceDir === "backward" ? "#2D5A5A" : "#2D4A6B";
-      })
+      .attr("stroke",       (d) => edgeStroke(d, direction))
+      .attr("marker-end",   (d) => markerUrlFor(d, direction, svgEl.__graphId))
       .attr("stroke-width", (d) => wScale(d.weight))
       .attr("stroke-opacity", (d) => {
         const srcId = typeof d.source === "string" ? d.source : d.source?.id;
@@ -808,9 +1101,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .style("pointer-events", "none");
 
     flowDots.each(function(d, i) {
-      const dotColor = hasBothDirs
-        ? (d.traceDir === "backward" ? "#5DADE2" : "#85C1E9")
-        : "#64A4C4";
+      // Match the edge theme so dots read the same as their edge (green in / white out)
+      const dotColor = isIncomingEdge(d, direction) ? EDGE_COLORS.incoming : EDGE_COLORS.outgoing;
       d3.select(this).append("circle")
         .attr("r", 3)
         .attr("fill", dotColor)
@@ -868,6 +1160,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .attr("stroke-width", (d) => (nodeTypeMap.get(d.id) === "sanctioned" ? 3 : 1.5))
       .style("cursor", "pointer")
       .on("click", (_, d) => onNodeClick?.(d.id))
+      // NEW: Phase D — reveal the inline "+" expander on node hover
+      .on("mouseenter.exp", (_, d) => showExpander({ id: d.id, x: d.x, y: d.y, r: rScale(d.totalEth) }))
+      .on("mouseleave.exp", scheduleHideExpander)
       // ENHANCEMENT 1: right-click context menu
       .on("contextmenu", (event, d) => {
         event.preventDefault();
@@ -892,6 +1187,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .call(
         d3.drag()
           .on("start", (event, d) => {
+            if (d._pinned) return; // pinned node is locked — drag is a no-op
             draggedNodeId = d.id;
             // Store current alpha to restore it on drag end
             lastAlpha = sim.alpha();
@@ -902,15 +1198,17 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             console.log(`[D3 Drag] START node ${d.id.slice(0,6)}: pinned at (${d.x.toFixed(1)}, ${d.y.toFixed(1)})`);
           })
           .on("drag",  (event, d) => {
-            // FIX: Use svg.node() NOT g.node() for coordinate space
-            // svg.node() returns coords in SVG space (where simulation operates)
-            // g.node() has zoom/pan transform applied, giving transformed coords (WRONG for setting fx/fy)
-            const coords = d3.pointer(event.sourceEvent, svg.node());
-            d.fx = coords[0];
-            d.fy = coords[1];
+            if (d._pinned) return; // locked node ignores drag movement
+            // Map the SVG-space pointer into the graph's g-space by inverting the
+            // LIVE zoom transform. fx/fy live in g-space; without the invert a
+            // panned/zoomed graph (e.g. fullscreen) makes the node jump by the
+            // transform offset on the first drag tick.
+            const [gx, gy] = d3.zoomTransform(svg.node()).invert(d3.pointer(event.sourceEvent, svg.node()));
+            d.fx = gx;
+            d.fy = gy;
             // Also update x/y directly so edge rendering picks up the position immediately
-            d.x = coords[0];
-            d.y = coords[1];
+            d.x = gx;
+            d.y = gy;
 
             // Update connected edges and their labels in real time (simulation is stopped)
             updateConnectedEdges(d);
@@ -948,37 +1246,17 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           })
           // Professional behavior: keep node fixed after dragging (don't snap back)
           .on("end",   (event, d) => {
+            if (d._pinned) return; // locked node — nothing to settle or persist
             console.log(`[D3 Drag] END node ${d.id.slice(0,6)}: final pos (${d.fx.toFixed(1)}, ${d.fy.toFixed(1)})`);
             if (!event.active) {
               // Minimal restart just to update edge paths for settled neighbours.
               // alphaTarget stays at 0 so sim cools immediately — nodes don't chase.
               sim.alpha(0.03).alphaTarget(0).restart();
             }
-            // Save positions as seed-relative offsets so they restore
-            // correctly in both normal (500px) and expanded (fullscreen) views
-            const saved = localStorage.getItem('blockchain_last_trace');
-            if (saved) {
-              try {
-                const state = JSON.parse(saved);
-                if (!state.nodes) state.nodes = [];
-                // Seed is always at canvas centre — use it as the reference origin
-                const seedPos = graphNodes.find(n => n.id.toLowerCase() === seed);
-                const originX = seedPos ? seedPos.x : width / 2;
-                const originY = seedPos ? seedPos.y : height / 2;
-                const existingNode = state.nodes.find(n => n.id === d.id);
-                const entry = {
-                  id:  d.id,
-                  rdx: d.x - originX,   // offset from seed
-                  rdy: d.y - originY,
-                };
-                if (existingNode) {
-                  Object.assign(existingNode, entry);
-                } else {
-                  state.nodes.push(entry);
-                }
-                localStorage.setItem('blockchain_last_trace', JSON.stringify(state));
-              } catch (e) { /* silent */ }
-            }
+            // NEW: Phase A.3 — the drag already fixed this node via fx/fy above;
+            // persist ALL node positions as absolute x/y so the layout restores
+            // pixel-exact (replaces the old seed-relative rdx/rdy write).
+            persistPositions();
             draggedNodeId = null;
           })
       );
@@ -1145,6 +1423,34 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     // All position updates in one place so both the tick handler and the
     // seed whole-graph drag can repaint everything identically
+    // NEW: Phase C — lock-glyph layer for pinned nodes. Re-joined on toggle and
+    // repositioned each tick; a small amber padlock at the node's upper-right.
+    const pinLayer = g.append("g");
+    const renderPins = () => {
+      const sel = pinLayer.selectAll("g.pin-lock").data(graphNodes.filter((d) => d._pinned), (d) => d.id);
+      sel.exit().remove();
+      const ent = sel.enter().append("g").attr("class", "pin-lock").style("pointer-events", "none");
+      // dashed amber ring around the locked node — the obvious "this is pinned" cue
+      ent.append("circle").attr("class", "pin-ring").attr("fill", "none")
+        .attr("stroke", "#e89820").attr("stroke-width", 1.6).attr("stroke-dasharray", "4 3");
+      // padlock badge on a dark disc at the node's upper-right
+      const badge = ent.append("g").attr("class", "pin-badge");
+      badge.append("circle").attr("r", 8).attr("fill", "#0b0f1a").attr("stroke", "#e89820").attr("stroke-width", 1.2);
+      badge.append("rect").attr("x", -3).attr("y", -0.5).attr("width", 6).attr("height", 4.6).attr("rx", 1).attr("fill", "#e89820");
+      badge.append("path").attr("d", "M-1.8,-0.5 V-1.9 a1.8,1.8 0 0 1 3.6,0 V-0.5")
+        .attr("fill", "none").attr("stroke", "#e89820").attr("stroke-width", 1.1);
+      const merged = ent.merge(sel);
+      merged.select(".pin-ring")
+        .attr("cx", (d) => d.x).attr("cy", (d) => d.y).attr("r", (d) => rScale(d.totalEth) + 4);
+      merged.select(".pin-badge").attr("transform", (d) => {
+        const o = (rScale(d.totalEth) + 4) * 0.707;
+        return `translate(${d.x + o}, ${d.y - o})`;
+      });
+    };
+    renderPins();
+    renderPinsRef.current = renderPins;
+    persistPositionsRef.current = persistPositions;
+
     function redrawAll() {
       link.attr("d", (d) => bezierPath(d.source, d.target, rScale, d.curveOffset || 0));
       edgeLabel.attr("transform", (d) => {
@@ -1166,13 +1472,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       entityBadge.attr("transform", (d) =>
         `translate(${d.x + rScale(d.totalEth) * 0.7}, ${d.y - rScale(d.totalEth) * 0.7})`
       );
+      renderPins(); // keep lock glyphs attached to their nodes
     }
 
     sim.on("tick", redrawAll);
-    sim.on("end", () => {
-      // Lock every node permanently so no future simulation run can move them
-      graphNodes.forEach(n => { n.fx = n.x; n.fy = n.y; });
-    });
 
     // Register selections so context-menu marks and category filters can
     // update the live graph without a rebuild
@@ -1420,12 +1723,139 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       <MenuItem onClick={() => { markNode(contextMenu.nodeId, "verified"); closeMenu(); }}>
         ✓ Mark verified
       </MenuItem>
+      <MenuItem onClick={() => { togglePin(contextMenu.nodeId); closeMenu(); }}>
+        {graphApiRef.current?.nodes?.find((n) => n.id === contextMenu.nodeId)?._pinned
+          ? "🔓 Unpin node" : "🔒 Pin node"}
+      </MenuItem>
     </div>
   );
+
+  // ── NEW: Phase C — tool-palette actions (drive the live graph via graphApiRef) ──
+  const addNoteLabel = () => {
+    const newId = `label_${labelIdRef.current++}`;
+    _setLabels(prev => ({ ...prev, [newId]: { x: 400, y: 250, text: "", isEditing: true } }));
+  };
+
+  const fitToView = () => {
+    const api = graphApiRef.current; if (!api) return;
+    const { svg, zoom, nodes, width, height } = api;
+    const xs = nodes.map(n => n.x).filter(Number.isFinite);
+    const ys = nodes.map(n => n.y).filter(Number.isFinite);
+    if (!xs.length) return;
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    const pad = 80;
+    const gw = (maxX - minX) + pad * 2, gh = (maxY - minY) + pad * 2;
+    const k = Math.max(0.2, Math.min(2, 0.95 / Math.max(gw / width, gh / height)));
+    const tx = width / 2 - k * (minX + maxX) / 2;
+    const ty = height / 2 - k * (minY + maxY) / 2;
+    svg.transition().duration(450).call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(k));
+  };
+
+  const recenterOnSeed = () => {
+    const api = graphApiRef.current; if (!api) return;
+    const { svg, zoom, nodes, width, height, seed } = api;
+    const s = nodes.find(n => (n.id || "").toLowerCase() === seed);
+    if (!s || !Number.isFinite(s.x)) return;
+    svg.transition().duration(450).call(zoom.transform,
+      d3.zoomIdentity.translate(width / 2 - s.x, height / 2 - s.y).scale(1));
+  };
+
+  const searchNode = (q) => {
+    const api = graphApiRef.current; if (!api) return false;
+    const t = (q || "").trim().toLowerCase(); if (!t) return false;
+    const { svg, zoom, nodes, width, height, rScale } = api;
+    const hit = nodes.find(n => (n.id || "").toLowerCase().includes(t));
+    if (!hit || !Number.isFinite(hit.x)) return false;
+    svg.transition().duration(450).call(zoom.transform,
+      d3.zoomIdentity.translate(width / 2 - hit.x * 1.6, height / 2 - hit.y * 1.6).scale(1.6));
+    if (selRef.current?.node) {
+      selRef.current.node.filter(d => d.id === hit.id)
+        .transition().duration(180).attr("r", d => rScale(d.totalEth) + 9)
+        .transition().duration(420).attr("r", d => rScale(d.totalEth));
+    }
+    return true;
+  };
+
+  const exportPng = () => {
+    const api = graphApiRef.current; if (!api) return;
+    const svgEl = api.svg.node();
+    const W = svgEl.clientWidth || api.width;
+    const H = svgEl.clientHeight || api.height;
+    const c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#060a14"; ctx.fillRect(0, 0, W, H);
+    // overlay annotations live in screen space = translate(zoomXY) scale(zoomK),
+    // the SAME transform baked into the rasterised SVG's <g>, so they line up.
+    const k = zoomK, tx = zoomXY.x, ty = zoomXY.y;
+
+    const finalize = () => {
+      // note labels — a dark chip with a blue accent bar + the text
+      Object.values(_labels || {}).forEach((lb) => {
+        if (lb.isEditing || !lb.text) return;
+        const x = tx + lb.x * k, y = ty + lb.y * k, fs = 12 * k, padX = 8 * k, h = 20 * k;
+        ctx.font = `${fs}px monospace`;
+        const tw = ctx.measureText(lb.text).width;
+        ctx.fillStyle = "rgba(15,23,42,0.88)"; ctx.fillRect(x, y, tw + padX * 2, h);
+        ctx.fillStyle = "#3B82F6"; ctx.fillRect(x, y, 2 * k, h);
+        ctx.fillStyle = "#e2e8f0"; ctx.textBaseline = "middle";
+        ctx.fillText(lb.text, x + padX, y + h / 2);
+      });
+      const a = document.createElement("a");
+      a.href = c.toDataURL("image/png");
+      a.download = `trace_${(seedAddress || "graph").slice(0, 10)}.png`;
+      a.click();
+    };
+
+    const drawOverlayImages = () => {
+      const entries = Object.values(images || {});
+      if (!entries.length) { finalize(); return; }
+      let pending = entries.length;
+      const done = () => { if (--pending === 0) finalize(); };
+      entries.forEach((im) => {
+        const i = new Image();
+        i.onload = () => { ctx.drawImage(i, tx + im.x * k, ty + im.y * k, im.w * k, im.h * k); done(); };
+        i.onerror = done;
+        i.src = im.src;
+      });
+    };
+
+    const xml = new XMLSerializer().serializeToString(svgEl);
+    const svgImg = new Image();
+    svgImg.onload = () => { ctx.drawImage(svgImg, 0, 0, W, H); drawOverlayImages(); };
+    svgImg.onerror = () => { console.warn("[TraceGraph] PNG export failed to rasterise SVG"); drawOverlayImages(); };
+    svgImg.src = "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(xml)));
+  };
+
+  const zoomBy = (factor) => {
+    const api = graphApiRef.current; if (!api) return;
+    api.svg.transition().duration(180).call(api.zoom.scaleBy, factor);
+  };
+
+  // NEW: Phase C — pin/unpin a node (lock it out of force rebalancing).
+  const togglePin = (id) => {
+    const api = graphApiRef.current; if (!api) return;
+    const d = api.nodes.find((n) => n.id === id); if (!d) return;
+    d._pinned = !d._pinned;
+    if (d._pinned) {
+      d.fx = d.x; d.fy = d.y;               // lock where it sits
+    } else if ((d.id || "").toLowerCase() !== api.seed) {
+      d.fx = null; d.fy = null;             // release (seed always stays pinned)
+      api.sim.alpha(0.2).restart();
+    }
+    renderPinsRef.current?.();
+    persistPositionsRef.current?.();
+    setPinsVer((v) => v + 1); // record pin change for undo history
+  };
 
   return (
     <>
       {contextMenuEl}
+      <input
+        ref={imageInputRef} type="file" accept="image/*"
+        onChange={onImageFile} style={{ display: "none" }}
+      />
 
       {/* Inline DB label form — appears when "Label address" is clicked from context menu */}
       {labelModalAddr && (
@@ -1445,19 +1875,6 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             </div>
             <div className="flex items-center gap-2">
               <button
-                onClick={() => {
-                  const newId = `label_${labelIdRef.current++}`;
-                  _setLabels(prev => ({
-                    ...prev,
-                    [newId]: { x: 400, y: 250, text: "", isEditing: true }
-                  }));
-                }}
-                className="flex items-center gap-1.5 text-xs font-mono text-slate-400 hover:text-white px-3 py-1.5 rounded border border-navy-600 hover:border-slate-400 transition-colors"
-                title="Add custom label to graph"
-              >
-                + Label
-              </button>
-              <button
                 onClick={() => setExpanded(false)}
                 className="flex items-center gap-1.5 text-xs font-mono text-slate-400 hover:text-white px-3 py-1.5 rounded border border-navy-600 hover:border-slate-400 transition-colors"
               >
@@ -1468,6 +1885,19 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           </div>
           <Legend direction={direction} />
           <div className="flex-1 overflow-hidden relative" ref={containerExpandRef}>
+            <Toolbar
+              onFit={fitToView} onRecenter={recenterOnSeed} onSearch={searchNode}
+              onScreenshot={exportPng} onAddImage={onAddImageClick}
+            onUndo={undo} onRedo={redo} canUndo={canUndo} canRedo={canRedo}
+              onAddLabel={addNoteLabel}
+            />
+            <Minimap
+              key={`mini-x-${graphNonce}`}
+              nodes={graphApiRef.current?.nodes} seed={(seedAddress || "").toLowerCase()}
+              width={graphApiRef.current?.width} height={graphApiRef.current?.height}
+              zoomK={zoomK} zoomX={zoomXY.x} zoomY={zoomXY.y}
+              onZoomIn={() => zoomBy(1.25)} onZoomOut={() => zoomBy(1 / 1.25)}
+            />
             <svg
               ref={svgExpandRef}
               style={{ width: "100%", height: "100%", display: "block", position: "absolute", top: 0, left: 0 }}
@@ -1495,7 +1925,22 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
                   />
                 </div>
               ))}
+              {Object.entries(images).map(([imgId, img]) => (
+                <div key={imgId} style={{ pointerEvents: "auto" }}>
+                  <GraphImage id={imgId} img={img} setImages={setImages} zoomScale={zoomK} />
+                </div>
+              ))}
             </div>
+            {hovNode && (
+              <NodeExpander
+                screenX={zoomXY.x + hovNode.x * zoomK}
+                screenY={zoomXY.y + hovNode.y * zoomK}
+                rScreen={hovNode.r * zoomK}
+                onExpand={(dir) => { clearTimeout(expHideTimer.current); setHovNode(null); onTrace?.(hovNode.id, dir); }}
+                onEnter={() => clearTimeout(expHideTimer.current)}
+                onLeave={scheduleHideExpander}
+              />
+            )}
             <FilterBar />
           </div>
         </div>
@@ -1507,19 +1952,6 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           <span>Fund Flow Graph</span>
           <div className="flex items-center gap-3">
             <span className="text-slate-600">Drag nodes · Scroll to zoom · Click to investigate</span>
-            <button
-              onClick={() => {
-                const newId = `label_${labelIdRef.current++}`;
-                _setLabels(prev => ({
-                  ...prev,
-                  [newId]: { x: 400, y: 250, text: "", isEditing: true }
-                }));
-              }}
-              className="text-xs font-mono text-slate-400 hover:text-slate-100 transition-colors"
-              title="Add custom label to graph"
-            >
-              + Label
-            </button>
             {edges && edges.length > 0 && (
               <button
                 onClick={() => setExpanded(true)}
@@ -1539,6 +1971,19 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           ref={containerRef}
           style={{ width: "100%", height: 500, position: "relative" }}
         >
+          <Toolbar
+            onFit={fitToView} onRecenter={recenterOnSeed} onSearch={searchNode}
+            onScreenshot={exportPng} onAddImage={onAddImageClick}
+            onUndo={undo} onRedo={redo} canUndo={canUndo} canRedo={canRedo}
+            onAddLabel={addNoteLabel}
+          />
+          <Minimap
+            key={`mini-n-${graphNonce}`}
+            nodes={graphApiRef.current?.nodes} seed={(seedAddress || "").toLowerCase()}
+            width={graphApiRef.current?.width} height={graphApiRef.current?.height}
+            zoomK={zoomK} zoomX={zoomXY.x} zoomY={zoomXY.y}
+            onZoomIn={() => zoomBy(1.25)} onZoomOut={() => zoomBy(1 / 1.25)}
+          />
           <svg ref={svgRef} style={{ width: "100%", height: "100%", display: "block" }} />
           {/* HTML overlay — transform kept in sync with D3 zoom via overlayRef */}
           <div
@@ -1564,7 +2009,22 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
                 />
               </div>
             ))}
+            {Object.entries(images).map(([imgId, img]) => (
+              <div key={imgId} style={{ pointerEvents: "auto" }}>
+                <GraphImage id={imgId} img={img} setImages={setImages} zoomScale={zoomK} />
+              </div>
+            ))}
           </div>
+          {hovNode && (
+            <NodeExpander
+              screenX={zoomXY.x + hovNode.x * zoomK}
+              screenY={zoomXY.y + hovNode.y * zoomK}
+              rScreen={hovNode.r * zoomK}
+              onExpand={(dir) => { clearTimeout(expHideTimer.current); setHovNode(null); onTrace?.(hovNode.id, dir); }}
+              onEnter={() => clearTimeout(expHideTimer.current)}
+              onLeave={scheduleHideExpander}
+            />
+          )}
           {edges && edges.length > 0 && <FilterBar />}
         </div>
 

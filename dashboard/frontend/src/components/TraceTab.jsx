@@ -196,7 +196,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     setLogLines([]);
     setView("graph");
     fetchedRef.current = false; // NEW: Prompt16 — reset double-fetch guard
-    if (dir !== "both") {
+    // Only clear phase for a brand-new single-direction trace, NOT the
+    // backward leg of an in-flight BOTH run (which must stay "backward"
+    // so handleDone routes through the tagged-merge branch).
+    if (dir !== "both" && bothPhaseRef.current !== "backward") {
       setBothPhase(null);
       bothPhaseRef.current = null;
     }
@@ -208,7 +211,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       if (dir === "both") {
         setBothPhase("forward");
         bothPhaseRef.current = "forward";
-      } else {
+      } else if (bothPhaseRef.current !== "backward") {
+        // Only clear phase for a brand-new single-direction trace, NOT the
+        // backward leg of an in-flight BOTH run (which must stay "backward"
+        // so handleDone routes through the tagged-merge branch).
         setBothPhase(null);
         bothPhaseRef.current = null;
       }
@@ -248,15 +254,6 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   }
 
   function handleDone({ status }) {
-    // DIAG(both): entry state — phase/merge/job at the moment SSE reports done
-    console.log("[DIAG handleDone] entry", {
-      status,
-      bothPhaseRef: bothPhaseRef.current,
-      mergeRef: mergeRef.current,
-      jobId: jobIdRef.current,
-      edgesLen: edgesRef.current.length,
-      fetchedRef: fetchedRef.current,
-    });
     setStreamDone(true);
     setStreamStatus(status);
     setStreaming(false);
@@ -264,6 +261,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     const currentJobId = jobIdRef.current;
     if (!currentJobId) return;
 
+    fetchedRef.current = true; // claim the fetch synchronously so the fallback effect can't race in
     setEdgesLoading(true);
 
     const fetchWithRetry = async (maxRetries = 5) => {
@@ -286,19 +284,16 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
             const isBackwardPhase = bothPhaseRef.current === "backward";
             const isMergeTrace    = mergeRef.current && !isForwardPhase && !isBackwardPhase;
 
-            // DIAG(both): which branch this completion takes + the data it got
-            console.log("[DIAG handleDone] branch", {
-              isForwardPhase, isBackwardPhase, isMergeTrace,
-              fetchedEdges: d.edges.length,
-              bothPhaseRef: bothPhaseRef.current,
-            });
-
             let newEdges, newNodes;
 
             if (isForwardPhase) {
-              // Phase 1 of BOTH: tag forward edges, store in dedicated ref
-              newEdges = d.edges.map(e => ({ ...e, traceDir: "forward" }));
-              newNodes = d.nodes || [];
+              // Phase 1 of BOTH: tag forward edges. For a MERGE-both (expanding a
+              // node via the inline "+") fold them into the existing graph; for a
+              // fresh RUN BOTH (merge=false) they replace. Either way the combined
+              // set becomes the forward baseline the backward phase merges onto.
+              const fwd = d.edges.map(e => ({ ...e, traceDir: "forward" }));
+              newEdges = mergeRef.current ? mergeEdges(edgesRef.current, fwd, "forward") : fwd;
+              newNodes = mergeRef.current ? mergeNodeLists(traceNodesRef.current, d.nodes || []) : (d.nodes || []);
               forwardEdgesRef.current = newEdges;
               forwardNodesRef.current = newNodes;
               setEdges(newEdges);
@@ -326,7 +321,6 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
               // Trigger backward phase — mutate ref AFTER edges are captured
               bothPhaseRef.current = "backward";
               setBothPhase("backward");
-              console.log("[DIAG handleDone] forward stored, scheduling BACKWARD trace in 600ms", { forwardEdges: newEdges.length });
               setTimeout(() => { runTrace(address.trim(), "backward", true); }, 600);
 
             } else if (isBackwardPhase) {
@@ -334,11 +328,6 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
               const backwardEdges = d.edges.map(e => ({ ...e, traceDir: "backward" }));
               newEdges = mergeEdges(forwardEdgesRef.current, backwardEdges, "backward");
               newNodes = mergeNodeLists(forwardNodesRef.current, d.nodes || []);
-              console.log("[DIAG handleDone] BACKWARD-phase merge", {
-                forwardStored: forwardEdgesRef.current.length,
-                backwardFetched: backwardEdges.length,
-                merged: newEdges.length,
-              });
               bothPhaseRef.current = null;
               setBothPhase(null);
               setEdges(newEdges);
@@ -366,9 +355,6 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
             } else {
               // Normal single-direction or context-menu merge trace
               const merge = mergeRef.current;
-              console.log("[DIAG handleDone] ELSE branch (no phase)", {
-                merge, existingEdges: edgesRef.current.length, fetchedEdges: d.edges.length,
-              });
               newEdges = merge
                 ? mergeEdges(edgesRef.current, d.edges)
                 : d.edges;
@@ -410,6 +396,21 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
           }
         }
       }
+      // Retries exhausted with no edges. In BOTH mode the forward leg can be
+      // legitimately empty (a seed with only inflows) — don't strand the trace:
+      // record an empty forward baseline and still run the backward leg.
+      if (bothPhaseRef.current === "forward") {
+        forwardEdgesRef.current = [];
+        forwardNodesRef.current = [];
+        bothPhaseRef.current = "backward";
+        setBothPhase("backward");
+        setTimeout(() => { runTrace(address.trim(), "backward", true); }, 600);
+        return;
+      }
+      // Backward-empty (or single-direction empty): clear the phase so the next
+      // trace starts clean, then stop the loader.
+      bothPhaseRef.current = null;
+      setBothPhase(null);
       setEdgesLoading(false);
     };
 
@@ -426,13 +427,9 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   );
 
   useEffect(() => {
-    // DIAG(both): does the fallback useEffect fire (and potentially clobber merge)?
-    console.log("[DIAG fallback useEffect] check", {
-      streamDone, jobId, edgesLen: edges.length, fetchedRef: fetchedRef.current,
-      willFire: !!(streamDone && jobId && edges.length === 0 && !fetchedRef.current),
-      bothPhaseRef: bothPhaseRef.current,
-    });
-    if (streamDone && jobId && edges.length === 0 && !fetchedRef.current) { // NEW: Prompt16 — skip if handleDone already fetched
+    // Fallback fetch only when handleDone hasn't claimed it (fetchedRef) AND we're
+    // not mid-BOTH (bothPhaseRef null) — otherwise it races/clobbers the merge.
+    if (streamDone && jobId && edges.length === 0 && !fetchedRef.current && bothPhaseRef.current === null) {
       setEdgesLoading(true);
       // FIX 2: Retry with exponential backoff if edges still empty after initial fetch
       const fetchWithRetry = async (maxRetries = 5) => {
@@ -795,23 +792,39 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
         {(streamDone || edges.length > 0) && (
           view === "logs" && showToggle
             ? <LogPanel lines={logLines} />
-            : edgesLoading
+            // Only blank to "Loading" when we have NOTHING to show yet (initial
+            // forward fetch). Once edges exist, keep rendering them while a
+            // second phase (backward leg / context-menu merge) loads in — a
+            // slow backward trace must not hide the forward graph.
+            : edgesLoading && edges.length === 0
               ? <div className="text-slate-400 text-sm animate-pulse">Loading graph data…</div>
               : edges.length === 0
                 ? <div className="text-slate-400 text-sm">
                     No edges found — this trace produced an empty graph
                     (no transfers met the minimum threshold).
                   </div>
-                : <TraceGraph
-                    edges={edges}
-                    nodes={traceNodes}
-                    seedAddress={graphSeed || address.trim()}
-                    direction={direction}
-                    onNodeClick={(addr) => onInvestigate?.(addr)}
-                    onTrace={handleTraceFrom}
-                    labels={labels}
-                    setLabels={setLabels}
-                  />
+                : <div style={{ position: "relative" }}>
+                    {edgesLoading && (
+                      <div style={{
+                        position: "absolute", top: 8, right: 8, zIndex: 5,
+                        fontFamily: "var(--font-mono)", fontSize: "0.6rem", letterSpacing: "0.06em",
+                        color: "var(--accent-amber)", background: "rgba(232,152,32,0.08)",
+                        border: "1px solid rgba(232,152,32,0.3)", borderRadius: "2px", padding: "4px 8px",
+                      }} className="animate-pulse">
+                        ⟳ {bothPhase === "backward" ? "merging backward…" : "merging…"}
+                      </div>
+                    )}
+                    <TraceGraph
+                      edges={edges}
+                      nodes={traceNodes}
+                      seedAddress={graphSeed || address.trim()}
+                      direction={direction}
+                      onNodeClick={(addr) => onInvestigate?.(addr)}
+                      onTrace={handleTraceFrom}
+                      labels={labels}
+                      setLabels={setLabels}
+                    />
+                  </div>
         )}
 
         {/* Edge table — permanently visible below both toggle states */}

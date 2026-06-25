@@ -533,6 +533,92 @@ def api_trace_result(job_id: str):
     return jsonify({"edges": edges, "nodes": graph_nodes, "status": job["status"], "address": address})
 
 
+# ── NEW: Phase C — evidence images (durable, shared, server-side) ──────────────
+# Files live at dashboard/evidence/<seed>/<uuid>.<ext>; a per-trace manifest.json
+# holds each image's on-canvas {x,y,w,h}. Keyed by the seed address so any browser
+# opening that trace sees the same evidence in the same spots.
+EVIDENCE_DIR = Path(__file__).parent / "evidence"
+_EV_ADDR_RE = _re.compile(r"^0x[0-9a-fA-F]{40}$")
+_EV_ALLOWED_EXT = {"png", "jpg", "jpeg", "gif", "webp"}
+
+
+def _evidence_dir(seed: str):
+    """Validate the seed address (guards path traversal) and return its dir."""
+    seed = (seed or "").lower()
+    if not _EV_ADDR_RE.match(seed):
+        return None
+    d = EVIDENCE_DIR / seed
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+@app.post("/api/trace/evidence/<seed>")
+def api_evidence_upload(seed: str):
+    """Store an uploaded evidence image (original quality) and return its URL."""
+    d = _evidence_dir(seed)
+    if d is None:
+        return jsonify({"error": "invalid seed address"}), 400
+    file = request.files.get("file")
+    if file is None or not file.filename:
+        return jsonify({"error": "no file"}), 400
+    ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else "png"
+    if ext == "jpeg":
+        ext = "jpg"
+    if ext not in _EV_ALLOWED_EXT:
+        return jsonify({"error": f"unsupported image type: {ext}"}), 400
+    fid = uuid.uuid4().hex
+    fname = f"{fid}.{ext}"
+    try:
+        file.save(str(d / fname))
+    except Exception as e:
+        app.logger.warning(f"[evidence] save failed for {seed[:10]}: {e}")
+        return jsonify({"error": "save failed"}), 500
+    return jsonify({"id": fid, "filename": fname,
+                    "url": f"/api/trace/evidence/{seed.lower()}/file/{fname}"})
+
+
+@app.get("/api/trace/evidence/<seed>/file/<path:filename>")
+def api_evidence_file(seed: str, filename: str):
+    """Serve a stored evidence image (send_from_directory guards traversal)."""
+    d = _evidence_dir(seed)
+    if d is None:
+        return jsonify({"error": "invalid seed address"}), 400
+    return send_from_directory(str(d), filename)
+
+
+@app.get("/api/trace/evidence/<seed>/manifest")
+def api_evidence_manifest_get(seed: str):
+    """Return the saved image-layout manifest for a trace (empty if none)."""
+    d = _evidence_dir(seed)
+    if d is None:
+        return jsonify({"error": "invalid seed address"}), 400
+    mf = d / "manifest.json"
+    if not mf.exists():
+        return jsonify({"images": {}})
+    try:
+        return jsonify(json.loads(mf.read_text()))
+    except Exception:
+        return jsonify({"images": {}})
+
+
+@app.put("/api/trace/evidence/<seed>/manifest")
+def api_evidence_manifest_put(seed: str):
+    """Persist the image-layout manifest (positions/sizes) for a trace."""
+    d = _evidence_dir(seed)
+    if d is None:
+        return jsonify({"error": "invalid seed address"}), 400
+    data = request.get_json(silent=True) or {}
+    images = data.get("images", {})
+    if not isinstance(images, dict):
+        return jsonify({"error": "images must be an object"}), 400
+    try:
+        (d / "manifest.json").write_text(json.dumps({"images": images}))
+    except Exception as e:
+        app.logger.warning(f"[evidence] manifest write failed for {seed[:10]}: {e}")
+        return jsonify({"error": "write failed"}), 500
+    return jsonify({"ok": True})
+
+
 @app.get("/api/investigate/files/<job_id>")
 def api_investigate_files(job_id: str):
     """Return list of output files for a completed investigation."""
