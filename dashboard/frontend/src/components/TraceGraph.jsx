@@ -7,6 +7,7 @@ import Toolbar from "./graph/Toolbar.jsx";
 import Minimap from "./graph/Minimap.jsx";
 import GraphImage from "./graph/GraphImage.jsx";
 import NodeExpander from "./graph/NodeExpander.jsx";
+import useAnnotationHistory from "./graph/useAnnotationHistory.js";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -409,70 +410,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     }
   };
 
-  // ── NEW: Phase C — Undo/Redo for canvas annotations (labels, images, pins) ──
-  const histRef = useRef({ stack: [], pos: -1, until: 0 });
-  const [histVer, setHistVer] = useState(0);
-  const [pinsVer, setPinsVer] = useState(0); // bumped on pin toggle so history captures it
-
-  const snapAnnotations = () => ({
-    labels: JSON.parse(JSON.stringify(_labels || {})),
-    images: JSON.parse(JSON.stringify(images || {})),
-    pins: (graphApiRef.current?.nodes || []).filter((n) => n._pinned).map((n) => n.id),
+  // Phase C — Undo/Redo for canvas annotations (labels, images, pins)
+  const { undo, redo, canUndo, canRedo, recordPinChange } = useAnnotationHistory({
+    labels: _labels, setLabels: _setLabels, images, setImages,
+    graphApiRef, renderPinsRef, persistPositionsRef,
   });
-  const applyPins = (ids) => {
-    const nodes = graphApiRef.current?.nodes || [];
-    const seed = graphApiRef.current?.seed;
-    const want = new Set(ids);
-    nodes.forEach((n) => {
-      if (want.has(n.id) && !n._pinned) { n._pinned = true; n.fx = n.x; n.fy = n.y; }
-      else if (!want.has(n.id) && n._pinned && (n.id || "").toLowerCase() !== seed) { n._pinned = false; n.fx = null; n.fy = null; }
-    });
-    renderPinsRef.current?.();
-    persistPositionsRef.current?.();
-  };
-  const restoreSnap = (snap) => {
-    histRef.current.until = Date.now() + 90; // ignore captures this restore triggers
-    _setLabels(snap.labels || {});
-    setImages(snap.images || {});
-    applyPins(snap.pins || []);
-  };
-
-  // capture one snapshot per discrete annotation change (drag/resize fire once on stop)
-  useEffect(() => {
-    const h = histRef.current;
-    if (Date.now() < h.until) return; // skip restore-induced changes
-    h.stack = h.stack.slice(0, h.pos + 1);
-    h.stack.push(snapAnnotations());
-    if (h.stack.length > 60) h.stack.shift();
-    h.pos = h.stack.length - 1;
-    setHistVer((v) => v + 1);
-  }, [_labels, images, pinsVer]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const undo = () => {
-    const h = histRef.current;
-    if (h.pos > 0) { h.pos -= 1; restoreSnap(h.stack[h.pos]); setHistVer((v) => v + 1); }
-  };
-  const redo = () => {
-    const h = histRef.current;
-    if (h.pos < h.stack.length - 1) { h.pos += 1; restoreSnap(h.stack[h.pos]); setHistVer((v) => v + 1); }
-  };
-
-  // keyboard: Ctrl/Cmd+Z = undo, Ctrl/Cmd+Y = redo (not while typing)
-  useEffect(() => {
-    const onKey = (e) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      const tag = (e.target?.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea" || e.target?.isContentEditable) return;
-      const k = e.key.toLowerCase();
-      if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
-      else if (k === "y") { e.preventDefault(); redo(); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []); // undo/redo read from refs + stable setters, so no stale-closure issue
-
-  const canUndo = histRef.current.pos > 0;
-  const canRedo = histRef.current.pos < histRef.current.stack.length - 1;
 
   // ── Context menu + category filters + analyst marks ──────────────
   const [contextMenu, setContextMenu] = useState({ visible: false, x: 0, y: 0, nodeId: null, nodeLabel: null });
@@ -1762,7 +1704,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     }
     renderPinsRef.current?.();
     persistPositionsRef.current?.();
-    setPinsVer((v) => v + 1); // record pin change for undo history
+    recordPinChange(); // record pin change for undo history
   };
 
   return (
