@@ -8,6 +8,8 @@ import Minimap from "./graph/Minimap.jsx";
 import GraphImage from "./graph/GraphImage.jsx";
 import NodeExpander from "./graph/NodeExpander.jsx";
 import useAnnotationHistory from "./graph/useAnnotationHistory.js";
+import useEvidenceImages from "./graph/useEvidenceImages.js";
+import exportGraphPng from "./graph/exportGraphPng.js";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -347,68 +349,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     expHideTimer.current = setTimeout(() => setHovNode(null), 220);
   };
 
-  // NEW: Phase C — Add Image: evidence images stored SERVER-SIDE (durable + shared).
-  // The original file uploads to dashboard/evidence/<seed>/; a per-trace manifest
-  // holds each image's on-canvas layout. State carries the server URL, not base64.
-  const imageInputRef = useRef(null);
-  const imagesReadyRef = useRef(false);   // gate persistence until the load completes
-  const imagesSaveTimer = useRef(null);
-  const [images, setImages] = useState({});
-
-  // load the server manifest whenever the trace (seed) changes
-  useEffect(() => {
-    const seed = (seedAddress || "").toLowerCase();
-    imagesReadyRef.current = false;
-    if (!seed) { setImages({}); imagesReadyRef.current = true; return; }
-    fetch(`/api/trace/evidence/${seed}/manifest`)
-      .then((r) => (r.ok ? r.json() : { images: {} }))
-      .then((d) => { setImages(d.images || {}); imagesReadyRef.current = true; })
-      .catch(() => { setImages({}); imagesReadyRef.current = true; });
-  }, [seedAddress]);
-
-  // persist layout (positions/sizes) to the server when images change (debounced)
-  useEffect(() => {
-    if (!imagesReadyRef.current) return;          // skip the load-induced change
-    const seed = (seedAddress || "").toLowerCase();
-    if (!seed) return;
-    clearTimeout(imagesSaveTimer.current);
-    imagesSaveTimer.current = setTimeout(() => {
-      fetch(`/api/trace/evidence/${seed}/manifest`, {
-        method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ images }),
-      }).catch(() => {});
-    }, 500);
-  }, [images]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const onAddImageClick = () => imageInputRef.current?.click();
-  const onImageFile = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = ""; // allow re-picking the same file
-    if (!file || !file.type.startsWith("image/")) return;
-    const seed = (seedAddress || "").toLowerCase();
-    if (!seed) { console.warn("[TraceGraph] run a trace before adding evidence"); return; }
-    const fd = new FormData();
-    fd.append("file", file);
-    try {
-      const r = await fetch(`/api/trace/evidence/${seed}`, { method: "POST", body: fd });
-      const data = await r.json();
-      if (!r.ok || !data.url) { console.warn("[TraceGraph] evidence upload failed", data); return; }
-      // initial on-canvas size from the image's natural dimensions
-      const dim = await new Promise((res) => {
-        const im = new Image();
-        im.onload = () => res({ w: im.naturalWidth || 240, h: im.naturalHeight || 180 });
-        im.onerror = () => res({ w: 240, h: 180 });
-        im.src = data.url;
-      });
-      const ds = Math.min(1, 240 / Math.max(dim.w, dim.h));
-      setImages((prev) => ({
-        ...prev,
-        [data.id]: { src: data.url, filename: data.filename, x: 360, y: 200, w: Math.round(dim.w * ds), h: Math.round(dim.h * ds) },
-      }));
-    } catch (err) {
-      console.warn("[TraceGraph] evidence upload error", err);
-    }
-  };
+  // Phase C — Add Image: server-side evidence images (durable + shared)
+  const { images, setImages, imageInputRef, onAddImageClick, onImageFile } = useEvidenceImages(seedAddress);
 
   // Phase C — Undo/Redo for canvas annotations (labels, images, pins)
   const { undo, redo, canUndo, canRedo, recordPinChange } = useAnnotationHistory({
@@ -1635,56 +1577,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     return true;
   };
 
-  const exportPng = () => {
-    const api = graphApiRef.current; if (!api) return;
-    const svgEl = api.svg.node();
-    const W = svgEl.clientWidth || api.width;
-    const H = svgEl.clientHeight || api.height;
-    const c = document.createElement("canvas");
-    c.width = W; c.height = H;
-    const ctx = c.getContext("2d");
-    ctx.fillStyle = "#060a14"; ctx.fillRect(0, 0, W, H);
-    // overlay annotations live in screen space = translate(zoomXY) scale(zoomK),
-    // the SAME transform baked into the rasterised SVG's <g>, so they line up.
-    const k = zoomK, tx = zoomXY.x, ty = zoomXY.y;
-
-    const finalize = () => {
-      // note labels — a dark chip with a blue accent bar + the text
-      Object.values(_labels || {}).forEach((lb) => {
-        if (lb.isEditing || !lb.text) return;
-        const x = tx + lb.x * k, y = ty + lb.y * k, fs = 12 * k, padX = 8 * k, h = 20 * k;
-        ctx.font = `${fs}px monospace`;
-        const tw = ctx.measureText(lb.text).width;
-        ctx.fillStyle = "rgba(15,23,42,0.88)"; ctx.fillRect(x, y, tw + padX * 2, h);
-        ctx.fillStyle = "#3B82F6"; ctx.fillRect(x, y, 2 * k, h);
-        ctx.fillStyle = "#e2e8f0"; ctx.textBaseline = "middle";
-        ctx.fillText(lb.text, x + padX, y + h / 2);
-      });
-      const a = document.createElement("a");
-      a.href = c.toDataURL("image/png");
-      a.download = `trace_${(seedAddress || "graph").slice(0, 10)}.png`;
-      a.click();
-    };
-
-    const drawOverlayImages = () => {
-      const entries = Object.values(images || {});
-      if (!entries.length) { finalize(); return; }
-      let pending = entries.length;
-      const done = () => { if (--pending === 0) finalize(); };
-      entries.forEach((im) => {
-        const i = new Image();
-        i.onload = () => { ctx.drawImage(i, tx + im.x * k, ty + im.y * k, im.w * k, im.h * k); done(); };
-        i.onerror = done;
-        i.src = im.src;
-      });
-    };
-
-    const xml = new XMLSerializer().serializeToString(svgEl);
-    const svgImg = new Image();
-    svgImg.onload = () => { ctx.drawImage(svgImg, 0, 0, W, H); drawOverlayImages(); };
-    svgImg.onerror = () => { console.warn("[TraceGraph] PNG export failed to rasterise SVG"); drawOverlayImages(); };
-    svgImg.src = "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(xml)));
-  };
+  const exportPng = () =>
+    exportGraphPng({ graphApiRef, zoomK, zoomXY, labels: _labels, images, seedAddress });
 
   const zoomBy = (factor) => {
     const api = graphApiRef.current; if (!api) return;
