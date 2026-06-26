@@ -513,32 +513,15 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const y1 = source.y + (dy / len) * rSrc;
     const x2 = target.x - (dx / len) * rTgt;
     const y2 = target.y - (dy / len) * rTgt;
-    const midX      = (x1 + x2) / 2;
-    const midY      = (y1 + y2) / 2;
-    const edgeLen   = Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
-    // Base curvature + per-edge offset to fan out multi-tx edges
-    const baseCurve   = Math.min(edgeLen * 0.18, 50);
-    const totalOffset = baseCurve + curveOffset;
-    const nx = -(y2 - y1) / (edgeLen || 1) * totalOffset;
-    const ny =  (x2 - x1) / (edgeLen || 1) * totalOffset;
-    if (curveOffset !== 0) {
-      const baseAngle  = Math.atan2(dy, dx);
-      const angleShift = (curveOffset / 200) * 0.4;
-      const rx1 = source.x + (Math.cos(baseAngle + angleShift) * rSrc);
-      const ry1 = source.y + (Math.sin(baseAngle + angleShift) * rSrc);
-      const rx2 = target.x - (Math.cos(baseAngle + angleShift) * rTgt);
-      const ry2 = target.y - (Math.sin(baseAngle + angleShift) * rTgt);
-      // Recompute mid + perpendicular from the ROTATED endpoints so the control
-      // point is consistent with the actual path ends. Using the un-rotated
-      // midX/nx here left the endpoint tangent skewed, which made the arrowhead
-      // land off the node boundary and rotate against the curve on fanned edges.
-      const rMidX = (rx1 + rx2) / 2;
-      const rMidY = (ry1 + ry2) / 2;
-      const rLen  = Math.sqrt((rx2 - rx1) ** 2 + (ry2 - ry1) ** 2) || 1;
-      const rnx   = -(ry2 - ry1) / rLen * totalOffset;
-      const rny   =  (rx2 - rx1) / rLen * totalOffset;
-      return `M ${rx1} ${ry1} Q ${rMidX + rnx} ${rMidY + rny} ${rx2} ${ry2}`;
-    }
+    const midX = (x1 + x2) / 2, midY = (y1 + y2) / 2;
+    const elen = Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2) || 1;
+    // curveOffset is the perpendicular control-point offset (set by the fan loop:
+    // symmetric about the chord). Canonical (sign-normalised) perpendicular so
+    // every strand of a node pair fans on the SAME axis regardless of arrow
+    // direction — incoming and outgoing interleave into one fan, no overlap.
+    let ux = -(y2 - y1) / elen, uy = (x2 - x1) / elen;
+    if (ux < 0 || (ux === 0 && uy < 0)) { ux = -ux; uy = -uy; }
+    const nx = ux * curveOffset, ny = uy * curveOffset;
     return `M ${x1} ${y1} Q ${midX + nx} ${midY + ny} ${x2} ${y2}`;
   }
 
@@ -554,13 +537,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const y1 = source.y + (dy / len) * rSrc;
     const x2 = target.x - (dx / len) * rTgt;
     const y2 = target.y - (dy / len) * rTgt;
-    const midX      = (x1 + x2) / 2;
-    const midY      = (y1 + y2) / 2;
-    const edgeLen   = Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
-    const baseCurve = Math.min(edgeLen * 0.18, 50);
-    const curvature = baseCurve + curveOffset;
-    const nx = -(y2 - y1) / (edgeLen || 1) * curvature;
-    const ny =  (x2 - x1) / (edgeLen || 1) * curvature;
+    const midX = (x1 + x2) / 2, midY = (y1 + y2) / 2;
+    const elen = Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2) || 1;
+    let ux = -(y2 - y1) / elen, uy = (x2 - x1) / elen;
+    if (ux < 0 || (ux === 0 && uy < 0)) { ux = -ux; uy = -uy; }
+    const nx = ux * curveOffset, ny = uy * curveOffset;
     const cpX = midX + nx;
     const cpY = midY + ny;
     return {
@@ -620,24 +601,34 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
                    traceDir: e.traceDir || "forward" });
     }
 
-    // Assign curvature offsets to links that share the same (from, to) pair.
-    // Multiple transactions between the same addresses fan out visually.
-    const MULTI_TX_SPACING = 55;  // px between adjacent curves
+    // Fan ALL edges between the same node pair (regardless of direction) into
+    // ONE symmetric fan. Keyed by the UNORDERED pair so incoming + outgoing
+    // strands interleave into distinct slots (not two overlapping fans). The fan
+    // spans at most SPREAD_MAX; gap auto-shrinks as the tx count grows. The
+    // bezier control point uses curveOffset as a perpendicular offset, so the
+    // strands straddle the chord symmetrically (1→a bow, 2→one up/one down, …).
+    const SPREAD_MAX = 180;  // px — cap on the symmetric fan's control spread
+    const GAP_BASE   = 44;   // px — strand spacing when the pair has few txs
+    const SINGLE_BOW = 25;   // px — a lone edge gets a gentle curve (not dead-straight)
+    const upairKey = (l) => (l.source < l.target ? `${l.source}|${l.target}` : `${l.target}|${l.source}`);
     const pairCount = new Map();
     links.forEach(link => {
-      const key = `${link.source}|${link.target}`;
+      const key = upairKey(link);
       pairCount.set(key, (pairCount.get(key) || 0) + 1);
     });
     const pairIndex = new Map();
     links.forEach(link => {
-      const key   = `${link.source}|${link.target}`;
-      const total = pairCount.get(key);
-      const idx   = pairIndex.get(key) || 0;
+      const key = upairKey(link);
+      const N   = pairCount.get(key);
+      const idx = pairIndex.get(key) || 0;
       pairIndex.set(key, idx + 1);
-      // Distribute offsets symmetrically: single edge offset=0, pairs fan ±14px, etc.
-      link.curveOffset = total > 1
-        ? (idx - (total - 1) / 2) * MULTI_TX_SPACING
-        : 0;
+      link.pairCount = N;
+      if (N === 1) {
+        link.curveOffset = SINGLE_BOW;
+      } else {
+        const gap = Math.min(GAP_BASE, SPREAD_MAX / (N - 1));
+        link.curveOffset = (idx - (N - 1) / 2) * gap;
+      }
     });
 
     const graphNodes = Array.from(nodeMap.values());
@@ -833,12 +824,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .attr("stroke",       (d) => edgeStroke(d, direction))
       .attr("marker-end",   (d) => markerUrlFor(d, direction, svgEl.__graphId))
       .attr("stroke-width", 1)  // uniform hairline — amount lives on the label, not the line
-      .attr("stroke-opacity", (d) => {
-        const srcId = typeof d.source === "string" ? d.source : d.source?.id;
-        const tgtId = typeof d.target === "string" ? d.target : d.target?.id;
-        const total = pairCount.get(`${srcId}|${tgtId}`) || 1;
-        return total > 1 ? 0.7 : 1.0;
-      });
+      .attr("stroke-opacity", (d) => ((d.pairCount || 1) > 1 ? 0.7 : 1.0));
 
     link.attr("id", (d, i) => `ep-${svgEl.__graphId}-${i}`);
 
