@@ -828,14 +828,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     graphApiRef.current = { svg, zoom, sim, nodes: graphNodes, width, height, rScale, seed };
     setGraphNonce((v) => v + 1); // initial minimap paint once the graph exists
 
-    const maxW = Math.max(...links.map((l) => l.weight), 1);
-    const wScale = d3.scaleLinear().domain([0, maxW]).range([1, 5]);
-
     const link = g.append("g").selectAll("path").data(links).join("path")
       .attr("fill",         "none")
       .attr("stroke",       (d) => edgeStroke(d, direction))
       .attr("marker-end",   (d) => markerUrlFor(d, direction, svgEl.__graphId))
-      .attr("stroke-width", (d) => wScale(d.weight))
+      .attr("stroke-width", 1)  // uniform hairline — amount lives on the label, not the line
       .attr("stroke-opacity", (d) => {
         const srcId = typeof d.source === "string" ? d.source : d.source?.id;
         const tgtId = typeof d.target === "string" ? d.target : d.target?.id;
