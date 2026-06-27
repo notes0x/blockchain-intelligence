@@ -603,12 +603,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     // Fan ALL edges between the same node pair (regardless of direction) into
     // ONE symmetric fan. Keyed by the UNORDERED pair so incoming + outgoing
-    // strands interleave into distinct slots (not two overlapping fans). The fan
-    // spans at most SPREAD_MAX; gap auto-shrinks as the tx count grows. The
-    // bezier control point uses curveOffset as a perpendicular offset, so the
-    // strands straddle the chord symmetrically (1→a bow, 2→one up/one down, …).
-    const SPREAD_MAX = 180;  // px — cap on the symmetric fan's control spread
-    const GAP_BASE   = 44;   // px — strand spacing when the pair has few txs
+    // strands interleave into distinct slots (not two overlapping fans). Spacing
+    // is FIXED (no cap) — the original spacious style: every strand a set distance
+    // apart, so high-tx pairs fan out wide rather than bunching tight. curveOffset
+    // is the perpendicular control-point offset; strands straddle the chord
+    // symmetrically (1→a bow, 2→one up/one down, 3→up/middle/down, …).
+    const STRAND_GAP = 44;   // px — fixed perpendicular spacing between strands
     const SINGLE_BOW = 25;   // px — a lone edge gets a gentle curve (not dead-straight)
     const upairKey = (l) => (l.source < l.target ? `${l.source}|${l.target}` : `${l.target}|${l.source}`);
     const pairCount = new Map();
@@ -623,12 +623,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       const idx = pairIndex.get(key) || 0;
       pairIndex.set(key, idx + 1);
       link.pairCount = N;
-      if (N === 1) {
-        link.curveOffset = SINGLE_BOW;
-      } else {
-        const gap = Math.min(GAP_BASE, SPREAD_MAX / (N - 1));
-        link.curveOffset = (idx - (N - 1) / 2) * gap;
-      }
+      link.curveOffset = N === 1 ? SINGLE_BOW : (idx - (N - 1) / 2) * STRAND_GAP;
     });
 
     const graphNodes = Array.from(nodeMap.values());
