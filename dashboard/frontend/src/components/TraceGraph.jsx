@@ -550,6 +550,16 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     };
   }
 
+  // NEW: edge labels run ALONG the edge (rotated to the line's angle, kept
+  // upright) — like Breadcrumbs — instead of flat horizontal text at the midpoint.
+  function edgeLabelTransform(source, target, rScale, curveOffset = 0) {
+    const mid = bezierMidpoint(source, target, rScale, curveOffset || 0);
+    let ang = Math.atan2(target.y - source.y, target.x - source.x) * 180 / Math.PI;
+    if (ang > 90) ang -= 180;        // keep text upright, never upside-down
+    else if (ang < -90) ang += 180;
+    return `translate(${mid.x}, ${mid.y}) rotate(${ang})`;
+  }
+
   function buildGraph(svgEl, width, height) {
     if (!svgEl || !edges || edges.length === 0) return () => {};
     svgEl.__graphId = (svgEl.__graphId || 0) + 1;
@@ -921,8 +931,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         if (srcId === draggedNode.id || tgtId === draggedNode.id) {
           const sourceNode = typeof src === "object" ? src : graphNodes.find(n => n.id === srcId);
           const targetNode = typeof tgt === "object" ? tgt : graphNodes.find(n => n.id === tgtId);
-          const mid = bezierMidpoint(sourceNode, targetNode, rScale, linkData.curveOffset || 0);
-          d3.select(this).attr("transform", `translate(${mid.x}, ${mid.y})`);
+          d3.select(this).attr("transform", edgeLabelTransform(sourceNode, targetNode, rScale, linkData.curveOffset || 0));
         }
       });
     }
@@ -1231,10 +1240,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     function redrawAll() {
       link.attr("d", (d) => bezierPath(d.source, d.target, rScale, d.curveOffset || 0));
-      edgeLabel.attr("transform", (d) => {
-        const mid = bezierMidpoint(d.source, d.target, rScale, d.curveOffset || 0);
-        return `translate(${mid.x}, ${mid.y})`;
-      });
+      edgeLabel.attr("transform", (d) => edgeLabelTransform(d.source, d.target, rScale, d.curveOffset || 0));
       node.attr("cx", (d) => d.x).attr("cy", (d) => d.y);
       labelRect
         .attr("x", (d) => d.x - 35)
