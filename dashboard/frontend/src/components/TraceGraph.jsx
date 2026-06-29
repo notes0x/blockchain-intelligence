@@ -1075,7 +1075,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             // Log every 10th drag event to avoid spam
             if (!window.__dragCounter) window.__dragCounter = 0;
             if (window.__dragCounter++ % 10 === 0) {
-              console.log(`[D3 Drag] DRAG node ${d.id.slice(0,6)}: moved to (${coords[0].toFixed(1)}, ${coords[1].toFixed(1)}), fx=${d.fx.toFixed(1)}, fy=${d.fy.toFixed(1)}`);
+              console.log(`[D3 Drag] DRAG node ${d.id.slice(0,6)}: moved to (${gx.toFixed(1)}, ${gy.toFixed(1)}), fx=${d.fx.toFixed(1)}, fy=${d.fy.toFixed(1)}`);
             }
           })
           // Professional behavior: keep node fixed after dragging (don't snap back)
@@ -1617,6 +1617,20 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     api.svg.transition().duration(180).call(api.zoom.scaleBy, factor);
   };
 
+  // NEW: MinimapNavigation — called by Minimap when user clicks or drags the viewport
+  // rect. Applies the new D3 zoom transform to the active SVG. animate=true for
+  // click-to-jump (smooth), false for drag (immediate).
+  const handleMinimapViewportChange = ({ k, x, y, animate }) => {
+    const api = graphApiRef.current;
+    if (!api) return;
+    const newTransform = d3.zoomIdentity.translate(x, y).scale(k);
+    if (animate) {
+      api.svg.transition().duration(250).call(api.zoom.transform, newTransform);
+    } else {
+      api.svg.call(api.zoom.transform, newTransform);
+    }
+  };
+
   // NEW: Phase C — pin/unpin a node (lock it out of force rebalancing).
   const togglePin = (id) => {
     const api = graphApiRef.current; if (!api) return;
@@ -1691,6 +1705,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               width={graphApiRef.current?.width} height={graphApiRef.current?.height}
               zoomK={zoomK} zoomX={zoomXY.x} zoomY={zoomXY.y}
               onZoomIn={() => zoomBy(1.25)} onZoomOut={() => zoomBy(1 / 1.25)}
+              onViewportChange={handleMinimapViewportChange}
             />
             <svg
               ref={svgExpandRef}
@@ -1777,6 +1792,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             width={graphApiRef.current?.width} height={graphApiRef.current?.height}
             zoomK={zoomK} zoomX={zoomXY.x} zoomY={zoomXY.y}
             onZoomIn={() => zoomBy(1.25)} onZoomOut={() => zoomBy(1 / 1.25)}
+            onViewportChange={handleMinimapViewportChange}
           />
           <svg ref={svgRef} style={{ width: "100%", height: "100%", display: "block" }} />
           {/* HTML overlay — transform kept in sync with D3 zoom via overlayRef */}
