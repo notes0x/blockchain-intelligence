@@ -10,6 +10,7 @@ import NodeExpander from "./graph/NodeExpander.jsx";
 import useAnnotationHistory from "./graph/useAnnotationHistory.js";
 import useEvidenceImages from "./graph/useEvidenceImages.js";
 import exportGraphPng from "./graph/exportGraphPng.js";
+import EdgeInvestigationPanel from "./graph/EdgeInvestigationPanel.jsx";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -317,7 +318,7 @@ function CustomLabel({ id, label, setLabels, zoomScale = 1 }) {
   );
 }
 
-export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels }) {
+export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels, onInvestigate }) {
   // Safety aliases — guard against callers that don't pass these props yet
   const _labels    = labels    ?? {};
   const _setLabels = setLabels ?? (() => {});
@@ -367,6 +368,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
   // Label modal state for DB labelling from context menu
   const [labelModalAddr, setLabelModalAddr] = useState(null);
+  const [edgePanelData, setEdgePanelData] = useState(null); // NEW: clicked-edge {from,to} or null
   // Category filter toggles persist across sessions (analyst preference)
   const [hiddenCategories, setHiddenCategories] = useState(() => {
     try { return new Set(JSON.parse(localStorage.getItem("trace_hidden_categories") || "[]")); }
@@ -418,7 +420,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     s.sanctText?.attr("display", nodeDisplay);
     s.entityBadge?.attr("display", nodeDisplay);
     s.link.attr("display", linkDisplay);
-    s.edgeLabel.attr("display", linkDisplay);
+    s.linkHit?.attr("display", linkDisplay);  // NEW: EdgeInvestigationPanel — hide hit targets with edges
   }
 
   function toggleCategory(cat) {
@@ -794,6 +796,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     svg.on("contextmenu", (event) => {
       event.preventDefault();
       closeMenu();
+      setEdgePanelData(null);  // NEW: EdgeInvestigationPanel
+    });
+
+    svg.on("click.closepanel", (event) => {  // NEW: empty-canvas click dismisses the panel
+      if (event.target === svgEl) setEdgePanelData(null);
     });
 
     // Analyst verdict marks (suspicious/verified) persisted per seed
@@ -840,45 +847,65 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       return `${d.weight} ETH${tx}`;
     });
 
-    // ENHANCEMENT 2: formatted edge amount labels with a dark halo so
-    // they stay readable over edges (SVG text has no background fill)
-    const edgeLabel = g.append("g").selectAll("text").data(links).join("text")
-      .attr("text-anchor",  "middle")
-      .attr("stroke",       "#060A14")
-      .attr("stroke-width", 3)
-      .attr("paint-order",  "stroke")
+    // NEW: EdgeInvestigationPanel — one hover-only summary label per unordered pair
+    const pairKeyOf = (d) => {
+      const src = typeof d.source === "object" ? d.source.id : d.source;
+      const tgt = typeof d.target === "object" ? d.target.id : d.target;
+      return src < tgt ? `${src}|${tgt}` : `${tgt}|${src}`;
+    };
+    const pairSummary = new Map();
+    const pairRepLinks = [];
+    links.forEach((l) => {
+      const key = pairKeyOf(l);
+      const existing = pairSummary.get(key);
+      if (existing) {
+        existing.count++;
+        existing.totalEth += parseFloat(l.weight) || 0;
+      } else {
+        pairSummary.set(key, { count: 1, totalEth: parseFloat(l.weight) || 0 });
+        pairRepLinks.push({ ...l, _pairKey: key });
+      }
+    });
+
+    const edgeLabel = g.append("g")
+      .attr("class", "edge-summary-labels")
+      .selectAll("text")
+      .data(pairRepLinks)
+      .join("text")
+      .attr("text-anchor", "middle")
+      .attr("stroke", "#060A14").attr("stroke-width", 3).attr("paint-order", "stroke")
+      .attr("fill", "#94A3B8").attr("font-size", 10)
+      .attr("font-family", "monospace").attr("font-weight", 500)
+      .attr("opacity", 0)               // hover-only
       .style("pointer-events", "none")
-      .each(function(d) {
-        const el = d3.select(this);
+      .text((d) => {
+        const s = pairSummary.get(d._pairKey) || { count: 1, totalEth: 0 };
+        const amt = formatEdgeAmount(s.totalEth, "ETH");
+        return s.count > 1 ? `${s.count} tx | ${amt}` : amt;
+      });
 
-        // Line 1: ETH amount
-        el.append("tspan")
-          .attr("x", 0).attr("dy", 0)
-          .attr("fill",        "#94A3B8")
-          .attr("font-size",   10)
-          .attr("font-family", "monospace")
-          .attr("font-weight", 500)
-          .text(formatEdgeAmount(d.weight, "ETH"));
+    // NEW: EdgeInvestigationPanel — wide transparent hit paths over the 1px
+    // hairlines: hover reveals the pair summary label, click opens the panel.
+    const linkHit = g.append("g")
+      .attr("class", "edge-hit-targets")
+      .selectAll("path")
+      .data(links)
+      .join("path")
+      .attr("fill", "none")
+      .attr("stroke", "transparent")
+      .attr("stroke-width", 16)
+      .style("cursor", "pointer");
 
-        // Line 2: date from per-link block_time (avoids ambiguous edges.find())
-        if (d.block_time) {
-          const dt = new Date(
-            typeof d.block_time === "number"
-              ? d.block_time * 1000
-              : d.block_time
-          );
-          const dateStr = dt.toLocaleDateString("en-GB", {
-            day:   "2-digit",
-            month: "short",
-            year:  "2-digit",
-          });
-          el.append("tspan")
-            .attr("x", 0).attr("dy", "1.3em")
-            .attr("fill",        "#94A3B8")
-            .attr("font-size",   8)
-            .attr("font-family", "monospace")
-            .text(dateStr);
-        }
+    const showLabel = (d, op, dur) =>
+      edgeLabel.filter((rep) => rep._pairKey === pairKeyOf(d))
+        .transition().duration(dur).attr("opacity", op);
+    linkHit
+      .on("mouseenter.label", (event, d) => showLabel(d, 1, 80))
+      .on("mouseleave.label", (event, d) => showLabel(d, 0, 200))
+      .on("click", (event, d) => {
+        event.stopPropagation();
+        const [a, b] = pairKeyOf(d).split("|");
+        setEdgePanelData({ from: a, to: b });
       });
 
     const flowDots = g.append("g")
@@ -912,7 +939,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     // Helper: update link positions and edge labels for a dragged node
     function updateConnectedEdges(draggedNode) {
-      link.each(function(linkData) {
+      // NEW: EdgeInvestigationPanel — linkHit (wide hit paths) redraws with link
+      [link, linkHit].forEach((sel) => sel.each(function(linkData) {
         const src   = linkData.source;
         const tgt   = linkData.target;
         const srcId = typeof src === "object" ? src.id : src;
@@ -922,7 +950,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           const targetNode = typeof tgt === "object" ? tgt : graphNodes.find(n => n.id === tgtId);
           d3.select(this).attr("d", bezierPath(sourceNode, targetNode, rScale, linkData.curveOffset || 0));
         }
-      });
+      }));
       edgeLabel.each(function(linkData) {
         const src   = linkData.source;
         const tgt   = linkData.target;
@@ -1239,7 +1267,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     persistPositionsRef.current = persistPositions;
 
     function redrawAll() {
-      link.attr("d", (d) => bezierPath(d.source, d.target, rScale, d.curveOffset || 0));
+      [link, linkHit].forEach((s) => s.attr("d", (d) => bezierPath(d.source, d.target, rScale, d.curveOffset || 0))); // NEW: linkHit redraws with link
       edgeLabel.attr("transform", (d) => edgeLabelTransform(d.source, d.target, rScale, d.curveOffset || 0));
       node.attr("cx", (d) => d.x).attr("cy", (d) => d.y);
       labelRect
@@ -1263,7 +1291,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     // Register selections so context-menu marks and category filters can
     // update the live graph without a rebuild
-    selRef.current = { node, link, label, labelRect, edgeLabel, badge, sanctText, entityBadge, nodeTypeMap, seed };
+    selRef.current = { node, link, linkHit, label, labelRect, edgeLabel, badge, sanctText, entityBadge, nodeTypeMap, seed };
     applyCategoryFilters();
 
     return () => {
@@ -1588,6 +1616,16 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   return (
     <>
       {contextMenuEl}
+      {edgePanelData && (  /* NEW: EdgeInvestigationPanel — paginated edge tx list */
+        <EdgeInvestigationPanel
+          from={edgePanelData.from}
+          to={edgePanelData.to}
+          seed={seedAddress}
+          direction={direction}
+          onClose={() => setEdgePanelData(null)}
+          onInvestigate={onInvestigate || onNodeClick}
+        />
+      )}
       <input
         ref={imageInputRef} type="file" accept="image/*"
         onChange={onImageFile} style={{ display: "none" }}

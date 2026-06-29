@@ -114,6 +114,20 @@ jobs: dict = {}
 jobs_lock = threading.Lock()
 MAX_JOBS = 3
 
+# NEW: EdgeInvestigationPanel — per-trace edge cache.
+# Keyed by (seed_address_lower, direction) -> list of serialized edge dicts.
+# Populated after each successful /api/trace/result build; last trace per
+# seed+direction wins (single-trace workflow). Served by /api/trace/edges.
+_trace_edge_cache: dict = {}
+
+# NEW: EdgeInvestigationPanel — current ETH spot price for USD conversion in
+# the edges endpoint. Imported fail-safe: a missing oracle just means null USD.
+try:
+    from core.price_oracle import oracle as _price_oracle
+except Exception as _po_err:
+    _price_oracle = None
+    print(f"[app.py] Price oracle not available: {_po_err}")
+
 # NEW: AnsiColors — server-side ANSI stripper. Applied only to the pipeline,
 # enrichment, and triage SSE streams (plain text suffices there). The monitor
 # and investigate/trace streams keep their escape codes; the frontend renders
@@ -524,6 +538,33 @@ def api_trace_result(job_id: str):
 
     app.logger.info(f"[trace/result] Filtered {edges_before} → {len(edges)} edges for {direction} trace on {seed}")
 
+    # NEW: EdgeInvestigationPanel — cache a richer per-edge dict for the
+    # /api/trace/edges endpoint. The dashboard reads CSV rows (one per tx) rather
+    # than a live NetworkX graph, so we map the trace CSV columns
+    # (from, to, weight, tx_hash, block_time, internal) into the cache schema.
+    # USD is computed at request time from the current ETH spot price, never here.
+    def _to_cache_edge(e: dict) -> dict:
+        try:
+            amt = float(e.get("weight") or 0)
+        except (TypeError, ValueError):
+            amt = 0.0
+        try:
+            blk = int(float(e.get("block"))) if str(e.get("block", "")).strip() else 0
+        except (TypeError, ValueError):
+            blk = 0
+        return {
+            "from":        str(e.get("from", "")).lower(),
+            "to":          str(e.get("to", "")).lower(),
+            "amount_eth":  amt,
+            "tx_hash":     e.get("tx_hash", "") or "",
+            "block_time":  e.get("block_time", "") or "",
+            "block":       blk,
+            "is_internal": str(e.get("internal", "")).strip().lower() in ("true", "1"),
+            "token":       e.get("token", "ETH") or "ETH",
+        }
+
+    _trace_edge_cache[(seed, direction)] = [_to_cache_edge(e) for e in edges]
+
     # Fix 2: build per-node type info so the frontend can colour nodes from KNOWN_LABELS
     node_ids: set = set()
     for e in edges:
@@ -562,6 +603,134 @@ def api_trace_result(job_id: str):
     ]
 
     return jsonify({"edges": edges, "nodes": graph_nodes, "status": job["status"], "address": address})
+
+
+# ── NEW: EdgeInvestigationPanel — paginated edge transactions ──────────────────
+
+_EDGE_SORTERS = {
+    "time_desc":   (lambda e: e.get("block_time") or "", True),
+    "time_asc":    (lambda e: e.get("block_time") or "", False),
+    "amount_desc": (lambda e: e.get("amount_eth") or 0.0, True),
+    "amount_asc":  (lambda e: e.get("amount_eth") or 0.0, False),
+}
+
+
+def _current_eth_price():
+    """Current ETH spot price, or None if unavailable. Never raises."""
+    if _price_oracle is None:
+        return None
+    try:
+        _price_oracle.fetch_all()  # uses the 5-min price cache when warm
+        return _price_oracle.get_price("ETH")
+    except Exception as e:
+        app.logger.warning(f"[trace/edges] price lookup failed: {e}")
+        return None
+
+
+@app.get("/api/trace/edges")
+def get_trace_edges():
+    """Return paginated transactions between two nodes from the last trace result.
+    Serves only from the in-memory edge cache — never calls Etherscan."""
+    seed = (request.args.get("seed") or "").strip().lower()
+    direction = (request.args.get("direction") or "").strip()
+    from_addr = (request.args.get("from_addr") or "").strip().lower()
+    to_addr = (request.args.get("to_addr") or "").strip().lower()
+
+    if not seed:
+        return jsonify({"error": "Missing required parameter: seed"}), 400
+    if not direction:
+        return jsonify({"error": "Missing required parameter: direction"}), 400
+    if not from_addr:
+        return jsonify({"error": "Missing required parameter: from_addr"}), 400
+    if not to_addr:
+        return jsonify({"error": "Missing required parameter: to_addr"}), 400
+
+    # "both" merges the forward and backward cache entries for the seed.
+    if direction == "both":
+        cached = []
+        found = False
+        for d in ("forward", "backward"):
+            entry = _trace_edge_cache.get((seed, d))
+            if entry is not None:
+                found = True
+                cached += entry
+        if not found:
+            return jsonify({"error": "No trace result found for this seed/direction. Run a trace first."}), 404
+    else:
+        entry = _trace_edge_cache.get((seed, direction))
+        if entry is None:
+            return jsonify({"error": "No trace result found for this seed/direction. Run a trace first."}), 404
+        cached = entry
+
+    # Match the unordered pair on lowercased endpoints.
+    matched = [
+        e for e in cached
+        if (e["from"] == from_addr and e["to"] == to_addr)
+        or (e["from"] == to_addr and e["to"] == from_addr)
+    ]
+
+    # Pagination params.
+    try:
+        page = max(1, int(request.args.get("page", 1)))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        per_page = int(request.args.get("per_page", 25))
+    except (TypeError, ValueError):
+        per_page = 25
+    per_page = max(1, min(per_page, 100))
+
+    sort = request.args.get("sort", "time_desc")
+    key_fn, reverse = _EDGE_SORTERS.get(sort, _EDGE_SORTERS["time_desc"])
+
+    # Aggregates across ALL matching edges (before pagination).
+    eth_price = _current_eth_price()
+    total = len(matched)
+    total_eth = round(sum(e.get("amount_eth") or 0.0 for e in matched), 6)
+    total_usd = round(total_eth * eth_price, 2) if eth_price else None
+    block_times = sorted(e["block_time"] for e in matched if e.get("block_time"))
+    first_block_time = block_times[0] if block_times else ""
+    last_block_time = block_times[-1] if block_times else ""
+
+    # Sort then paginate.
+    matched.sort(key=key_fn, reverse=reverse)
+    pages = (total + per_page - 1) // per_page if total else 0
+    start = (page - 1) * per_page
+    page_rows = matched[start:start + per_page]
+
+    out_edges = []
+    for e in page_rows:
+        amt = e.get("amount_eth") or 0.0
+        tx_hash = e.get("tx_hash") or ""
+        out_edges.append({
+            "tx_hash":      tx_hash,
+            "block_time":   e.get("block_time", ""),
+            "block":        e.get("block", 0),
+            "amount_eth":   amt,
+            "amount_usd":   round(amt * eth_price, 2) if eth_price else None,
+            "from":         e["from"],
+            "to":           e["to"],
+            "is_internal":  bool(e.get("is_internal", False)),
+            "token":        e.get("token", "ETH"),
+            "etherscan_url": f"https://etherscan.io/tx/{tx_hash}" if tx_hash else None,
+        })
+
+    return jsonify({
+        "total":            total,
+        "page":             page,
+        "per_page":         per_page,
+        "pages":            pages,
+        "seed":             seed,
+        "direction":        direction,
+        "from":             from_addr,
+        "to":               to_addr,
+        "eth_price_usd":    eth_price,
+        "total_eth":        total_eth,
+        "total_usd":        total_usd,
+        "first_block_time": first_block_time,
+        "last_block_time":  last_block_time,
+        "edges":            out_edges,
+    })
 
 
 # ── NEW: Phase C — evidence images (durable, shared, server-side) ──────────────
