@@ -120,6 +120,53 @@ MAX_JOBS = 3
 # seed+direction wins (single-trace workflow). Served by /api/trace/edges.
 _trace_edge_cache: dict = {}
 
+# Persist the edge cache to disk so edge panels keep working after a Flask
+# restart (the in-memory dict is otherwise lost). One JSON file per
+# (seed, direction); each file capped to avoid unbounded growth.
+EDGE_CACHE_DIR = Path(__file__).parent / "cache"
+EDGE_CACHE_MAX = 500  # max edges persisted per (seed, direction) file
+_SEED_RE = _re.compile(r"^0x[0-9a-f]{40}$")
+_VALID_DIRECTIONS = {"forward", "backward", "both"}
+
+
+def _persist_edge_cache(seed: str, direction: str, edges: list) -> None:
+    """Write a (seed, direction) cache entry to dashboard/cache/edges_<seed>_<dir>.json.
+    Capped at EDGE_CACHE_MAX edges. Fail-safe: any error logs and continues."""
+    if not _SEED_RE.match(seed or "") or direction not in _VALID_DIRECTIONS:
+        return  # guard against odd values ending up in a filename
+    try:
+        EDGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path = EDGE_CACHE_DIR / f"edges_{seed}_{direction}.json"
+        path.write_text(json.dumps(edges[:EDGE_CACHE_MAX]))
+    except Exception as e:
+        print(f"[app.py] edge cache persist failed for {seed} {direction}: {e}")
+
+
+def _load_edge_cache_from_disk() -> None:
+    """Load all edges_*.json files into _trace_edge_cache on startup."""
+    try:
+        if not EDGE_CACHE_DIR.exists():
+            return
+        loaded = 0
+        for path in EDGE_CACHE_DIR.glob("edges_*.json"):
+            # filename: edges_<seed>_<direction>.json
+            stem = path.stem[len("edges_"):]
+            seed, _, direction = stem.rpartition("_")
+            if not _SEED_RE.match(seed) or direction not in _VALID_DIRECTIONS:
+                continue
+            try:
+                _trace_edge_cache[(seed, direction)] = json.loads(path.read_text())[:EDGE_CACHE_MAX]
+                loaded += 1
+            except Exception as e:
+                print(f"[app.py] edge cache load failed for {path.name}: {e}")
+        if loaded:
+            print(f"[app.py] loaded {loaded} edge cache file(s) from disk")
+    except Exception as e:
+        print(f"[app.py] edge cache load scan failed: {e}")
+
+
+_load_edge_cache_from_disk()
+
 # NEW: EdgeInvestigationPanel — current ETH spot price for USD conversion in
 # the edges endpoint. Imported fail-safe: a missing oracle just means null USD.
 try:
@@ -564,6 +611,7 @@ def api_trace_result(job_id: str):
         }
 
     _trace_edge_cache[(seed, direction)] = [_to_cache_edge(e) for e in edges]
+    _persist_edge_cache(seed, direction, _trace_edge_cache[(seed, direction)])
 
     # Fix 2: build per-node type info so the frontend can colour nodes from KNOWN_LABELS
     node_ids: set = set()
