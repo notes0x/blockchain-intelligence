@@ -823,6 +823,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                       onTrace={handleTraceFrom}
                       labels={labels}
                       setLabels={setLabels}
+                      onInvestigate={onInvestigate}
                     />
                   </div>
         )}
