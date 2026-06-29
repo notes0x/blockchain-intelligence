@@ -705,7 +705,8 @@ def get_trace_edges():
         out_edges.append({
             "tx_hash":      tx_hash,
             "block_time":   e.get("block_time", ""),
-            "block":        e.get("block", 0),
+            # block omitted: the trace CSV carries no block number (always 0), so
+            # it was misleading. block_time is the accurate temporal field.
             "amount_eth":   amt,
             "amount_usd":   round(amt * eth_price, 2) if eth_price else None,
             "from":         e["from"],

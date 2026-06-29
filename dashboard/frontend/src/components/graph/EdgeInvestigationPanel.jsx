@@ -25,11 +25,11 @@ function abbrev(addr) {
   return addr.length > 12 ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : addr;
 }
 
-// "MMM DD HH:MM" — falls back to block number when block_time is empty.
-function formatTimestamp(blockTime, block) {
-  if (!blockTime) return block ? `Block #${block}` : "—";
+// "MMM DD HH:MM" — block number is not available, so show "No timestamp" when empty.
+function formatTimestamp(blockTime) {
+  if (!blockTime) return "No timestamp";
   const d = new Date(typeof blockTime === "number" ? blockTime * 1000 : blockTime);
-  if (isNaN(d.getTime())) return block ? `Block #${block}` : String(blockTime);
+  if (isNaN(d.getTime())) return String(blockTime);
   const mon = d.toLocaleDateString("en-US", { month: "short" });
   const day = String(d.getDate()).padStart(2, "0");
   const hh = String(d.getHours()).padStart(2, "0");
@@ -152,8 +152,12 @@ export default function EdgeInvestigationPanel({ from, to, seed, direction, onCl
       const url = buildUrl({ page: 1, per_page: 10000 });
       const resp = await fetch(url);
       const j = await resp.json();
-      const rows = j.edges || [];
-      const cols = ["block_time", "block", "from", "to", "amount_eth", "amount_usd", "tx_hash", "is_internal", "etherscan_url"];
+      // Derive per-row direction relative to the pair's `from` endpoint.
+      const rows = (j.edges || []).map((r) => ({
+        ...r,
+        direction: (r.from || "").toLowerCase() === (from || "").toLowerCase() ? "OUT" : "IN",
+      }));
+      const cols = ["block_time", "direction", "from", "to", "amount_eth", "amount_usd", "tx_hash", "is_internal", "etherscan_url"];
       const esc = (v) => {
         const s = v == null ? "" : String(v);
         return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -281,12 +285,16 @@ export default function EdgeInvestigationPanel({ from, to, seed, direction, onCl
                 <th style={{ ...th, textAlign: "right" }}>ETH</th>
                 <th style={{ ...th, textAlign: "right" }}>USD</th>
                 <th style={th}>Tx</th>
-                <th style={th}>Type</th>
+                <th style={th}>Direction</th>
               </tr>
             </thead>
             <tbody>
               {edges.map((e, i) => {
                 const isOpen = expandedIdx === i;
+                // Direction relative to the pair's `from` endpoint: OUT = leaving
+                // `from` (neutral), IN = arriving at `from` (green, matches incoming edges).
+                const dir = (e.from || "").toLowerCase() === (from || "").toLowerCase() ? "OUT" : "IN";
+                const dirColor = dir === "IN" ? "#22C55E" : "#94A3B8";
                 return (
                   <>
                     <tr
@@ -297,7 +305,7 @@ export default function EdgeInvestigationPanel({ from, to, seed, direction, onCl
                       onMouseEnter={(ev) => { ev.currentTarget.style.background = "rgba(232,152,32,0.04)"; }}
                       onMouseLeave={(ev) => { ev.currentTarget.style.background = isOpen ? "rgba(232,152,32,0.04)" : "transparent"; }}
                     >
-                      <td style={{ ...td, color: C.textP }}>{formatTimestamp(e.block_time, e.block)}</td>
+                      <td style={{ ...td, color: C.textP }}>{formatTimestamp(e.block_time)}</td>
                       <td style={{ ...td, textAlign: "right", color: C.cyan }}>{formatEdgeAmount(e.amount_eth, "")}</td>
                       <td style={{ ...td, textAlign: "right", color: C.textS }}>{formatUsd(e.amount_usd)}</td>
                       <td style={td}>
@@ -308,9 +316,10 @@ export default function EdgeInvestigationPanel({ from, to, seed, direction, onCl
                         ) : "—"}
                       </td>
                       <td style={td}>
+                        <span style={{ color: dirColor, fontWeight: 700, fontSize: "10px" }}>{dir}</span>
                         {e.is_internal && (
-                          <span style={{ color: C.amber, fontSize: "9px", border: `1px solid ${C.amber}`,
-                            borderRadius: "2px", padding: "1px 4px" }}>INT</span>
+                          <span style={{ color: C.amber, fontSize: "9px", marginLeft: "5px",
+                            border: `1px solid ${C.amber}`, borderRadius: "2px", padding: "1px 4px" }}>· INT</span>
                         )}
                       </td>
                     </tr>
