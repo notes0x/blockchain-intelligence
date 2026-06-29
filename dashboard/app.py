@@ -1379,6 +1379,151 @@ def get_address_label(address):
     })
 
 
+# ── Node intelligence — NEW: NodeInvestigationPanel ────────────────
+# Derived risk score by address_type — addresses table has no risk_score column
+_RISK_SCORE_BY_TYPE = {
+    'sanctioned':     100,
+    'scam':            85,
+    'mixer':           90,
+    'high_risk':       80,
+    'bridge':          45,
+    'defi':            30,
+    'deposit_wallet':  20,
+    'whale':           20,
+    'cex':             15,
+    'hot_wallet':      10,
+    'cold_storage':     5,
+    'contract':         5,
+    'institution':      5,
+    'unknown':          0,
+}
+
+
+def _derive_risk_score(address_type, signals):
+    """Blend address-type base score with highest signal score."""
+    base = _RISK_SCORE_BY_TYPE.get(address_type or 'unknown', 0)
+    if signals:
+        max_sig = max((s.get('score') or 0) for s in signals)
+        return max(base, min(95, max_sig))
+    return base
+
+
+def _derive_risk_flags(address_type, is_cex_wallet, signals):
+    """Return list of string flag identifiers for the node intelligence panel."""
+    flags = []
+    if address_type == 'sanctioned':      flags.append('sanctioned_entity')
+    if address_type == 'scam':            flags.append('scam_address')
+    if address_type == 'mixer':           flags.append('mixer_interaction')
+    if address_type == 'high_risk':       flags.append('high_risk_entity')
+    if address_type == 'bridge':          flags.append('bridge_contract')
+    if address_type == 'deposit_wallet':  flags.append('cex_deposit_wallet')
+    if is_cex_wallet:                     flags.append('cex_deposit_wallet')
+    if any((s.get('score') or 0) >= 80 for s in signals):
+        flags.append('high_risk_signals')
+    # dedupe while preserving order — deposit_wallet + is_cex_wallet can both
+    # yield 'cex_deposit_wallet'
+    return list(dict.fromkeys(flags))
+
+
+@app.route("/api/node/intelligence/<address>")
+def get_node_intelligence(address):
+    """
+    Return intelligence summary for a single address.
+
+    Aggregates data from:
+      - addresses table (label, type, cex flag)
+      - signal_events table (related signals via from_address or to_address)
+      - watchlist check (reuse the same _watchlist mechanism as
+        /api/watchlist/check)
+
+    Risk score and flags are derived — the addresses table has no risk_score
+    column.
+    """
+    addr = (address or "").strip().lower()
+    if not addr:
+        return jsonify({"error": "address required"}), 400
+
+    # ── 1. Address row ────────────────────────────────────────────────
+    addr_row = None
+    if L2_AVAILABLE:
+        try:
+            addr_row = l2_db.fetch_one(
+                """
+                SELECT best_label, best_label_source, address_type,
+                       is_cex_wallet, chain
+                FROM   addresses
+                WHERE  address = %s
+                """,
+                (addr,),
+            )
+        except Exception as e:
+            app.logger.warning(f"[node/intelligence] address lookup failed: {e}")
+
+    label          = addr_row["best_label"]                       if addr_row else None
+    best_label_src = addr_row["best_label_source"]                if addr_row else None
+    address_type   = (addr_row["address_type"] or "unknown")      if addr_row else "unknown"
+    is_cex_wallet  = bool(addr_row["is_cex_wallet"])              if addr_row else False
+    chain          = addr_row["chain"]                            if addr_row else "ethereum"
+    is_sanctioned  = (address_type == "sanctioned")
+
+    # ── 2. Related signals (most recent 5, either direction) ──────────
+    sig_rows = None
+    if L2_AVAILABLE:
+        try:
+            sig_rows = l2_db.fetch_all(
+                """
+                SELECT id, pattern_type, severity, score, tx_hash, block_time,
+                       from_address, to_address, amount, amount_usd
+                FROM   signal_events
+                WHERE  LOWER(from_address) = %s
+                   OR  LOWER(to_address)   = %s
+                ORDER  BY created_at DESC
+                LIMIT  5
+                """,
+                (addr, addr),
+            )
+        except Exception as e:
+            app.logger.warning(f"[node/intelligence] signal lookup failed: {e}")
+
+    signals = [
+        {
+            "id":           r["id"],
+            "pattern_type": r["pattern_type"],
+            "severity":     r["severity"] or "medium",
+            "score":        r["score"] or 0,
+            "tx_hash":      r["tx_hash"] or "",
+            "block_time":   r["block_time"].isoformat() if r["block_time"] else "",
+            "from_address": r["from_address"] or "",
+            "to_address":   r["to_address"] or "",
+            "amount":       float(r["amount"]) if r["amount"] else None,
+            "amount_usd":   float(r["amount_usd"]) if r["amount_usd"] else None,
+        }
+        for r in (sig_rows or [])
+    ]
+
+    # ── 3. Watchlist check — reuse the in-memory _watchlist used by
+    #       /api/watchlist/check/<address> (no internal HTTP sub-request) ──
+    is_watched = bool(_watchlist.contains(addr)) if _watchlist is not None else False
+
+    # ── 4. Derive risk ────────────────────────────────────────────────
+    risk_score = _derive_risk_score(address_type, signals)
+    risk_flags = _derive_risk_flags(address_type, is_cex_wallet, signals)
+
+    return jsonify({
+        "address":           addr,
+        "label":             label,
+        "category":          address_type,
+        "is_sanctioned":     is_sanctioned,
+        "is_cex_wallet":     is_cex_wallet,
+        "best_label_source": best_label_src,
+        "risk_score":        risk_score,
+        "risk_flags":        risk_flags,
+        "watchlist":         is_watched,
+        "chain":             chain,
+        "signals":           signals,
+    })
+
+
 @app.post("/api/addresses/label")
 def api_addresses_label():
     if not L2_AVAILABLE:
