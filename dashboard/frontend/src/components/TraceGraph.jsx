@@ -884,27 +884,34 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         return s.count > 1 ? `${s.count} tx | ${amt}` : amt;
       });
 
-    // NEW: EdgeInvestigationPanel — wide transparent hit paths over the 1px
-    // hairlines: hover reveals the pair summary label, click opens the panel.
+    // EdgeInvestigationPanel — ONE wide transparent hit path per unordered pair
+    // (bound to pairRepLinks, not per-strand links). In a dense fan the per-strand
+    // hit paths overlapped so the wrong strand fired; one pair-level hit path along
+    // the straight midline, widened to span the whole fan, guarantees the click
+    // resolves to the correct pair regardless of which strand was visually hit.
     const linkHit = g.append("g")
       .attr("class", "edge-hit-targets")
       .selectAll("path")
-      .data(links)
+      .data(pairRepLinks)
       .join("path")
       .attr("fill", "none")
       .attr("stroke", "transparent")
-      .attr("stroke-width", 16)
+      // span = fan width ((N-1) strands × gap) + padding so outer strands are covered
+      .attr("stroke-width", (d) => {
+        const n = (pairSummary.get(d._pairKey) || { count: 1 }).count;
+        return (n - 1) * STRAND_GAP + 16;
+      })
       .style("cursor", "pointer");
 
     const showLabel = (d, op, dur) =>
-      edgeLabel.filter((rep) => rep._pairKey === pairKeyOf(d))
+      edgeLabel.filter((rep) => rep._pairKey === d._pairKey)
         .transition().duration(dur).attr("opacity", op);
     linkHit
       .on("mouseenter.label", (event, d) => showLabel(d, 1, 80))
       .on("mouseleave.label", (event, d) => showLabel(d, 0, 200))
       .on("click", (event, d) => {
         event.stopPropagation();
-        const [a, b] = pairKeyOf(d).split("|");
+        const [a, b] = d._pairKey.split("|");
         setEdgePanelData({ from: a, to: b });
       });
 
@@ -939,8 +946,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     // Helper: update link positions and edge labels for a dragged node
     function updateConnectedEdges(draggedNode) {
-      // NEW: EdgeInvestigationPanel — linkHit (wide hit paths) redraws with link
-      [link, linkHit].forEach((sel) => sel.each(function(linkData) {
+      // Visible strands fan per their own curveOffset; the pair-level hit path
+      // (EdgeInvestigationPanel) follows the straight midline (offset 0).
+      link.each(function(linkData) {
         const src   = linkData.source;
         const tgt   = linkData.target;
         const srcId = typeof src === "object" ? src.id : src;
@@ -950,7 +958,18 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           const targetNode = typeof tgt === "object" ? tgt : graphNodes.find(n => n.id === tgtId);
           d3.select(this).attr("d", bezierPath(sourceNode, targetNode, rScale, linkData.curveOffset || 0));
         }
-      }));
+      });
+      linkHit.each(function(linkData) {
+        const src   = linkData.source;
+        const tgt   = linkData.target;
+        const srcId = typeof src === "object" ? src.id : src;
+        const tgtId = typeof tgt === "object" ? tgt.id : tgt;
+        if (srcId === draggedNode.id || tgtId === draggedNode.id) {
+          const sourceNode = typeof src === "object" ? src : graphNodes.find(n => n.id === srcId);
+          const targetNode = typeof tgt === "object" ? tgt : graphNodes.find(n => n.id === tgtId);
+          d3.select(this).attr("d", bezierPath(sourceNode, targetNode, rScale, 0));
+        }
+      });
       edgeLabel.each(function(linkData) {
         const src   = linkData.source;
         const tgt   = linkData.target;
@@ -1267,7 +1286,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     persistPositionsRef.current = persistPositions;
 
     function redrawAll() {
-      [link, linkHit].forEach((s) => s.attr("d", (d) => bezierPath(d.source, d.target, rScale, d.curveOffset || 0))); // NEW: linkHit redraws with link
+      link.attr("d", (d) => bezierPath(d.source, d.target, rScale, d.curveOffset || 0));
+      linkHit.attr("d", (d) => bezierPath(d.source, d.target, rScale, 0)); // pair-level hit path: straight midline
       edgeLabel.attr("transform", (d) => edgeLabelTransform(d.source, d.target, rScale, d.curveOffset || 0));
       node.attr("cx", (d) => d.x).attr("cy", (d) => d.y);
       labelRect
