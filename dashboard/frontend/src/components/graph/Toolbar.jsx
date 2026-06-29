@@ -3,6 +3,7 @@
 // Signature: each tool slides a thin monospace label out to its right on hover.
 import { useState, useRef, useEffect } from "react";
 import { SearchIcon } from "../Icons.jsx";
+import { HIGHLIGHT_MODES } from "./useHighlightMode.js";
 
 // ── Icons (16px, 1.5 stroke, currentColor — matches Icons.jsx house style) ──
 const FitIcon = () => (
@@ -47,6 +48,15 @@ const RedoIcon = () => (
   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
     <path d="M13 8H5.5a3 3 0 0 0 0 6H9" />
     <path d="M10.5 5L13 8l-2.5 3" />
+  </svg>
+);
+
+const HighlightIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none"
+    stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+    <circle cx="8" cy="8" r="5.5" />
+    <circle cx="8" cy="8" r="2.5" fill="currentColor" stroke="none" opacity="0.5" />
+    <path d="M8 2.5V1M8 15v-1.5M2.5 8H1M15 8h-1.5" strokeWidth="1.2" />
   </svg>
 );
 
@@ -100,13 +110,23 @@ function Tool({ label, active, disabled, onClick, children }) {
   );
 }
 
-export default function Toolbar({ onFit, onRecenter, onSearch, onScreenshot, onAddImage, onAddLabel, onUndo, onRedo, canUndo, canRedo }) {
+export default function Toolbar({
+  onFit, onRecenter, onSearch, onScreenshot, onAddImage, onAddLabel,
+  onUndo, onRedo, canUndo, canRedo,
+  highlightMode, onHighlight,          // NEW: Phase 5 — highlight modes
+}) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [q, setQ] = useState("");
   const [miss, setMiss] = useState(false);
+  const [hlOpen, setHlOpen] = useState(false); // NEW: highlight picker open state
   const inputRef = useRef(null);
 
   useEffect(() => { if (searchOpen) inputRef.current?.focus(); }, [searchOpen]);
+
+  // NEW: close the picker whenever the mode is cleared from outside
+  useEffect(() => {
+    if (!highlightMode) setHlOpen(false);
+  }, [highlightMode]);
 
   const submit = () => {
     const ok = onSearch?.(q);
@@ -153,6 +173,82 @@ export default function Toolbar({ onFit, onRecenter, onSearch, onScreenshot, onA
       <Divider />
       <Tool label="UNDO" onClick={onUndo} disabled={!canUndo}><UndoIcon /></Tool>
       <Tool label="REDO" onClick={onRedo} disabled={!canRedo}><RedoIcon /></Tool>
+
+      {/* NEW: Phase 5 — investigative highlight modes */}
+      <Divider />
+      <Tool
+        label="HIGHLIGHT MODE"
+        active={!!highlightMode || hlOpen}
+        onClick={() => setHlOpen(s => !s)}
+      >
+        <HighlightIcon />
+      </Tool>
+
+      {/* Active mode indicator badge — shows which mode is on */}
+      {highlightMode && (
+        <div style={{
+          fontSize: "0.47rem", fontFamily: "var(--font-mono)", fontWeight: 700,
+          letterSpacing: "0.08em", color: "var(--accent-amber)",
+          textAlign: "center", padding: "1px 0", lineHeight: 1.2,
+        }}>
+          {HIGHLIGHT_MODES.find(m => m.id === highlightMode)?.label || highlightMode}
+        </div>
+      )}
+
+      {/* Expanded picker */}
+      {hlOpen && (
+        <div style={{
+          display: "flex", flexDirection: "column", gap: 2, marginTop: 2,
+        }}>
+          {HIGHLIGHT_MODES.map(mode => (
+            <button
+              key={mode.id}
+              onClick={() => {
+                onHighlight?.(highlightMode === mode.id ? null : mode.id);
+                if (highlightMode === mode.id) setHlOpen(false);
+              }}
+              style={{
+                width: "100%", textAlign: "left", padding: "4px 6px",
+                background: highlightMode === mode.id
+                  ? `${mode.color}22`
+                  : "transparent",
+                border: `1px solid ${highlightMode === mode.id
+                  ? mode.color
+                  : "transparent"}`,
+                borderRadius: 2, cursor: "pointer",
+                color: highlightMode === mode.id ? mode.color : "var(--text-secondary)",
+                fontFamily: "var(--font-mono)", fontSize: "0.5rem",
+                fontWeight: 600, letterSpacing: "0.1em",
+              }}
+              onMouseEnter={e => {
+                if (highlightMode !== mode.id)
+                  e.currentTarget.style.color = mode.color;
+              }}
+              onMouseLeave={e => {
+                if (highlightMode !== mode.id)
+                  e.currentTarget.style.color = "var(--text-secondary)";
+              }}
+            >
+              {mode.label}
+            </button>
+          ))}
+          {highlightMode && (
+            <button
+              onClick={() => { onHighlight?.(null); setHlOpen(false); }}
+              style={{
+                width: "100%", textAlign: "center", padding: "4px 6px",
+                background: "transparent",
+                border: "1px solid var(--border-normal)",
+                borderRadius: 2, cursor: "pointer", marginTop: 2,
+                color: "var(--text-secondary)", fontFamily: "var(--font-mono)",
+                fontSize: "0.5rem", letterSpacing: "0.1em",
+              }}
+            >
+              ✕ CLEAR
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
