@@ -14,6 +14,7 @@ import EdgeInvestigationPanel from "./graph/EdgeInvestigationPanel.jsx";
 import NodeInvestigationPanel from "./graph/NodeInvestigationPanel.jsx";
 import { useGraphNavigation } from "./graph/useGraphNavigation.js";
 import { riskBorderColor, riskBorderWidth } from "./graph/useVisualSettings.js";
+import { applyHighlight } from "./graph/useHighlightMode.js";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -377,6 +378,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   const [labelModalAddr, setLabelModalAddr] = useState(null);
   const [edgePanelData, setEdgePanelData] = useState(null); // NEW: clicked-edge {from,to} or null
   const [nodePanelAddress, setNodePanelAddress] = useState(null); // NEW: NodeInvestigationPanel — inspected address or null
+  // NEW: Phase 5 — investigative highlight modes (dim non-matching nodes/edges)
+  const [highlightMode,  setHighlightMode]  = useState(null);
+  const [watchlistAddrs, setWatchlistAddrs] = useState(new Set());
+  const highlightApplierRef = useRef(null);
   // Category filter toggles persist across sessions (analyst preference)
   const [hiddenCategories, setHiddenCategories] = useState(() => {
     try { return new Set(JSON.parse(localStorage.getItem("trace_hidden_categories") || "[]")); }
@@ -1325,6 +1330,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     // Register selections so context-menu marks and category filters can
     // update the live graph without a rebuild
     selRef.current = { node, link, linkHit, label, labelRect, edgeLabel, badge, sanctText, entityBadge, nodeTypeMap, seed };
+    // NEW: Phase 5 — re-apply any active highlight after the rebuild reset D3 attrs
+    if (highlightApplierRef.current) highlightApplierRef.current();
     applyCategoryFilters();
 
     return () => {
@@ -1608,6 +1615,44 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     recordPinChange(); // record pin change for undo history
   };
 
+  // ── NEW: Phase 5 — investigative highlight modes ──────────────────
+  // D3: applier dims non-matching nodes/edges via D3 attr mutation (no rebuild).
+  // Re-created each render (captures latest mode/edges/watchlist) and stored in
+  // a ref so buildGraph can re-apply after a rebuild without a dep cycle.
+  const runHighlight = () => {
+    applyHighlight(highlightMode, selRef.current, edges, watchlistAddrs);
+  };
+  highlightApplierRef.current = runHighlight;
+
+  // D4: fetch the watchlist only when watchlist mode activates.
+  useEffect(() => {
+    if (highlightMode !== "watchlist") return;
+    fetch("/api/watchlist")
+      .then(r => r.json())
+      .then(data => {
+        // The existing GET /api/watchlist returns address objects
+        // ({address, ...meta}); accept plain strings too for safety.
+        const addrs = (data.addresses || [])
+          .map(a => (typeof a === "string" ? a : a?.address) || "")
+          .filter(Boolean)
+          .map(a => a.toLowerCase());
+        setWatchlistAddrs(new Set(addrs));
+      })
+      .catch(() => setWatchlistAddrs(new Set()));
+  }, [highlightMode]);
+
+  // D5: apply highlight whenever the mode, watchlist, or graph edges change.
+  useEffect(() => {
+    if (!selRef.current) return;
+    applyHighlight(highlightMode, selRef.current, edges, watchlistAddrs);
+  }, [highlightMode, watchlistAddrs, edges]);
+
+  // D7: mode change handler — clears cached watchlist on reset.
+  const handleHighlight = (mode) => {
+    setHighlightMode(mode);
+    if (!mode) setWatchlistAddrs(new Set());
+  };
+
   return (
     <>
       {contextMenuEl}
@@ -1669,6 +1714,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               onScreenshot={exportPng} onAddImage={onAddImageClick}
             onUndo={undo} onRedo={redo} canUndo={canUndo} canRedo={canRedo}
               onAddLabel={addNoteLabel}
+              highlightMode={highlightMode} onHighlight={handleHighlight}
             />
             <Minimap
               key={`mini-x-${graphNonce}`}
@@ -1756,6 +1802,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             onScreenshot={exportPng} onAddImage={onAddImageClick}
             onUndo={undo} onRedo={redo} canUndo={canUndo} canRedo={canRedo}
             onAddLabel={addNoteLabel}
+            highlightMode={highlightMode} onHighlight={handleHighlight}
           />
           <Minimap
             key={`mini-n-${graphNonce}`}
