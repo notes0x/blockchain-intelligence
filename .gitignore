@@ -54,3 +54,4 @@ Thumbs.db
 # DB query dumps
 /ds
 dashboard/evidence/
+dashboard/cache/

@@ -79,16 +79,24 @@ except Exception as _wl_err:
     print(f"[app.py] Watchlist not available: {_wl_err}")
 
 
+def _category_to_indicator(category: str) -> str:
+    """Map an address category slug to a TraceGraph risk indicator. New slugs
+    (exchange_cex, scammer, …) plus legacy fallbacks (cex, defi) for records
+    labelled before the category list was revised. Shared by get_node_type
+    (KNOWN_LABELS) and the trace endpoint's DB address_type fallback."""
+    category = (category or "").lower()
+    if category in ("mixer",):                               return "mixer"
+    if category in ("exchange_cex", "cex_deposit", "cex"):   return "cex"
+    if category in ("exchange_dex", "defi_protocol", "defi"): return "defi"
+    if category in ("bridge",):                              return "bridge"
+    if category in ("high_risk", "scammer", "hacker"):       return "high_risk"
+    if category in ("sanctioned",):                          return "sanctioned"  # NEW: TraceGraph risk indicator
+    return "unknown"  # treasury, smart_contract, etc. → no special color
+
+
 def get_node_type(address: str) -> str:
     info = _KNOWN_LABELS.get(address.lower(), {})
-    category = info.get("category", "").lower()
-    if category == "mixer":      return "mixer"
-    if category == "cex":        return "cex"
-    if category == "defi":       return "defi"
-    if category == "bridge":     return "bridge"
-    if category == "high_risk":  return "high_risk"
-    if category == "sanctioned": return "sanctioned"  # NEW: TraceGraph risk indicator
-    return "unknown"
+    return _category_to_indicator(info.get("category", ""))
 
 
 def get_node_label(address: str) -> str:
@@ -105,6 +113,67 @@ app = Flask(__name__, static_folder=str(FRONTEND_DIST), static_url_path="")
 jobs: dict = {}
 jobs_lock = threading.Lock()
 MAX_JOBS = 3
+
+# NEW: EdgeInvestigationPanel — per-trace edge cache.
+# Keyed by (seed_address_lower, direction) -> list of serialized edge dicts.
+# Populated after each successful /api/trace/result build; last trace per
+# seed+direction wins (single-trace workflow). Served by /api/trace/edges.
+_trace_edge_cache: dict = {}
+
+# Persist the edge cache to disk so edge panels keep working after a Flask
+# restart (the in-memory dict is otherwise lost). One JSON file per
+# (seed, direction); each file capped to avoid unbounded growth.
+EDGE_CACHE_DIR = Path(__file__).parent / "cache"
+EDGE_CACHE_MAX = 500  # max edges persisted per (seed, direction) file
+_SEED_RE = _re.compile(r"^0x[0-9a-f]{40}$")
+_VALID_DIRECTIONS = {"forward", "backward", "both"}
+
+
+def _persist_edge_cache(seed: str, direction: str, edges: list) -> None:
+    """Write a (seed, direction) cache entry to dashboard/cache/edges_<seed>_<dir>.json.
+    Capped at EDGE_CACHE_MAX edges. Fail-safe: any error logs and continues."""
+    if not _SEED_RE.match(seed or "") or direction not in _VALID_DIRECTIONS:
+        return  # guard against odd values ending up in a filename
+    try:
+        EDGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path = EDGE_CACHE_DIR / f"edges_{seed}_{direction}.json"
+        path.write_text(json.dumps(edges[:EDGE_CACHE_MAX]))
+    except Exception as e:
+        print(f"[app.py] edge cache persist failed for {seed} {direction}: {e}")
+
+
+def _load_edge_cache_from_disk() -> None:
+    """Load all edges_*.json files into _trace_edge_cache on startup."""
+    try:
+        if not EDGE_CACHE_DIR.exists():
+            return
+        loaded = 0
+        for path in EDGE_CACHE_DIR.glob("edges_*.json"):
+            # filename: edges_<seed>_<direction>.json
+            stem = path.stem[len("edges_"):]
+            seed, _, direction = stem.rpartition("_")
+            if not _SEED_RE.match(seed) or direction not in _VALID_DIRECTIONS:
+                continue
+            try:
+                _trace_edge_cache[(seed, direction)] = json.loads(path.read_text())[:EDGE_CACHE_MAX]
+                loaded += 1
+            except Exception as e:
+                print(f"[app.py] edge cache load failed for {path.name}: {e}")
+        if loaded:
+            print(f"[app.py] loaded {loaded} edge cache file(s) from disk")
+    except Exception as e:
+        print(f"[app.py] edge cache load scan failed: {e}")
+
+
+_load_edge_cache_from_disk()
+
+# NEW: EdgeInvestigationPanel — current ETH spot price for USD conversion in
+# the edges endpoint. Imported fail-safe: a missing oracle just means null USD.
+try:
+    from core.price_oracle import oracle as _price_oracle
+except Exception as _po_err:
+    _price_oracle = None
+    print(f"[app.py] Price oracle not available: {_po_err}")
 
 # NEW: AnsiColors — server-side ANSI stripper. Applied only to the pipeline,
 # enrichment, and triage SSE streams (plain text suffices there). The monitor
@@ -516,21 +585,201 @@ def api_trace_result(job_id: str):
 
     app.logger.info(f"[trace/result] Filtered {edges_before} → {len(edges)} edges for {direction} trace on {seed}")
 
+    # NEW: EdgeInvestigationPanel — cache a richer per-edge dict for the
+    # /api/trace/edges endpoint. The dashboard reads CSV rows (one per tx) rather
+    # than a live NetworkX graph, so we map the trace CSV columns
+    # (from, to, weight, tx_hash, block_time, internal) into the cache schema.
+    # USD is computed at request time from the current ETH spot price, never here.
+    def _to_cache_edge(e: dict) -> dict:
+        try:
+            amt = float(e.get("weight") or 0)
+        except (TypeError, ValueError):
+            amt = 0.0
+        try:
+            blk = int(float(e.get("block"))) if str(e.get("block", "")).strip() else 0
+        except (TypeError, ValueError):
+            blk = 0
+        return {
+            "from":        str(e.get("from", "")).lower(),
+            "to":          str(e.get("to", "")).lower(),
+            "amount_eth":  amt,
+            "tx_hash":     e.get("tx_hash", "") or "",
+            "block_time":  e.get("block_time", "") or "",
+            "block":       blk,
+            "is_internal": str(e.get("internal", "")).strip().lower() in ("true", "1"),
+            "token":       e.get("token", "ETH") or "ETH",
+        }
+
+    _trace_edge_cache[(seed, direction)] = [_to_cache_edge(e) for e in edges]
+    _persist_edge_cache(seed, direction, _trace_edge_cache[(seed, direction)])
+
     # Fix 2: build per-node type info so the frontend can colour nodes from KNOWN_LABELS
     node_ids: set = set()
     for e in edges:
         if e.get("from"): node_ids.add(e["from"])
         if e.get("to"):   node_ids.add(e["to"])
+
+    # Batched fallback: addresses not in KNOWN_LABELS may have an analyst-applied
+    # category in addresses.address_type (set via the Label modal). One query for
+    # all node addresses keeps this O(1) round-trips. KNOWN_LABELS stays the source
+    # of truth; the DB only fills gaps. Fail-safe: any error → empty map, graph
+    # still renders from KNOWN_LABELS alone.
+    db_types: dict = {}
+    if L2_AVAILABLE and node_ids:
+        try:
+            rows = l2_db.fetch_all(
+                "SELECT address, address_type FROM addresses WHERE address = ANY(%s)",
+                ([a.lower() for a in node_ids],),
+            )
+            db_types = {r["address"]: r["address_type"] for r in rows}
+        except Exception as e:
+            app.logger.warning(f"[trace/result] address_type fallback lookup failed: {e}")
+
+    def _node_type(addr: str) -> str:
+        nt = get_node_type(addr)  # KNOWN_LABELS first
+        if nt == "unknown":
+            nt = _category_to_indicator(db_types.get(addr.lower(), ""))
+        return nt
+
     graph_nodes = [
         {
             "id": addr,
-            "node_type": get_node_type(addr),
+            "node_type": _node_type(addr),
             "label": get_node_label(addr)
         }
         for addr in node_ids
     ]
 
     return jsonify({"edges": edges, "nodes": graph_nodes, "status": job["status"], "address": address})
+
+
+# ── NEW: EdgeInvestigationPanel — paginated edge transactions ──────────────────
+
+_EDGE_SORTERS = {
+    "time_desc":   (lambda e: e.get("block_time") or "", True),
+    "time_asc":    (lambda e: e.get("block_time") or "", False),
+    "amount_desc": (lambda e: e.get("amount_eth") or 0.0, True),
+    "amount_asc":  (lambda e: e.get("amount_eth") or 0.0, False),
+}
+
+
+def _current_eth_price():
+    """Current ETH spot price, or None if unavailable. Never raises."""
+    if _price_oracle is None:
+        return None
+    try:
+        _price_oracle.fetch_all()  # uses the 5-min price cache when warm
+        return _price_oracle.get_price("ETH")
+    except Exception as e:
+        app.logger.warning(f"[trace/edges] price lookup failed: {e}")
+        return None
+
+
+@app.get("/api/trace/edges")
+def get_trace_edges():
+    """Return paginated transactions between two nodes from the last trace result.
+    Serves only from the in-memory edge cache — never calls Etherscan."""
+    seed = (request.args.get("seed") or "").strip().lower()
+    direction = (request.args.get("direction") or "").strip()
+    from_addr = (request.args.get("from_addr") or "").strip().lower()
+    to_addr = (request.args.get("to_addr") or "").strip().lower()
+
+    if not seed:
+        return jsonify({"error": "Missing required parameter: seed"}), 400
+    if not direction:
+        return jsonify({"error": "Missing required parameter: direction"}), 400
+    if not from_addr:
+        return jsonify({"error": "Missing required parameter: from_addr"}), 400
+    if not to_addr:
+        return jsonify({"error": "Missing required parameter: to_addr"}), 400
+
+    # "both" merges the forward and backward cache entries for the seed.
+    if direction == "both":
+        cached = []
+        found = False
+        for d in ("forward", "backward"):
+            entry = _trace_edge_cache.get((seed, d))
+            if entry is not None:
+                found = True
+                cached += entry
+        if not found:
+            return jsonify({"error": "No trace result found for this seed/direction. Run a trace first."}), 404
+    else:
+        entry = _trace_edge_cache.get((seed, direction))
+        if entry is None:
+            return jsonify({"error": "No trace result found for this seed/direction. Run a trace first."}), 404
+        cached = entry
+
+    # Match the unordered pair on lowercased endpoints.
+    matched = [
+        e for e in cached
+        if (e["from"] == from_addr and e["to"] == to_addr)
+        or (e["from"] == to_addr and e["to"] == from_addr)
+    ]
+
+    # Pagination params.
+    try:
+        page = max(1, int(request.args.get("page", 1)))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        per_page = int(request.args.get("per_page", 25))
+    except (TypeError, ValueError):
+        per_page = 25
+    per_page = max(1, min(per_page, 100))
+
+    sort = request.args.get("sort", "time_desc")
+    key_fn, reverse = _EDGE_SORTERS.get(sort, _EDGE_SORTERS["time_desc"])
+
+    # Aggregates across ALL matching edges (before pagination).
+    eth_price = _current_eth_price()
+    total = len(matched)
+    total_eth = round(sum(e.get("amount_eth") or 0.0 for e in matched), 6)
+    total_usd = round(total_eth * eth_price, 2) if eth_price else None
+    block_times = sorted(e["block_time"] for e in matched if e.get("block_time"))
+    first_block_time = block_times[0] if block_times else ""
+    last_block_time = block_times[-1] if block_times else ""
+
+    # Sort then paginate.
+    matched.sort(key=key_fn, reverse=reverse)
+    pages = (total + per_page - 1) // per_page if total else 0
+    start = (page - 1) * per_page
+    page_rows = matched[start:start + per_page]
+
+    out_edges = []
+    for e in page_rows:
+        amt = e.get("amount_eth") or 0.0
+        tx_hash = e.get("tx_hash") or ""
+        out_edges.append({
+            "tx_hash":      tx_hash,
+            "block_time":   e.get("block_time", ""),
+            # block omitted: the trace CSV carries no block number (always 0), so
+            # it was misleading. block_time is the accurate temporal field.
+            "amount_eth":   amt,
+            "amount_usd":   round(amt * eth_price, 2) if eth_price else None,
+            "from":         e["from"],
+            "to":           e["to"],
+            "is_internal":  bool(e.get("is_internal", False)),
+            "token":        e.get("token", "ETH"),
+            "etherscan_url": f"https://etherscan.io/tx/{tx_hash}" if tx_hash else None,
+        })
+
+    return jsonify({
+        "total":            total,
+        "page":             page,
+        "per_page":         per_page,
+        "pages":            pages,
+        "seed":             seed,
+        "direction":        direction,
+        "from":             from_addr,
+        "to":               to_addr,
+        "eth_price_usd":    eth_price,
+        "total_eth":        total_eth,
+        "total_usd":        total_usd,
+        "first_block_time": first_block_time,
+        "last_block_time":  last_block_time,
+        "edges":            out_edges,
+    })
 
 
 # ── NEW: Phase C — evidence images (durable, shared, server-side) ──────────────
@@ -1051,12 +1300,26 @@ def api_signals_wallet_lifecycle(address: str):
 # best label to `addresses` (respecting the investigator-source lock) and
 # always appends a history row to `address_labels`.
 
-# Valid enum values (kept in sync with database_reference_guide.md §3/§4).
+# Valid category values for addresses.address_type. The column is a plain
+# VARCHAR(50) (no Postgres ENUM constraint — see schema.sql:41), so this set is
+# the *application-level* allowlist. The first block is the current dropdown
+# list; the legacy block is kept for backward compatibility with addresses that
+# were labelled before the list was revised. Free-text ("other") categories are
+# also accepted when they match _CUSTOM_CATEGORY_RE below.
 LABEL_CATEGORIES = {
+    # Current dropdown options
+    "unknown", "exchange_cex", "exchange_dex", "defi_protocol", "bridge",
+    "mixer", "treasury", "smart_contract", "miner", "nft_marketplace",
+    "gambling", "high_risk", "sanctioned", "scammer", "hacker",
+    "cex_deposit", "personal_wallet",
+    # Legacy values — retained so re-saving an older address never 400s
     "exchange", "market_maker", "institution", "whale", "protocol",
-    "fund", "retail", "mixer", "scam", "high_risk", "sanctioned",
-    "deposit_wallet", "hot_wallet", "cold_storage", "unknown",
+    "fund", "retail", "scam", "deposit_wallet", "hot_wallet", "cold_storage",
 }
+
+# A free-text "other" category is accepted if it is a safe lowercase slug that
+# fits the VARCHAR(50) column: starts with a letter, then letters/digits/_.
+_CUSTOM_CATEGORY_RE = _re.compile(r"^[a-z][a-z0-9_]{0,49}$")
 LABEL_SOURCES = {
     "investigator", "lookonchain", "arkham", "etherscan", "dune", "inferred",
 }
@@ -1135,9 +1398,14 @@ def api_addresses_label():
     if len(label) > 200:
         return jsonify({"error": "label must be 200 characters or fewer"}), 400
 
-    category = (data.get("category") or "").strip()
-    if category not in LABEL_CATEGORIES:
-        return jsonify({"error": f"category must be one of: {', '.join(sorted(LABEL_CATEGORIES))}"}), 400
+    # Accept a known category, or a safe free-text ("other") slug. The slug is
+    # lowercased so it stays consistent with stored address_type conventions.
+    category = (data.get("category") or "").strip().lower()
+    if category not in LABEL_CATEGORIES and not _CUSTOM_CATEGORY_RE.match(category):
+        return jsonify({
+            "error": "category must be a known type or a custom slug "
+                     "(lowercase letter, then letters/digits/underscore, ≤50 chars)"
+        }), 400
 
     source = (data.get("source") or "").strip()
     if source not in LABEL_SOURCES:

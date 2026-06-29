@@ -10,6 +10,7 @@ import NodeExpander from "./graph/NodeExpander.jsx";
 import useAnnotationHistory from "./graph/useAnnotationHistory.js";
 import useEvidenceImages from "./graph/useEvidenceImages.js";
 import exportGraphPng from "./graph/exportGraphPng.js";
+import EdgeInvestigationPanel from "./graph/EdgeInvestigationPanel.jsx";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -317,7 +318,7 @@ function CustomLabel({ id, label, setLabels, zoomScale = 1 }) {
   );
 }
 
-export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels }) {
+export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels, onInvestigate }) {
   // Safety aliases — guard against callers that don't pass these props yet
   const _labels    = labels    ?? {};
   const _setLabels = setLabels ?? (() => {});
@@ -367,6 +368,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
   // Label modal state for DB labelling from context menu
   const [labelModalAddr, setLabelModalAddr] = useState(null);
+  const [edgePanelData, setEdgePanelData] = useState(null); // NEW: clicked-edge {from,to} or null
   // Category filter toggles persist across sessions (analyst preference)
   const [hiddenCategories, setHiddenCategories] = useState(() => {
     try { return new Set(JSON.parse(localStorage.getItem("trace_hidden_categories") || "[]")); }
@@ -418,7 +420,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     s.sanctText?.attr("display", nodeDisplay);
     s.entityBadge?.attr("display", nodeDisplay);
     s.link.attr("display", linkDisplay);
-    s.edgeLabel.attr("display", linkDisplay);
+    s.linkHit?.attr("display", linkDisplay);  // NEW: EdgeInvestigationPanel — hide hit targets with edges
   }
 
   function toggleCategory(cat) {
@@ -513,32 +515,15 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const y1 = source.y + (dy / len) * rSrc;
     const x2 = target.x - (dx / len) * rTgt;
     const y2 = target.y - (dy / len) * rTgt;
-    const midX      = (x1 + x2) / 2;
-    const midY      = (y1 + y2) / 2;
-    const edgeLen   = Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
-    // Base curvature + per-edge offset to fan out multi-tx edges
-    const baseCurve   = Math.min(edgeLen * 0.18, 50);
-    const totalOffset = baseCurve + curveOffset;
-    const nx = -(y2 - y1) / (edgeLen || 1) * totalOffset;
-    const ny =  (x2 - x1) / (edgeLen || 1) * totalOffset;
-    if (curveOffset !== 0) {
-      const baseAngle  = Math.atan2(dy, dx);
-      const angleShift = (curveOffset / 200) * 0.4;
-      const rx1 = source.x + (Math.cos(baseAngle + angleShift) * rSrc);
-      const ry1 = source.y + (Math.sin(baseAngle + angleShift) * rSrc);
-      const rx2 = target.x - (Math.cos(baseAngle + angleShift) * rTgt);
-      const ry2 = target.y - (Math.sin(baseAngle + angleShift) * rTgt);
-      // Recompute mid + perpendicular from the ROTATED endpoints so the control
-      // point is consistent with the actual path ends. Using the un-rotated
-      // midX/nx here left the endpoint tangent skewed, which made the arrowhead
-      // land off the node boundary and rotate against the curve on fanned edges.
-      const rMidX = (rx1 + rx2) / 2;
-      const rMidY = (ry1 + ry2) / 2;
-      const rLen  = Math.sqrt((rx2 - rx1) ** 2 + (ry2 - ry1) ** 2) || 1;
-      const rnx   = -(ry2 - ry1) / rLen * totalOffset;
-      const rny   =  (rx2 - rx1) / rLen * totalOffset;
-      return `M ${rx1} ${ry1} Q ${rMidX + rnx} ${rMidY + rny} ${rx2} ${ry2}`;
-    }
+    const midX = (x1 + x2) / 2, midY = (y1 + y2) / 2;
+    const elen = Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2) || 1;
+    // curveOffset is the perpendicular control-point offset (set by the fan loop:
+    // symmetric about the chord). Canonical (sign-normalised) perpendicular so
+    // every strand of a node pair fans on the SAME axis regardless of arrow
+    // direction — incoming and outgoing interleave into one fan, no overlap.
+    let ux = -(y2 - y1) / elen, uy = (x2 - x1) / elen;
+    if (ux < 0 || (ux === 0 && uy < 0)) { ux = -ux; uy = -uy; }
+    const nx = ux * curveOffset, ny = uy * curveOffset;
     return `M ${x1} ${y1} Q ${midX + nx} ${midY + ny} ${x2} ${y2}`;
   }
 
@@ -554,19 +539,27 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const y1 = source.y + (dy / len) * rSrc;
     const x2 = target.x - (dx / len) * rTgt;
     const y2 = target.y - (dy / len) * rTgt;
-    const midX      = (x1 + x2) / 2;
-    const midY      = (y1 + y2) / 2;
-    const edgeLen   = Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
-    const baseCurve = Math.min(edgeLen * 0.18, 50);
-    const curvature = baseCurve + curveOffset;
-    const nx = -(y2 - y1) / (edgeLen || 1) * curvature;
-    const ny =  (x2 - x1) / (edgeLen || 1) * curvature;
+    const midX = (x1 + x2) / 2, midY = (y1 + y2) / 2;
+    const elen = Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2) || 1;
+    let ux = -(y2 - y1) / elen, uy = (x2 - x1) / elen;
+    if (ux < 0 || (ux === 0 && uy < 0)) { ux = -ux; uy = -uy; }
+    const nx = ux * curveOffset, ny = uy * curveOffset;
     const cpX = midX + nx;
     const cpY = midY + ny;
     return {
       x: 0.25 * x1 + 0.5 * cpX + 0.25 * x2,
       y: 0.25 * y1 + 0.5 * cpY + 0.25 * y2,
     };
+  }
+
+  // NEW: edge labels run ALONG the edge (rotated to the line's angle, kept
+  // upright) — like Breadcrumbs — instead of flat horizontal text at the midpoint.
+  function edgeLabelTransform(source, target, rScale, curveOffset = 0) {
+    const mid = bezierMidpoint(source, target, rScale, curveOffset || 0);
+    let ang = Math.atan2(target.y - source.y, target.x - source.x) * 180 / Math.PI;
+    if (ang > 90) ang -= 180;        // keep text upright, never upside-down
+    else if (ang < -90) ang += 180;
+    return `translate(${mid.x}, ${mid.y}) rotate(${ang})`;
   }
 
   function buildGraph(svgEl, width, height) {
@@ -620,24 +613,29 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
                    traceDir: e.traceDir || "forward" });
     }
 
-    // Assign curvature offsets to links that share the same (from, to) pair.
-    // Multiple transactions between the same addresses fan out visually.
-    const MULTI_TX_SPACING = 55;  // px between adjacent curves
+    // Fan ALL edges between the same node pair (regardless of direction) into
+    // ONE symmetric fan. Keyed by the UNORDERED pair so incoming + outgoing
+    // strands interleave into distinct slots (not two overlapping fans). Spacing
+    // is FIXED (no cap) — the original spacious style: every strand a set distance
+    // apart, so high-tx pairs fan out wide rather than bunching tight. curveOffset
+    // is the perpendicular control-point offset; strands straddle the chord
+    // symmetrically (1→a bow, 2→one up/one down, 3→up/middle/down, …).
+    const STRAND_GAP = 44;   // px — fixed perpendicular spacing between strands
+    const SINGLE_BOW = 25;   // px — a lone edge gets a gentle curve (not dead-straight)
+    const upairKey = (l) => (l.source < l.target ? `${l.source}|${l.target}` : `${l.target}|${l.source}`);
     const pairCount = new Map();
     links.forEach(link => {
-      const key = `${link.source}|${link.target}`;
+      const key = upairKey(link);
       pairCount.set(key, (pairCount.get(key) || 0) + 1);
     });
     const pairIndex = new Map();
     links.forEach(link => {
-      const key   = `${link.source}|${link.target}`;
-      const total = pairCount.get(key);
-      const idx   = pairIndex.get(key) || 0;
+      const key = upairKey(link);
+      const N   = pairCount.get(key);
+      const idx = pairIndex.get(key) || 0;
       pairIndex.set(key, idx + 1);
-      // Distribute offsets symmetrically: single edge offset=0, pairs fan ±14px, etc.
-      link.curveOffset = total > 1
-        ? (idx - (total - 1) / 2) * MULTI_TX_SPACING
-        : 0;
+      link.pairCount = N;
+      link.curveOffset = N === 1 ? SINGLE_BOW : (idx - (N - 1) / 2) * STRAND_GAP;
     });
 
     const graphNodes = Array.from(nodeMap.values());
@@ -798,6 +796,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     svg.on("contextmenu", (event) => {
       event.preventDefault();
       closeMenu();
+      setEdgePanelData(null);  // NEW: EdgeInvestigationPanel
+    });
+
+    svg.on("click.closepanel", (event) => {  // NEW: empty-canvas click dismisses the panel
+      if (event.target === svgEl) setEdgePanelData(null);
     });
 
     // Analyst verdict marks (suspicious/verified) persisted per seed
@@ -828,20 +831,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     graphApiRef.current = { svg, zoom, sim, nodes: graphNodes, width, height, rScale, seed };
     setGraphNonce((v) => v + 1); // initial minimap paint once the graph exists
 
-    const maxW = Math.max(...links.map((l) => l.weight), 1);
-    const wScale = d3.scaleLinear().domain([0, maxW]).range([1, 5]);
-
     const link = g.append("g").selectAll("path").data(links).join("path")
       .attr("fill",         "none")
       .attr("stroke",       (d) => edgeStroke(d, direction))
       .attr("marker-end",   (d) => markerUrlFor(d, direction, svgEl.__graphId))
-      .attr("stroke-width", (d) => wScale(d.weight))
-      .attr("stroke-opacity", (d) => {
-        const srcId = typeof d.source === "string" ? d.source : d.source?.id;
-        const tgtId = typeof d.target === "string" ? d.target : d.target?.id;
-        const total = pairCount.get(`${srcId}|${tgtId}`) || 1;
-        return total > 1 ? 0.7 : 1.0;
-      });
+      .attr("stroke-width", 1)  // uniform hairline — amount lives on the label, not the line
+      .attr("stroke-opacity", (d) => ((d.pairCount || 1) > 1 ? 0.7 : 1.0));
 
     link.attr("id", (d, i) => `ep-${svgEl.__graphId}-${i}`);
 
@@ -852,45 +847,72 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       return `${d.weight} ETH${tx}`;
     });
 
-    // ENHANCEMENT 2: formatted edge amount labels with a dark halo so
-    // they stay readable over edges (SVG text has no background fill)
-    const edgeLabel = g.append("g").selectAll("text").data(links).join("text")
-      .attr("text-anchor",  "middle")
-      .attr("stroke",       "#060A14")
-      .attr("stroke-width", 3)
-      .attr("paint-order",  "stroke")
+    // NEW: EdgeInvestigationPanel — one hover-only summary label per unordered pair
+    const pairKeyOf = (d) => {
+      const src = typeof d.source === "object" ? d.source.id : d.source;
+      const tgt = typeof d.target === "object" ? d.target.id : d.target;
+      return src < tgt ? `${src}|${tgt}` : `${tgt}|${src}`;
+    };
+    const pairSummary = new Map();
+    const pairRepLinks = [];
+    links.forEach((l) => {
+      const key = pairKeyOf(l);
+      const existing = pairSummary.get(key);
+      if (existing) {
+        existing.count++;
+        existing.totalEth += parseFloat(l.weight) || 0;
+      } else {
+        pairSummary.set(key, { count: 1, totalEth: parseFloat(l.weight) || 0 });
+        pairRepLinks.push({ ...l, _pairKey: key });
+      }
+    });
+
+    const edgeLabel = g.append("g")
+      .attr("class", "edge-summary-labels")
+      .selectAll("text")
+      .data(pairRepLinks)
+      .join("text")
+      .attr("text-anchor", "middle")
+      .attr("stroke", "#060A14").attr("stroke-width", 3).attr("paint-order", "stroke")
+      .attr("fill", "#94A3B8").attr("font-size", 10)
+      .attr("font-family", "monospace").attr("font-weight", 500)
+      .attr("opacity", 0)               // hover-only
       .style("pointer-events", "none")
-      .each(function(d) {
-        const el = d3.select(this);
+      .text((d) => {
+        const s = pairSummary.get(d._pairKey) || { count: 1, totalEth: 0 };
+        const amt = formatEdgeAmount(s.totalEth, "ETH");
+        return s.count > 1 ? `${s.count} tx | ${amt}` : amt;
+      });
 
-        // Line 1: ETH amount
-        el.append("tspan")
-          .attr("x", 0).attr("dy", 0)
-          .attr("fill",        "#94A3B8")
-          .attr("font-size",   10)
-          .attr("font-family", "monospace")
-          .attr("font-weight", 500)
-          .text(formatEdgeAmount(d.weight, "ETH"));
+    // EdgeInvestigationPanel — ONE wide transparent hit path per unordered pair
+    // (bound to pairRepLinks, not per-strand links). In a dense fan the per-strand
+    // hit paths overlapped so the wrong strand fired; one pair-level hit path along
+    // the straight midline, widened to span the whole fan, guarantees the click
+    // resolves to the correct pair regardless of which strand was visually hit.
+    const linkHit = g.append("g")
+      .attr("class", "edge-hit-targets")
+      .selectAll("path")
+      .data(pairRepLinks)
+      .join("path")
+      .attr("fill", "none")
+      .attr("stroke", "transparent")
+      // span = fan width ((N-1) strands × gap) + padding so outer strands are covered
+      .attr("stroke-width", (d) => {
+        const n = (pairSummary.get(d._pairKey) || { count: 1 }).count;
+        return (n - 1) * STRAND_GAP + 16;
+      })
+      .style("cursor", "pointer");
 
-        // Line 2: date from per-link block_time (avoids ambiguous edges.find())
-        if (d.block_time) {
-          const dt = new Date(
-            typeof d.block_time === "number"
-              ? d.block_time * 1000
-              : d.block_time
-          );
-          const dateStr = dt.toLocaleDateString("en-GB", {
-            day:   "2-digit",
-            month: "short",
-            year:  "2-digit",
-          });
-          el.append("tspan")
-            .attr("x", 0).attr("dy", "1.3em")
-            .attr("fill",        "#94A3B8")
-            .attr("font-size",   8)
-            .attr("font-family", "monospace")
-            .text(dateStr);
-        }
+    const showLabel = (d, op, dur) =>
+      edgeLabel.filter((rep) => rep._pairKey === d._pairKey)
+        .transition().duration(dur).attr("opacity", op);
+    linkHit
+      .on("mouseenter.label", (event, d) => showLabel(d, 1, 80))
+      .on("mouseleave.label", (event, d) => showLabel(d, 0, 200))
+      .on("click", (event, d) => {
+        event.stopPropagation();
+        const [a, b] = d._pairKey.split("|");
+        setEdgePanelData({ from: a, to: b });
       });
 
     const flowDots = g.append("g")
@@ -924,6 +946,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     // Helper: update link positions and edge labels for a dragged node
     function updateConnectedEdges(draggedNode) {
+      // Visible strands fan per their own curveOffset; the pair-level hit path
+      // (EdgeInvestigationPanel) follows the straight midline (offset 0).
       link.each(function(linkData) {
         const src   = linkData.source;
         const tgt   = linkData.target;
@@ -935,6 +959,17 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           d3.select(this).attr("d", bezierPath(sourceNode, targetNode, rScale, linkData.curveOffset || 0));
         }
       });
+      linkHit.each(function(linkData) {
+        const src   = linkData.source;
+        const tgt   = linkData.target;
+        const srcId = typeof src === "object" ? src.id : src;
+        const tgtId = typeof tgt === "object" ? tgt.id : tgt;
+        if (srcId === draggedNode.id || tgtId === draggedNode.id) {
+          const sourceNode = typeof src === "object" ? src : graphNodes.find(n => n.id === srcId);
+          const targetNode = typeof tgt === "object" ? tgt : graphNodes.find(n => n.id === tgtId);
+          d3.select(this).attr("d", bezierPath(sourceNode, targetNode, rScale, 0));
+        }
+      });
       edgeLabel.each(function(linkData) {
         const src   = linkData.source;
         const tgt   = linkData.target;
@@ -943,8 +978,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         if (srcId === draggedNode.id || tgtId === draggedNode.id) {
           const sourceNode = typeof src === "object" ? src : graphNodes.find(n => n.id === srcId);
           const targetNode = typeof tgt === "object" ? tgt : graphNodes.find(n => n.id === tgtId);
-          const mid = bezierMidpoint(sourceNode, targetNode, rScale, linkData.curveOffset || 0);
-          d3.select(this).attr("transform", `translate(${mid.x}, ${mid.y})`);
+          d3.select(this).attr("transform", edgeLabelTransform(sourceNode, targetNode, rScale, linkData.curveOffset || 0));
         }
       });
     }
@@ -1253,10 +1287,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     function redrawAll() {
       link.attr("d", (d) => bezierPath(d.source, d.target, rScale, d.curveOffset || 0));
-      edgeLabel.attr("transform", (d) => {
-        const mid = bezierMidpoint(d.source, d.target, rScale, d.curveOffset || 0);
-        return `translate(${mid.x}, ${mid.y})`;
-      });
+      linkHit.attr("d", (d) => bezierPath(d.source, d.target, rScale, 0)); // pair-level hit path: straight midline
+      edgeLabel.attr("transform", (d) => edgeLabelTransform(d.source, d.target, rScale, d.curveOffset || 0));
       node.attr("cx", (d) => d.x).attr("cy", (d) => d.y);
       labelRect
         .attr("x", (d) => d.x - 35)
@@ -1279,7 +1311,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     // Register selections so context-menu marks and category filters can
     // update the live graph without a rebuild
-    selRef.current = { node, link, label, labelRect, edgeLabel, badge, sanctText, entityBadge, nodeTypeMap, seed };
+    selRef.current = { node, link, linkHit, label, labelRect, edgeLabel, badge, sanctText, entityBadge, nodeTypeMap, seed };
     applyCategoryFilters();
 
     return () => {
@@ -1604,6 +1636,16 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   return (
     <>
       {contextMenuEl}
+      {edgePanelData && (  /* NEW: EdgeInvestigationPanel — paginated edge tx list */
+        <EdgeInvestigationPanel
+          from={edgePanelData.from}
+          to={edgePanelData.to}
+          seed={seedAddress}
+          direction={direction}
+          onClose={() => setEdgePanelData(null)}
+          onInvestigate={onInvestigate || onNodeClick}
+        />
+      )}
       <input
         ref={imageInputRef} type="file" accept="image/*"
         onChange={onImageFile} style={{ display: "none" }}
