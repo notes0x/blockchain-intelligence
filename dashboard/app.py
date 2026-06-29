@@ -79,16 +79,24 @@ except Exception as _wl_err:
     print(f"[app.py] Watchlist not available: {_wl_err}")
 
 
+def _category_to_indicator(category: str) -> str:
+    """Map an address category slug to a TraceGraph risk indicator. New slugs
+    (exchange_cex, scammer, …) plus legacy fallbacks (cex, defi) for records
+    labelled before the category list was revised. Shared by get_node_type
+    (KNOWN_LABELS) and the trace endpoint's DB address_type fallback."""
+    category = (category or "").lower()
+    if category in ("mixer",):                               return "mixer"
+    if category in ("exchange_cex", "cex_deposit", "cex"):   return "cex"
+    if category in ("exchange_dex", "defi_protocol", "defi"): return "defi"
+    if category in ("bridge",):                              return "bridge"
+    if category in ("high_risk", "scammer", "hacker"):       return "high_risk"
+    if category in ("sanctioned",):                          return "sanctioned"  # NEW: TraceGraph risk indicator
+    return "unknown"  # treasury, smart_contract, etc. → no special color
+
+
 def get_node_type(address: str) -> str:
     info = _KNOWN_LABELS.get(address.lower(), {})
-    category = info.get("category", "").lower()
-    if category == "mixer":      return "mixer"
-    if category == "cex":        return "cex"
-    if category == "defi":       return "defi"
-    if category == "bridge":     return "bridge"
-    if category == "high_risk":  return "high_risk"
-    if category == "sanctioned": return "sanctioned"  # NEW: TraceGraph risk indicator
-    return "unknown"
+    return _category_to_indicator(info.get("category", ""))
 
 
 def get_node_label(address: str) -> str:
@@ -521,10 +529,33 @@ def api_trace_result(job_id: str):
     for e in edges:
         if e.get("from"): node_ids.add(e["from"])
         if e.get("to"):   node_ids.add(e["to"])
+
+    # Batched fallback: addresses not in KNOWN_LABELS may have an analyst-applied
+    # category in addresses.address_type (set via the Label modal). One query for
+    # all node addresses keeps this O(1) round-trips. KNOWN_LABELS stays the source
+    # of truth; the DB only fills gaps. Fail-safe: any error → empty map, graph
+    # still renders from KNOWN_LABELS alone.
+    db_types: dict = {}
+    if L2_AVAILABLE and node_ids:
+        try:
+            rows = l2_db.fetch_all(
+                "SELECT address, address_type FROM addresses WHERE address = ANY(%s)",
+                ([a.lower() for a in node_ids],),
+            )
+            db_types = {r["address"]: r["address_type"] for r in rows}
+        except Exception as e:
+            app.logger.warning(f"[trace/result] address_type fallback lookup failed: {e}")
+
+    def _node_type(addr: str) -> str:
+        nt = get_node_type(addr)  # KNOWN_LABELS first
+        if nt == "unknown":
+            nt = _category_to_indicator(db_types.get(addr.lower(), ""))
+        return nt
+
     graph_nodes = [
         {
             "id": addr,
-            "node_type": get_node_type(addr),
+            "node_type": _node_type(addr),
             "label": get_node_label(addr)
         }
         for addr in node_ids
@@ -1051,12 +1082,26 @@ def api_signals_wallet_lifecycle(address: str):
 # best label to `addresses` (respecting the investigator-source lock) and
 # always appends a history row to `address_labels`.
 
-# Valid enum values (kept in sync with database_reference_guide.md §3/§4).
+# Valid category values for addresses.address_type. The column is a plain
+# VARCHAR(50) (no Postgres ENUM constraint — see schema.sql:41), so this set is
+# the *application-level* allowlist. The first block is the current dropdown
+# list; the legacy block is kept for backward compatibility with addresses that
+# were labelled before the list was revised. Free-text ("other") categories are
+# also accepted when they match _CUSTOM_CATEGORY_RE below.
 LABEL_CATEGORIES = {
+    # Current dropdown options
+    "unknown", "exchange_cex", "exchange_dex", "defi_protocol", "bridge",
+    "mixer", "treasury", "smart_contract", "miner", "nft_marketplace",
+    "gambling", "high_risk", "sanctioned", "scammer", "hacker",
+    "cex_deposit", "personal_wallet",
+    # Legacy values — retained so re-saving an older address never 400s
     "exchange", "market_maker", "institution", "whale", "protocol",
-    "fund", "retail", "mixer", "scam", "high_risk", "sanctioned",
-    "deposit_wallet", "hot_wallet", "cold_storage", "unknown",
+    "fund", "retail", "scam", "deposit_wallet", "hot_wallet", "cold_storage",
 }
+
+# A free-text "other" category is accepted if it is a safe lowercase slug that
+# fits the VARCHAR(50) column: starts with a letter, then letters/digits/_.
+_CUSTOM_CATEGORY_RE = _re.compile(r"^[a-z][a-z0-9_]{0,49}$")
 LABEL_SOURCES = {
     "investigator", "lookonchain", "arkham", "etherscan", "dune", "inferred",
 }
@@ -1135,9 +1180,14 @@ def api_addresses_label():
     if len(label) > 200:
         return jsonify({"error": "label must be 200 characters or fewer"}), 400
 
-    category = (data.get("category") or "").strip()
-    if category not in LABEL_CATEGORIES:
-        return jsonify({"error": f"category must be one of: {', '.join(sorted(LABEL_CATEGORIES))}"}), 400
+    # Accept a known category, or a safe free-text ("other") slug. The slug is
+    # lowercased so it stays consistent with stored address_type conventions.
+    category = (data.get("category") or "").strip().lower()
+    if category not in LABEL_CATEGORIES and not _CUSTOM_CATEGORY_RE.match(category):
+        return jsonify({
+            "error": "category must be a known type or a custom slug "
+                     "(lowercase letter, then letters/digits/underscore, ≤50 chars)"
+        }), 400
 
     source = (data.get("source") or "").strip()
     if source not in LABEL_SOURCES:

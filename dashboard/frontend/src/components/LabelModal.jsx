@@ -1,12 +1,19 @@
 import { useState, useEffect, useCallback } from "react";
 import { XIcon } from "./Icons.jsx";
 
-// ── Dropdown options (order matters — matches the analyst's mental model) ──
+// ── Dropdown options (order matches the analyst's mental model) ──
+// "other" is a UI affordance only — selecting it reveals a free-text field and
+// the typed slug is sent as the category. Keep in sync with LABEL_CATEGORIES
+// in dashboard/app.py (address_type is a plain VARCHAR(50), no DB enum).
 const CATEGORY_OPTIONS = [
-  "whale", "institution", "fund", "market_maker", "exchange",
-  "protocol", "deposit_wallet", "hot_wallet", "cold_storage",
-  "mixer", "scam", "high_risk", "sanctioned", "retail", "unknown",
+  "unknown", "exchange_cex", "exchange_dex", "defi_protocol", "bridge",
+  "mixer", "treasury", "smart_contract", "miner", "nft_marketplace",
+  "gambling", "high_risk", "sanctioned", "scammer", "hacker",
+  "cex_deposit", "personal_wallet", "other",
 ];
+
+// Mirror of app.py _CUSTOM_CATEGORY_RE so we validate before the round-trip.
+const CUSTOM_CATEGORY_RE = /^[a-z][a-z0-9_]{0,49}$/;
 
 const SOURCE_OPTIONS = [
   "lookonchain", "investigator", "arkham", "etherscan", "dune", "inferred",
@@ -40,6 +47,7 @@ export default function LabelModal({ address: initialAddress, onSave, onClose })
   const [address,    setAddress]    = useState(initialAddress || "");
   const [label,      setLabel]      = useState("");
   const [category,   setCategory]   = useState("unknown");
+  const [customCategory, setCustomCategory] = useState("");
   const [source,     setSource]     = useState("lookonchain");
   const [sourceUrl,  setSourceUrl]  = useState("");
   const [confidence, setConfidence] = useState(0.75);
@@ -67,6 +75,20 @@ export default function LabelModal({ address: initialAddress, onSave, onClose })
       return;
     }
 
+    // Resolve the category: when "other" is picked, send the typed slug.
+    let effectiveCategory = category;
+    if (category === "other") {
+      effectiveCategory = customCategory.trim().toLowerCase();
+      if (!effectiveCategory) {
+        setError("Enter a custom category.");
+        return;
+      }
+      if (!CUSTOM_CATEGORY_RE.test(effectiveCategory)) {
+        setError("Custom category must start with a letter and use only lowercase letters, digits, or underscores (max 50).");
+        return;
+      }
+    }
+
     setError(null);
     setIsSubmitting(true);
     try {
@@ -76,7 +98,7 @@ export default function LabelModal({ address: initialAddress, onSave, onClose })
         body: JSON.stringify({
           address:    addr,
           label:      label.trim(),
-          category,
+          category:   effectiveCategory,
           source,
           source_url: sourceUrl.trim() || undefined,
           confidence,
@@ -196,6 +218,18 @@ export default function LabelModal({ address: initialAddress, onSave, onClose })
               >
                 {CATEGORY_OPTIONS.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
+              {category === "other" && (
+                <input
+                  type="text"
+                  value={customCategory}
+                  maxLength={50}
+                  onChange={(e) => setCustomCategory(e.target.value)}
+                  placeholder="custom_category"
+                  style={{ ...inputBase, fontFamily: "var(--font-mono)", marginTop: "8px" }}
+                  onFocus={(e) => { e.target.style.borderColor = "var(--border-bright)"; }}
+                  onBlur={(e)  => { e.target.style.borderColor = "var(--border-normal)"; }}
+                />
+              )}
             </div>
             <div style={{ flex: 1 }}>
               <label style={labelStyle}>Source</label>

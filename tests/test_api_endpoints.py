@@ -307,10 +307,20 @@ class TestLabelEndpoint:
         assert resp.status_code == 400
 
     def test_invalid_category_returns_400(self, client, monkeypatch):
+        # Free-text ("other") categories are accepted if they are safe lowercase
+        # slugs, so an invalid category is now one that violates the slug rule
+        # (spaces / uppercase / leading digit / >50 chars).
         self._setup(monkeypatch)
-        payload = {**self.VALID, "category": "notacategory"}
+        payload = {**self.VALID, "category": "Not A Category!"}
         resp = client.post("/api/addresses/label", json=payload)
         assert resp.status_code == 400
+
+    def test_custom_freetext_category_accepted(self, client, monkeypatch):
+        # A lowercase slug not in LABEL_CATEGORIES is accepted via the "other" path.
+        self._setup(monkeypatch)
+        payload = {**self.VALID, "category": "custom_entity_type"}
+        resp = client.post("/api/addresses/label", json=payload)
+        assert resp.status_code == 200
 
     def test_invalid_source_returns_400(self, client, monkeypatch):
         self._setup(monkeypatch)
