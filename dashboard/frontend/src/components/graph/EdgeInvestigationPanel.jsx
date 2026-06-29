@@ -155,7 +155,7 @@ export default function EdgeInvestigationPanel({ from, to, seed, direction, onCl
       // Derive per-row direction relative to the pair's `from` endpoint.
       const rows = (j.edges || []).map((r) => ({
         ...r,
-        direction: (r.from || "").toLowerCase() === (from || "").toLowerCase() ? "OUT" : "IN",
+        direction: (r.from || "").toLowerCase() === (seed || "").toLowerCase() ? "OUT" : "IN",
       }));
       const cols = ["block_time", "direction", "from", "to", "amount_eth", "amount_usd", "tx_hash", "is_internal", "etherscan_url"];
       const esc = (v) => {
@@ -291,9 +291,9 @@ export default function EdgeInvestigationPanel({ from, to, seed, direction, onCl
             <tbody>
               {edges.map((e, i) => {
                 const isOpen = expandedIdx === i;
-                // Direction relative to the pair's `from` endpoint: OUT = leaving
-                // `from` (neutral), IN = arriving at `from` (green, matches incoming edges).
-                const dir = (e.from || "").toLowerCase() === (from || "").toLowerCase() ? "OUT" : "IN";
+                // Direction relative to the SEED: OUT = seed sent (neutral),
+                // IN = seed received (green, matches incoming edges).
+                const dir = (e.from || "").toLowerCase() === (seed || "").toLowerCase() ? "OUT" : "IN";
                 const dirColor = dir === "IN" ? "#22C55E" : "#94A3B8";
                 return (
                   <>
