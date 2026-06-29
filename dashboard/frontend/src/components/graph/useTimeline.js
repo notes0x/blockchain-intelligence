@@ -103,6 +103,17 @@ export function applyTimeline(currentTime, sel, edges) {
       visibleNodes.has((d.id || "").toLowerCase()) ? 1 : DIM
     );
   }
+
+  // Flow dots are bound to the same links data as sel.link, so block_time is
+  // directly on the datum. Hide future-edge dots fully (opacity 0) — a faint
+  // ghost dot riding an invisible edge reads as noise, not signal.
+  if (sel.dot) {
+    sel.dot.attr("opacity", d => {
+      const t = parseBlockTime(d.block_time);
+      if (t === null) return 1;          // no timestamp → always visible
+      return t <= currentTime ? 1 : 0;   // future edges: dot fully hidden
+    });
+  }
 }
 
 /**
@@ -113,4 +124,5 @@ export function clearTimeline(sel) {
   sel.node.attr("opacity",        null);
   sel.link.attr("stroke-opacity", null);
   if (sel.label) sel.label.attr("opacity", null);
+  if (sel.dot)   sel.dot.attr("opacity", null);
 }

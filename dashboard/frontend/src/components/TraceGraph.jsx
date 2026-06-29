@@ -1334,7 +1334,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     // Register selections so context-menu marks and category filters can
     // update the live graph without a rebuild
-    selRef.current = { node, link, linkHit, label, labelRect, edgeLabel, badge, sanctText, entityBadge, nodeTypeMap, seed };
+    selRef.current = { node, link, linkHit, label, labelRect, edgeLabel, badge, sanctText, entityBadge, nodeTypeMap, seed, dot: flowDots };
     // NEW: Phase 5 — re-apply any active highlight after the rebuild reset D3 attrs
     if (highlightApplierRef.current) highlightApplierRef.current();
     // NEW: Phase 7 — re-apply timeline filter after rebuild (TimelinePanel will
