@@ -15,6 +15,8 @@ import NodeInvestigationPanel from "./graph/NodeInvestigationPanel.jsx";
 import { useGraphNavigation } from "./graph/useGraphNavigation.js";
 import { riskBorderColor, riskBorderWidth } from "./graph/useVisualSettings.js";
 import { applyHighlight } from "./graph/useHighlightMode.js";
+import TimelinePanel from "./graph/TimelinePanel.jsx";
+import { buildTimelineData, applyTimeline, clearTimeline } from "./graph/useTimeline.js";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -382,6 +384,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   const [highlightMode,  setHighlightMode]  = useState(null);
   const [watchlistAddrs, setWatchlistAddrs] = useState(new Set());
   const highlightApplierRef = useRef(null);
+  // NEW: Phase 7 — investigation timeline (temporal graph scrubbing)
+  const [timelineActive, setTimelineActive] = useState(false);
+  const timelineApplierRef = useRef(null);
   // Category filter toggles persist across sessions (analyst preference)
   const [hiddenCategories, setHiddenCategories] = useState(() => {
     try { return new Set(JSON.parse(localStorage.getItem("trace_hidden_categories") || "[]")); }
@@ -1332,6 +1337,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     selRef.current = { node, link, linkHit, label, labelRect, edgeLabel, badge, sanctText, entityBadge, nodeTypeMap, seed };
     // NEW: Phase 5 — re-apply any active highlight after the rebuild reset D3 attrs
     if (highlightApplierRef.current) highlightApplierRef.current();
+    // NEW: Phase 7 — re-apply timeline filter after rebuild (TimelinePanel will
+    // push the exact scrub position on its next tick)
+    if (timelineApplierRef.current) timelineApplierRef.current();
     applyCategoryFilters();
 
     return () => {
@@ -1649,8 +1657,45 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
   // D7: mode change handler — clears cached watchlist on reset.
   const handleHighlight = (mode) => {
+    if (mode && timelineActive) {          // NEW: Phase 7 — clear timeline when highlight opens
+      handleTimelineClose();
+    }
     setHighlightMode(mode);
     if (!mode) setWatchlistAddrs(new Set());
+  };
+
+  // ── NEW: Phase 7 — investigation timeline ─────────────────────────
+  // timelineData is a pure derivation of the current edges — recomputed on
+  // every render so a new trace adapts the panel automatically (cheap, sync).
+  const timelineData = buildTimelineData(edges);
+
+  const handleTimeChange = (ms) => {
+    // Direct D3 mutation — no React state update, no re-render
+    applyTimeline(ms, selRef.current, edges);
+  };
+
+  const handleTimelineClose = () => {
+    setTimelineActive(false);
+    clearTimeline(selRef.current);
+  };
+
+  const handleToggleTimeline = () => {
+    if (timelineActive) {
+      handleTimelineClose();
+    } else {
+      // Opening timeline: clear highlight mode to avoid conflicting opacity
+      if (highlightMode) handleHighlight(null);
+      setTimelineActive(true);
+    }
+  };
+
+  // Re-applier stored in a ref so buildGraph can re-run the timeline filter
+  // after a rebuild resets D3 attrs. Approximate at maxTime (full graph) —
+  // TimelinePanel pushes the exact position on its next tick.
+  timelineApplierRef.current = () => {
+    if (timelineActive) {
+      applyTimeline(timelineData?.maxTime || 0, selRef.current, edges);
+    }
   };
 
   return (
@@ -1715,6 +1760,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             onUndo={undo} onRedo={redo} canUndo={canUndo} canRedo={canRedo}
               onAddLabel={addNoteLabel}
               highlightMode={highlightMode} onHighlight={handleHighlight}
+              timelineActive={timelineActive} onToggleTimeline={handleToggleTimeline}
             />
             <Minimap
               key={`mini-x-${graphNonce}`}
@@ -1768,6 +1814,14 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               />
             )}
             <FilterBar />
+            {/* NEW: Phase 7 — investigation timeline */}
+            {timelineActive && (
+              <TimelinePanel
+                timelineData={timelineData}
+                onTimeChange={handleTimeChange}
+                onClose={handleTimelineClose}
+              />
+            )}
           </div>
         </div>
       )}
@@ -1803,6 +1857,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             onUndo={undo} onRedo={redo} canUndo={canUndo} canRedo={canRedo}
             onAddLabel={addNoteLabel}
             highlightMode={highlightMode} onHighlight={handleHighlight}
+            timelineActive={timelineActive} onToggleTimeline={handleToggleTimeline}
           />
           <Minimap
             key={`mini-n-${graphNonce}`}
@@ -1854,6 +1909,14 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             />
           )}
           {edges && edges.length > 0 && <FilterBar />}
+          {/* NEW: Phase 7 — investigation timeline */}
+          {timelineActive && (
+            <TimelinePanel
+              timelineData={timelineData}
+              onTimeChange={handleTimeChange}
+              onClose={handleTimelineClose}
+            />
+          )}
         </div>
 
         {(!edges || edges.length === 0) && (
