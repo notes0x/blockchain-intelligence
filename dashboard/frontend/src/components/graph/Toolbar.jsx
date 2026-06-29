@@ -60,6 +60,18 @@ const HighlightIcon = () => (
   </svg>
 );
 
+// NEW: Phase 7 — timeline tool
+const TimelineIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none"
+    stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+    <path d="M1.5 8h13" />
+    <path d="M4 5.5V8M8 4V8M12 6V8" strokeWidth="1.3" />
+    <circle cx="4"  cy="5.5" r="1.2" fill="currentColor" stroke="none" />
+    <circle cx="8"  cy="4"   r="1.2" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="6"   r="1.2" fill="currentColor" stroke="none" />
+  </svg>
+);
+
 function Divider() {
   return <div style={{ height: 1, background: "var(--border-normal)", margin: "1px 3px" }} />;
 }
@@ -114,6 +126,7 @@ export default function Toolbar({
   onFit, onRecenter, onSearch, onScreenshot, onAddImage, onAddLabel,
   onUndo, onRedo, canUndo, canRedo,
   highlightMode, onHighlight,          // NEW: Phase 5 — highlight modes
+  timelineActive, onToggleTimeline,    // NEW: Phase 7 — timeline
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -173,6 +186,16 @@ export default function Toolbar({
       <Divider />
       <Tool label="UNDO" onClick={onUndo} disabled={!canUndo}><UndoIcon /></Tool>
       <Tool label="REDO" onClick={onRedo} disabled={!canRedo}><RedoIcon /></Tool>
+
+      {/* NEW: Phase 7 — investigation timeline */}
+      <Divider />
+      <Tool
+        label="TIMELINE"
+        active={timelineActive}
+        onClick={onToggleTimeline}
+      >
+        <TimelineIcon />
+      </Tool>
 
       {/* NEW: Phase 5 — investigative highlight modes */}
       <Divider />
