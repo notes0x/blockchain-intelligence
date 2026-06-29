@@ -11,6 +11,9 @@ import useAnnotationHistory from "./graph/useAnnotationHistory.js";
 import useEvidenceImages from "./graph/useEvidenceImages.js";
 import exportGraphPng from "./graph/exportGraphPng.js";
 import EdgeInvestigationPanel from "./graph/EdgeInvestigationPanel.jsx";
+import NodeInvestigationPanel from "./graph/NodeInvestigationPanel.jsx";
+import { useGraphNavigation } from "./graph/useGraphNavigation.js";
+import { riskBorderColor, riskBorderWidth } from "./graph/useVisualSettings.js";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -336,6 +339,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   // sim, node array, dims, rScale, seed) so the floating tool palette can drive
   // fit / recenter / search without rebuilding the graph.
   const graphApiRef = useRef(null);
+  // NEW: NodeInvestigationPanel — viewport controls extracted into a hook to
+  // keep TraceGraph.jsx lean (fit/recenter/zoom/minimap/search).
+  const { fitToView, recenterOnSeed, zoomBy, handleMinimapViewportChange, searchNode }
+    = useGraphNavigation(graphApiRef);
   // bumped after each build + on settle so the minimap re-reads node positions
   const [graphNonce, setGraphNonce] = useState(0);
   const renderPinsRef = useRef(null);       // re-render lock glyphs without a rebuild
@@ -369,6 +376,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   // Label modal state for DB labelling from context menu
   const [labelModalAddr, setLabelModalAddr] = useState(null);
   const [edgePanelData, setEdgePanelData] = useState(null); // NEW: clicked-edge {from,to} or null
+  const [nodePanelAddress, setNodePanelAddress] = useState(null); // NEW: NodeInvestigationPanel — inspected address or null
   // Category filter toggles persist across sessions (analyst preference)
   const [hiddenCategories, setHiddenCategories] = useState(() => {
     try { return new Set(JSON.parse(localStorage.getItem("trace_hidden_categories") || "[]")); }
@@ -800,7 +808,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     });
 
     svg.on("click.closepanel", (event) => {  // NEW: empty-canvas click dismisses the panel
-      if (event.target === svgEl) setEdgePanelData(null);
+      if (event.target === svgEl) {
+        setEdgePanelData(null);
+        setNodePanelAddress(null);  // NEW: NodeInvestigationPanel — also dismiss node panel
+      }
     });
 
     // Analyst verdict marks (suspicious/verified) persisted per seed
@@ -913,6 +924,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         event.stopPropagation();
         const [a, b] = d._pairKey.split("|");
         setEdgePanelData({ from: a, to: b });
+        setNodePanelAddress(null);   // close node panel when edge panel opens
       });
 
     const flowDots = g.append("g")
@@ -989,9 +1001,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         MARK_COLORS[marks[d.id]] ||
         nodeColor(d.id, seedAddress, nodeTypeMap.get(d.id) || "unknown")) // Fix 2 + analyst marks
       .attr("fill-opacity", 0.85)
-      // ENHANCEMENT 5: sanctioned nodes get a prominent orange border
-      .attr("stroke", (d) => (nodeTypeMap.get(d.id) === "sanctioned" ? "#F97316" : "#0f1524"))
-      .attr("stroke-width", (d) => (nodeTypeMap.get(d.id) === "sanctioned" ? 3 : 1.5))
+      // NEW: NodeInvestigationPanel — visual-risk border by full category
+      // taxonomy (sanctioned keeps its prominent orange width-3 emphasis)
+      .attr("stroke", (d) => riskBorderColor(nodeTypeMap.get(d.id)))
+      .attr("stroke-width", (d) => riskBorderWidth(nodeTypeMap.get(d.id)))
       .style("cursor", "pointer")
       .on("click", (_, d) => onNodeClick?.(d.id))
       // NEW: Phase D — reveal the inline "+" expander on node hover
@@ -1424,7 +1437,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   );
 
   // ── Right-click context menu ───────────────────────────────────────
-  const MENU_W = 232, MENU_H = 268;
+  const MENU_W = 232, MENU_H = 298;
   const menuX = contextMenu.x + MENU_W > window.innerWidth  ? contextMenu.x - MENU_W : contextMenu.x;
   const menuY = contextMenu.y + MENU_H > window.innerHeight ? contextMenu.y - MENU_H : contextMenu.y;
 
@@ -1489,6 +1502,14 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       </div>
       <MenuItem onClick={() => { onNodeClick?.(contextMenu.nodeId); closeMenu(); }}>
         🔍 Investigate address
+      </MenuItem>
+      {/* NEW: NodeInvestigationPanel — quick intelligence inspection */}
+      <MenuItem onClick={() => {
+        setNodePanelAddress(contextMenu.nodeId);
+        setEdgePanelData(null);   // close edge panel when node panel opens
+        closeMenu();
+      }}>
+        🧠 View intelligence
       </MenuItem>
       <MenuItem onClick={() => { onTrace?.(contextMenu.nodeId, "forward"); closeMenu(); }}>
         → Trace forward from here
@@ -1568,68 +1589,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     _setLabels(prev => ({ ...prev, [newId]: { x: 400, y: 250, text: "", isEditing: true } }));
   };
 
-  const fitToView = () => {
-    const api = graphApiRef.current; if (!api) return;
-    const { svg, zoom, nodes, width, height } = api;
-    const xs = nodes.map(n => n.x).filter(Number.isFinite);
-    const ys = nodes.map(n => n.y).filter(Number.isFinite);
-    if (!xs.length) return;
-    const minX = Math.min(...xs), maxX = Math.max(...xs);
-    const minY = Math.min(...ys), maxY = Math.max(...ys);
-    const pad = 80;
-    const gw = (maxX - minX) + pad * 2, gh = (maxY - minY) + pad * 2;
-    const k = Math.max(0.2, Math.min(2, 0.95 / Math.max(gw / width, gh / height)));
-    const tx = width / 2 - k * (minX + maxX) / 2;
-    const ty = height / 2 - k * (minY + maxY) / 2;
-    svg.transition().duration(450).call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(k));
-  };
-
-  const recenterOnSeed = () => {
-    const api = graphApiRef.current; if (!api) return;
-    const { svg, zoom, nodes, width, height, seed } = api;
-    const s = nodes.find(n => (n.id || "").toLowerCase() === seed);
-    if (!s || !Number.isFinite(s.x)) return;
-    svg.transition().duration(450).call(zoom.transform,
-      d3.zoomIdentity.translate(width / 2 - s.x, height / 2 - s.y).scale(1));
-  };
-
-  const searchNode = (q) => {
-    const api = graphApiRef.current; if (!api) return false;
-    const t = (q || "").trim().toLowerCase(); if (!t) return false;
-    const { svg, zoom, nodes, width, height, rScale } = api;
-    const hit = nodes.find(n => (n.id || "").toLowerCase().includes(t));
-    if (!hit || !Number.isFinite(hit.x)) return false;
-    svg.transition().duration(450).call(zoom.transform,
-      d3.zoomIdentity.translate(width / 2 - hit.x * 1.6, height / 2 - hit.y * 1.6).scale(1.6));
-    if (selRef.current?.node) {
-      selRef.current.node.filter(d => d.id === hit.id)
-        .transition().duration(180).attr("r", d => rScale(d.totalEth) + 9)
-        .transition().duration(420).attr("r", d => rScale(d.totalEth));
-    }
-    return true;
-  };
-
   const exportPng = () =>
     exportGraphPng({ graphApiRef, zoomK, zoomXY, labels: _labels, images, seedAddress });
-
-  const zoomBy = (factor) => {
-    const api = graphApiRef.current; if (!api) return;
-    api.svg.transition().duration(180).call(api.zoom.scaleBy, factor);
-  };
-
-  // NEW: MinimapNavigation — called by Minimap when user clicks or drags the viewport
-  // rect. Applies the new D3 zoom transform to the active SVG. animate=true for
-  // click-to-jump (smooth), false for drag (immediate).
-  const handleMinimapViewportChange = ({ k, x, y, animate }) => {
-    const api = graphApiRef.current;
-    if (!api) return;
-    const newTransform = d3.zoomIdentity.translate(x, y).scale(k);
-    if (animate) {
-      api.svg.transition().duration(250).call(api.zoom.transform, newTransform);
-    } else {
-      api.svg.call(api.zoom.transform, newTransform);
-    }
-  };
 
   // NEW: Phase C — pin/unpin a node (lock it out of force rebalancing).
   const togglePin = (id) => {
@@ -1658,6 +1619,16 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           direction={direction}
           onClose={() => setEdgePanelData(null)}
           onInvestigate={onInvestigate || onNodeClick}
+        />
+      )}
+      {nodePanelAddress && (  /* NEW: NodeInvestigationPanel — quick node intelligence */
+        <NodeInvestigationPanel
+          address={nodePanelAddress}
+          edges={edges}
+          seedAddress={seedAddress}
+          onClose={() => setNodePanelAddress(null)}
+          onInvestigate={onInvestigate || onNodeClick}
+          onTrace={onTrace}
         />
       )}
       <input
