@@ -125,6 +125,11 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   const edgesRef = useRef([]);
   const traceNodesRef = useRef([]);
   const graphSeedRef = useRef(graphSeed);
+  // ENHANCEMENT (segment filter): the seed of the CURRENT trace run (merge or
+  // not). graphSeedRef stays anchored to the graph's original seed for node
+  // positioning; this ref tracks the per-run expansion target so each segment
+  // is registered under the address it actually traced from.
+  const activeTraceSeedRef = useRef(null);
   useEffect(() => { edgesRef.current = edges; }, [edges]);
   useEffect(() => { traceNodesRef.current = traceNodes; }, [traceNodes]);
   useEffect(() => { graphSeedRef.current = graphSeed; }, [graphSeed]);
@@ -224,6 +229,9 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     if (!isValidAddress(addr)) { setError("Invalid Ethereum address."); return; }
 
     mergeRef.current = merge;
+    // ENHANCEMENT (segment filter): record the seed of THIS run before any merge
+    // gating, so the handleDone branches tag the segment with the right address.
+    activeTraceSeedRef.current = addr;
     if (!merge) {
       // NEW: Clear localStorage when starting a new trace
       localStorage.removeItem('blockchain_last_trace');
@@ -341,7 +349,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
               // node via the inline "+") fold them into the existing graph; for a
               // fresh RUN BOTH (merge=false) they replace. Either way the combined
               // set becomes the forward baseline the backward phase merges onto.
-              const segmentSeedAddr = graphSeedRef.current || address.trim();
+              const segmentSeedAddr = activeTraceSeedRef.current;
               const fwd = d.edges.map(e => ({ ...e, traceDir: "forward" }));
               newEdges = mergeRef.current
                 ? mergeEdges(edgesRef.current, fwd, "forward", segmentSeedAddr)
@@ -381,7 +389,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
 
             } else if (isBackwardPhase) {
               // Phase 2 of BOTH: merge backward into stored forward edges
-              const segmentSeedAddr = graphSeedRef.current || address.trim();
+              const segmentSeedAddr = activeTraceSeedRef.current;
               const backwardEdges = d.edges.map(e => ({ ...e, traceDir: "backward" }));
               newEdges = mergeEdges(forwardEdgesRef.current, backwardEdges, "backward", segmentSeedAddr);
               newNodes = mergeNodeLists(forwardNodesRef.current, d.nodes || []);
@@ -424,7 +432,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
             } else {
               // Normal single-direction or context-menu merge trace
               const merge = mergeRef.current;
-              const segmentSeedAddr = graphSeedRef.current || address.trim();
+              const segmentSeedAddr = activeTraceSeedRef.current;
               const taggedD = d.edges.map(e => ({ ...e, segmentSeed: segmentSeedAddr.toLowerCase() }));
               newEdges = merge
                 ? mergeEdges(edgesRef.current, taggedD, null, segmentSeedAddr)
