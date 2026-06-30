@@ -1739,6 +1739,192 @@ def remove_from_watchlist(address):
     return jsonify({"success": True, "removed": removed})
 
 
+# ── Cases API — NEW: Case ──────────────────────────────────────────────────────
+# A Case bundles a trace, its signals, and labelled addresses into a named
+# investigation. Phase 1: cases CRUD only (no DELETE — close via PATCH
+# status='closed'). case_artifacts is schema-only and gets no endpoints yet.
+
+CASE_STATUSES = ("open", "awaiting_action", "closed")
+# Active five-band UPPERCASE priority vocabulary (see db/cases_schema.sql).
+CASE_PRIORITIES = ("CRITICAL", "HIGH", "ELEVATED", "REVIEW", "LOW")
+# Columns a PATCH may touch.
+_CASE_PATCHABLE = ("title", "description", "seed_address", "status", "priority", "notes")
+
+
+@app.get("/api/cases")
+def api_cases_list():
+    """List all cases, newest first. Optional ?status= filter."""
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+
+    status = (request.args.get("status") or "").strip()
+    try:
+        if status:
+            if status not in CASE_STATUSES:
+                return jsonify({
+                    "error": f"status must be one of: {', '.join(CASE_STATUSES)}"
+                }), 400
+            rows = l2_db.fetch_all(
+                "SELECT * FROM cases WHERE status = %s ORDER BY created_at DESC, id DESC",
+                (status,),
+            )
+        else:
+            rows = l2_db.fetch_all(
+                "SELECT * FROM cases ORDER BY created_at DESC, id DESC"
+            )
+    except Exception as e:
+        app.logger.error(f"[api_cases_list] {e}")
+        return jsonify({"error": f"Database error: {e}"}), 500
+
+    cases = [dict(r) for r in rows]
+    return jsonify({"count": len(cases), "cases": cases})
+
+
+@app.post("/api/cases")
+def api_cases_create():
+    """Create a case. Required: title. Optional: description, seed_address,
+    priority, notes. status always starts 'open' (not settable on create)."""
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+
+    data = request.get_json(silent=True) or {}
+
+    # ── Validation ──────────────────────────────────────────────────
+    title = (data.get("title") or "").strip()
+    if not title:
+        return jsonify({"error": "title is required"}), 400
+
+    priority = (data.get("priority") or "REVIEW").strip()
+    if priority not in CASE_PRIORITIES:
+        return jsonify({
+            "error": f"priority must be one of: {', '.join(CASE_PRIORITIES)}"
+        }), 400
+
+    description = data.get("description")
+    if description is not None:
+        description = str(description).strip() or None
+
+    seed_address = data.get("seed_address")
+    if seed_address is not None:
+        seed_address = str(seed_address).strip() or None
+
+    notes = data.get("notes")
+    if notes is not None:
+        notes = str(notes).strip() or None
+
+    # ── DB write ────────────────────────────────────────────────────
+    # INSERT ... RETURNING needs an explicit commit: l2_db.fetch_one() does not
+    # commit, so the row would not persist. Follow the established precedent in
+    # entity_manager.create_entity (get_connection + cursor + commit).
+    try:
+        with l2_db.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO cases (title, description, seed_address, priority, notes)
+                    VALUES (%(title)s, %(description)s, %(seed_address)s, %(priority)s, %(notes)s)
+                    RETURNING id
+                    """,
+                    {
+                        "title": title, "description": description,
+                        "seed_address": seed_address, "priority": priority,
+                        "notes": notes,
+                    },
+                )
+                new_id = cur.fetchone()[0]
+            conn.commit()
+        row = l2_db.fetch_one("SELECT * FROM cases WHERE id = %s", (new_id,))
+    except Exception as e:
+        app.logger.error(f"[api_cases_create] {e}")
+        return jsonify({"error": f"Database error: {e}"}), 500
+
+    return jsonify(dict(row)), 201
+
+
+@app.get("/api/cases/<int:case_id>")
+def api_cases_get(case_id: int):
+    """Fetch a single case. 404 if not found."""
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+
+    try:
+        row = l2_db.fetch_one("SELECT * FROM cases WHERE id = %s", (case_id,))
+    except Exception as e:
+        app.logger.error(f"[api_cases_get] case {case_id}: {e}")
+        return jsonify({"error": f"Database error: {e}"}), 500
+
+    if row is None:
+        return jsonify({"error": f"case {case_id} not found"}), 404
+    return jsonify(dict(row))
+
+
+@app.patch("/api/cases/<int:case_id>")
+def api_cases_update(case_id: int):
+    """Update any of: title, description, seed_address, status, priority,
+    notes. Always bumps updated_at on success. 404 if case not found."""
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+
+    data = request.get_json(silent=True) or {}
+
+    # ── Validation ──────────────────────────────────────────────────
+    updates = {}
+
+    if "title" in data:
+        title = (data.get("title") or "").strip()
+        if not title:
+            return jsonify({"error": "title must not be blank"}), 400
+        updates["title"] = title
+
+    if "status" in data:
+        status = (data.get("status") or "").strip()
+        if status not in CASE_STATUSES:
+            return jsonify({
+                "error": f"status must be one of: {', '.join(CASE_STATUSES)}"
+            }), 400
+        updates["status"] = status
+
+    if "priority" in data:
+        priority = (data.get("priority") or "").strip()
+        if priority not in CASE_PRIORITIES:
+            return jsonify({
+                "error": f"priority must be one of: {', '.join(CASE_PRIORITIES)}"
+            }), 400
+        updates["priority"] = priority
+
+    for col in ("description", "seed_address", "notes"):
+        if col in data:
+            val = data.get(col)
+            if val is not None:
+                val = str(val).strip() or None
+            updates[col] = val
+
+    if not updates:
+        return jsonify({
+            "error": "no updatable fields supplied; allowed: "
+                     + ", ".join(_CASE_PATCHABLE)
+        }), 400
+
+    # ── DB write ────────────────────────────────────────────────────
+    # l2_db.execute() commits and returns rowcount (0 ⇒ no such case ⇒ 404);
+    # then read the updated row back with fetch_one (read needs no commit).
+    set_clause = ", ".join(f"{col} = %({col})s" for col in updates)
+    try:
+        affected = l2_db.execute(
+            f"UPDATE cases SET {set_clause}, updated_at = NOW()"
+            " WHERE id = %(case_id)s",
+            {**updates, "case_id": case_id},
+        )
+        if not affected:
+            return jsonify({"error": f"case {case_id} not found"}), 404
+        row = l2_db.fetch_one("SELECT * FROM cases WHERE id = %s", (case_id,))
+    except Exception as e:
+        app.logger.error(f"[api_cases_update] case {case_id}: {e}")
+        return jsonify({"error": f"Database error: {e}"}), 500
+
+    return jsonify(dict(row))
+
+
 # ── System control — NEW: ControlTab ───────────────────────────────
 # The Control tab replaces day-to-day terminal commands: start/stop the
 # chain monitor (tmux), run the pipeline, enrichment, and manual triage
