@@ -11,18 +11,42 @@ function isValidAddress(addr) {
 }
 
 // ENHANCEMENT 1 (merge traces): dedupe-append new results onto the graph
-function mergeEdges(prev, next, tag = null) {
+// ENHANCEMENT (segment filter): each edge also carries `segmentSeed` —
+// the address that was used as the seed for the trace run that produced it.
+// This lets the UI filter the edge list to a single expansion's results.
+function mergeEdges(prev, next, tag = null, segmentSeed = null) {
   const key  = (e) => `${e.from}|${e.to}|${e.weight}|${e.tx_hash || ""}`;
   const seen = new Set(prev.map(key));
-  // Tag incoming edges with their trace direction if supplied
   const taggedNext = next
     .filter((e) => !seen.has(key(e)))
-    .map((e) => tag ? { ...e, traceDir: tag } : e);
+    .map((e) => {
+      let out = e;
+      if (tag) out = { ...out, traceDir: tag };
+      if (segmentSeed) out = { ...out, segmentSeed: segmentSeed.toLowerCase() };
+      return out;
+    });
   // Ensure existing edges also have a traceDir (default "forward")
   const taggedPrev = tag
     ? prev.map((e) => e.traceDir ? e : { ...e, traceDir: "forward" })
     : prev;
   return [...taggedPrev, ...taggedNext];
+}
+
+// ENHANCEMENT (segment filter): register/update a trace segment record.
+// Each entry: { seed, dir, edgeCount, timestamp }. A re-run of the same
+// seed+dir updates in place; otherwise a new segment is appended.
+function registerSegment(prevSegments, seed, dir, edgeCount) {
+  const seedLower = (seed || "").toLowerCase();
+  const existing = prevSegments.find(s => s.seed === seedLower && s.dir === dir);
+  if (existing) {
+    return prevSegments.map(s =>
+      s === existing ? { ...s, edgeCount, timestamp: Date.now() } : s
+    );
+  }
+  return [
+    ...prevSegments,
+    { seed: seedLower, dir, edgeCount, timestamp: Date.now() },
+  ];
 }
 
 function mergeNodeLists(prev, next) {
@@ -85,6 +109,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
 
   const [edges, setEdges] = useState([]);
   const [traceNodes, setTraceNodes] = useState([]);
+  // ENHANCEMENT (segment filter): each completed trace run becomes a segment.
+  // "dir" is "forward" | "backward" | "both" — describes what was run.
+  const [traceSegments, setTraceSegments] = useState([]);
+  const [activeSegmentFilter, setActiveSegmentFilter] = useState(null); // null = "All"
   const [edgesLoading, setEdgesLoading] = useState(false);
   const [logLines, setLogLines] = useState([]);
   const [view, setView] = useState("graph"); // "graph" | "logs"
@@ -97,6 +125,11 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   const edgesRef = useRef([]);
   const traceNodesRef = useRef([]);
   const graphSeedRef = useRef(graphSeed);
+  // ENHANCEMENT (segment filter): the seed of the CURRENT trace run (merge or
+  // not). graphSeedRef stays anchored to the graph's original seed for node
+  // positioning; this ref tracks the per-run expansion target so each segment
+  // is registered under the address it actually traced from.
+  const activeTraceSeedRef = useRef(null);
   useEffect(() => { edgesRef.current = edges; }, [edges]);
   useEffect(() => { traceNodesRef.current = traceNodes; }, [traceNodes]);
   useEffect(() => { graphSeedRef.current = graphSeed; }, [graphSeed]);
@@ -142,6 +175,25 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
         setChain(state.chain);
         setEdges(state.edges || []);
         setTraceNodes(state.nodes || []);
+        // ENHANCEMENT (segment filter): rebuild segment buttons from the tagged
+        // edges. Old sessions without segmentSeed yield an empty map, which
+        // correctly hides the filter row (no crash, no special-casing).
+        if (state.edges?.length) {
+          const segMap = new Map();
+          state.edges.forEach(e => {
+            if (!e.segmentSeed) return;
+            const k = e.segmentSeed;
+            const dir = e.traceDir || "forward";
+            const existing = segMap.get(k);
+            if (existing) {
+              existing.edgeCount++;
+              if (existing.dir !== dir) existing.dir = "both";
+            } else {
+              segMap.set(k, { seed: k, dir, edgeCount: 1, timestamp: 0 });
+            }
+          });
+          setTraceSegments([...segMap.values()]);
+        }
         setLogLines(state.lines || []);
         setStreamDone(true);
         setStreaming(false);   // prevent TraceTerminal reconnecting to old job
@@ -177,12 +229,18 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     if (!isValidAddress(addr)) { setError("Invalid Ethereum address."); return; }
 
     mergeRef.current = merge;
+    // ENHANCEMENT (segment filter): record the seed of THIS run before any merge
+    // gating, so the handleDone branches tag the segment with the right address.
+    activeTraceSeedRef.current = addr;
     if (!merge) {
       // NEW: Clear localStorage when starting a new trace
       localStorage.removeItem('blockchain_last_trace');
       setRestoredFrom(null);
       setEdges([]);
       setTraceNodes([]);
+      // ENHANCEMENT (segment filter): a brand-new trace clears segment history.
+      setTraceSegments([]);
+      setActiveSegmentFilter(null);
       setGraphSeed(addr);
       setLabels({}); // NEW: Prompt16 — reset canvas labels for new trace
       forwardEdgesRef.current = [];
@@ -291,9 +349,15 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
               // node via the inline "+") fold them into the existing graph; for a
               // fresh RUN BOTH (merge=false) they replace. Either way the combined
               // set becomes the forward baseline the backward phase merges onto.
+              const segmentSeedAddr = activeTraceSeedRef.current;
               const fwd = d.edges.map(e => ({ ...e, traceDir: "forward" }));
-              newEdges = mergeRef.current ? mergeEdges(edgesRef.current, fwd, "forward") : fwd;
+              newEdges = mergeRef.current
+                ? mergeEdges(edgesRef.current, fwd, "forward", segmentSeedAddr)
+                : fwd.map(e => ({ ...e, segmentSeed: segmentSeedAddr.toLowerCase() }));
               newNodes = mergeRef.current ? mergeNodeLists(traceNodesRef.current, d.nodes || []) : (d.nodes || []);
+              // ENHANCEMENT (segment filter): register the segment as "forward" — it
+              // is upgraded to "both" once the backward phase completes (see below).
+              setTraceSegments(prev => registerSegment(prev, segmentSeedAddr, "forward", fwd.length));
               forwardEdgesRef.current = newEdges;
               forwardNodesRef.current = newNodes;
               setEdges(newEdges);
@@ -325,9 +389,22 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
 
             } else if (isBackwardPhase) {
               // Phase 2 of BOTH: merge backward into stored forward edges
+              const segmentSeedAddr = activeTraceSeedRef.current;
               const backwardEdges = d.edges.map(e => ({ ...e, traceDir: "backward" }));
-              newEdges = mergeEdges(forwardEdgesRef.current, backwardEdges, "backward");
+              newEdges = mergeEdges(forwardEdgesRef.current, backwardEdges, "backward", segmentSeedAddr);
               newNodes = mergeNodeLists(forwardNodesRef.current, d.nodes || []);
+              // ENHANCEMENT (segment filter): upgrade the segment to "both" now that
+              // backward is done, and set its total to the combined edge count.
+              const segTotalEdges = newEdges.filter(
+                e => (e.segmentSeed || "") === segmentSeedAddr.toLowerCase()
+              ).length;
+              setTraceSegments(prev =>
+                prev.map(s =>
+                  s.seed === segmentSeedAddr.toLowerCase()
+                    ? { ...s, dir: "both", edgeCount: segTotalEdges, timestamp: Date.now() }
+                    : s
+                )
+              );
               bothPhaseRef.current = null;
               setBothPhase(null);
               setEdges(newEdges);
@@ -355,12 +432,16 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
             } else {
               // Normal single-direction or context-menu merge trace
               const merge = mergeRef.current;
+              const segmentSeedAddr = activeTraceSeedRef.current;
+              const taggedD = d.edges.map(e => ({ ...e, segmentSeed: segmentSeedAddr.toLowerCase() }));
               newEdges = merge
-                ? mergeEdges(edgesRef.current, d.edges)
-                : d.edges;
+                ? mergeEdges(edgesRef.current, taggedD, null, segmentSeedAddr)
+                : taggedD;
               newNodes = merge
                 ? mergeNodeLists(traceNodesRef.current, d.nodes || [])
                 : (d.nodes || []);
+              // ENHANCEMENT (segment filter): register this single-direction segment.
+              setTraceSegments(prev => registerSegment(prev, segmentSeedAddr, direction, taggedD.length));
               setEdges(newEdges);
               setTraceNodes(newNodes);
               setEdgesLoading(false);
@@ -830,7 +911,13 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
 
         {/* Edge table — permanently visible below both toggle states */}
         {edges.length > 0 && (
-          <EdgeTable edges={edges} onInvestigate={onInvestigate} />
+          <EdgeTable
+            edges={edges}
+            onInvestigate={onInvestigate}
+            traceSegments={traceSegments}
+            activeSegmentFilter={activeSegmentFilter}
+            setActiveSegmentFilter={setActiveSegmentFilter}
+          />
         )}
       </div>
     </div>
@@ -1080,11 +1167,25 @@ function LogPanel({ lines }) {
 }
 
 // ── EdgeTable ─────────────────────────────────────────────────────────────────
-function EdgeTable({ edges, onInvestigate }) {
+// ENHANCEMENT (segment filter): a friendly label for a trace-segment button.
+function segmentLabel(seg) {
+  const short = `${seg.seed.slice(0, 6)}…${seg.seed.slice(-4)}`;
+  const dirLabel = seg.dir === "both" ? "↔ both"
+                 : seg.dir === "forward" ? "→ fwd"
+                 : "← back";
+  return `${short} (${dirLabel}, ${seg.edgeCount})`;
+}
+
+function EdgeTable({ edges, onInvestigate, traceSegments = [], activeSegmentFilter = null, setActiveSegmentFilter = () => {} }) {
   const [sortKey, setSortKey] = useState("weight");
   const [sortDir, setSortDir] = useState(-1);
 
-  const sorted = [...edges].sort((a, b) => {
+  // ENHANCEMENT (segment filter): isolate a single trace run's edges when active.
+  const segmentFiltered = activeSegmentFilter
+    ? edges.filter(e => (e.segmentSeed || "") === activeSegmentFilter)
+    : edges;
+
+  const sorted = [...segmentFiltered].sort((a, b) => {
     const av = parseFloat(a[sortKey]) || 0;
     const bv = parseFloat(b[sortKey]) || 0;
     return sortDir * (bv - av);
@@ -1121,14 +1222,61 @@ function EdgeTable({ edges, onInvestigate }) {
   return (
     <div style={{ background: "var(--bg-card)", border: "1px solid var(--border-normal)", borderRadius: "2px", overflow: "hidden" }}>
       <div style={{
-        padding:      "8px 12px",
-        borderBottom: "1px solid var(--border-dim)",
-        fontFamily:   "var(--font-mono)",
-        fontSize:     "0.60rem",
-        letterSpacing: "0.12em",
-        color:        "var(--text-secondary)",
+        padding:        "8px 12px",
+        borderBottom:   "1px solid var(--border-dim)",
+        display:        "flex",
+        alignItems:     "center",
+        justifyContent: "space-between",
+        flexWrap:       "wrap",
+        gap:            8,
       }}>
-        EDGE LIST — {edges.length} HOPS
+        <span style={{
+          fontFamily: "var(--font-mono)", fontSize: "0.60rem",
+          letterSpacing: "0.12em", color: "var(--text-secondary)",
+        }}>
+          EDGE LIST — {sorted.length}{activeSegmentFilter ? ` OF ${edges.length}` : ""} HOPS
+        </span>
+
+        {traceSegments.length > 1 && (
+          <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+            <button
+              onClick={() => setActiveSegmentFilter(null)}
+              style={{
+                padding: "3px 9px", borderRadius: 2, cursor: "pointer",
+                fontFamily: "var(--font-mono)", fontSize: "0.55rem", letterSpacing: "0.05em",
+                background: !activeSegmentFilter ? "rgba(232,152,32,0.12)" : "transparent",
+                border: `1px solid ${!activeSegmentFilter ? "var(--accent-amber)" : "var(--border-normal)"}`,
+                color: !activeSegmentFilter ? "var(--accent-amber)" : "var(--text-secondary)",
+              }}
+            >
+              ALL SEGMENTS
+            </button>
+            {traceSegments.map(seg => (
+              <button
+                key={`${seg.seed}-${seg.dir}`}
+                onClick={() => setActiveSegmentFilter(
+                  activeSegmentFilter === seg.seed ? null : seg.seed
+                )}
+                title={seg.seed}
+                style={{
+                  padding: "3px 9px", borderRadius: 2, cursor: "pointer",
+                  fontFamily: "var(--font-mono)", fontSize: "0.55rem", letterSpacing: "0.03em",
+                  background: activeSegmentFilter === seg.seed ? "rgba(232,152,32,0.12)" : "transparent",
+                  border: `1px solid ${activeSegmentFilter === seg.seed ? "var(--accent-amber)" : "var(--border-normal)"}`,
+                  color: activeSegmentFilter === seg.seed ? "var(--accent-amber)" : "var(--text-secondary)",
+                }}
+                onMouseEnter={(e) => {
+                  if (activeSegmentFilter !== seg.seed) e.currentTarget.style.color = "var(--text-primary, #E2E8F0)";
+                }}
+                onMouseLeave={(e) => {
+                  if (activeSegmentFilter !== seg.seed) e.currentTarget.style.color = "var(--text-secondary)";
+                }}
+              >
+                {segmentLabel(seg)}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       <div style={{ overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse" }}>
