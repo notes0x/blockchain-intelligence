@@ -357,3 +357,319 @@ class TestLabelEndpoint:
         resp = client.post("/api/addresses/label", json=self.VALID)
         assert resp.status_code == 500
         assert "error" in resp.get_json()
+
+
+class TestTraceEdgesEndpoint:
+    """GET /api/trace/edges — served from in-memory _trace_edge_cache."""
+
+    SEED      = "0xdeadbeef00000000000000000000000000000001"
+    FROM_ADDR = "0xaaaa000000000000000000000000000000000001"
+    TO_ADDR   = "0xbbbb000000000000000000000000000000000002"
+
+    # Minimal valid cache entry; matches the schema written by _to_cache_edge()
+    _EDGE = {
+        "from":        "0xaaaa000000000000000000000000000000000001",
+        "to":          "0xbbbb000000000000000000000000000000000002",
+        "amount_eth":  1.5,
+        "tx_hash":     "0xabc123def456",
+        "block_time":  "2026-06-01T12:00:00",
+        "block":       100,
+        "is_internal": False,
+        "token":       "ETH",
+    }
+
+    def _qs(self, seed=None, direction="forward", from_addr=None, to_addr=None):
+        s = seed or self.SEED
+        f = from_addr or self.FROM_ADDR
+        t = to_addr or self.TO_ADDR
+        return f"/api/trace/edges?seed={s}&direction={direction}&from_addr={f}&to_addr={t}"
+
+    # ── Required-param validation ────────────────────────────────────
+
+    def test_missing_seed_returns_400(self, client):
+        url = f"/api/trace/edges?direction=forward&from_addr={self.FROM_ADDR}&to_addr={self.TO_ADDR}"
+        resp = client.get(url)
+        assert resp.status_code == 400
+        assert "error" in resp.get_json()
+
+    def test_missing_direction_returns_400(self, client):
+        url = f"/api/trace/edges?seed={self.SEED}&from_addr={self.FROM_ADDR}&to_addr={self.TO_ADDR}"
+        resp = client.get(url)
+        assert resp.status_code == 400
+        assert "error" in resp.get_json()
+
+    def test_missing_from_addr_returns_400(self, client):
+        url = f"/api/trace/edges?seed={self.SEED}&direction=forward&to_addr={self.TO_ADDR}"
+        resp = client.get(url)
+        assert resp.status_code == 400
+        assert "error" in resp.get_json()
+
+    def test_missing_to_addr_returns_400(self, client):
+        url = f"/api/trace/edges?seed={self.SEED}&direction=forward&from_addr={self.FROM_ADDR}"
+        resp = client.get(url)
+        assert resp.status_code == 400
+        assert "error" in resp.get_json()
+
+    # ── Cache-miss paths ─────────────────────────────────────────────
+
+    def test_no_cache_entry_returns_404(self, client):
+        # No entry in _trace_edge_cache for this seed+direction → 404
+        resp = client.get(self._qs())
+        assert resp.status_code == 404
+        assert "error" in resp.get_json()
+
+    def test_direction_both_no_cache_returns_404(self, client):
+        # "both" requires at least one of forward/backward — neither present
+        resp = client.get(self._qs(direction="both"))
+        assert resp.status_code == 404
+        assert "error" in resp.get_json()
+
+    # ── Happy path ───────────────────────────────────────────────────
+
+    def test_happy_path_returns_200_with_all_envelope_keys(self, client, monkeypatch):
+        monkeypatch.setitem(app_module._trace_edge_cache, (self.SEED, "forward"), [self._EDGE])
+        resp = client.get(self._qs())
+        assert resp.status_code == 200
+        data = resp.get_json()
+        for key in ("total", "page", "per_page", "pages", "seed", "direction",
+                    "from", "to", "eth_price_usd", "total_eth", "total_usd",
+                    "first_block_time", "last_block_time", "edges"):
+            assert key in data, f"envelope missing key: {key}"
+
+    def test_happy_path_edge_contains_all_fields(self, client, monkeypatch):
+        monkeypatch.setitem(app_module._trace_edge_cache, (self.SEED, "forward"), [self._EDGE])
+        resp = client.get(self._qs())
+        edges = resp.get_json()["edges"]
+        assert len(edges) == 1
+        e = edges[0]
+        for key in ("tx_hash", "block_time", "amount_eth", "amount_usd",
+                    "from", "to", "is_internal", "token", "etherscan_url"):
+            assert key in e, f"edge missing key: {key}"
+        assert e["amount_eth"] == 1.5
+        assert e["tx_hash"] == "0xabc123def456"
+
+    def test_happy_path_aggregates_correct(self, client, monkeypatch):
+        monkeypatch.setitem(app_module._trace_edge_cache, (self.SEED, "forward"), [self._EDGE])
+        data = client.get(self._qs()).get_json()
+        assert data["total"] == 1
+        assert data["total_eth"] == 1.5
+        assert data["seed"] == self.SEED
+        assert data["page"] == 1
+        assert data["pages"] == 1
+
+    # ── Empty match (valid cache, no pair hit) ───────────────────────
+
+    def test_no_pair_match_returns_200_with_empty_edges(self, client, monkeypatch):
+        # Cache has an edge for a *different* pair — request pair finds nothing
+        unrelated = {**self._EDGE,
+                     "from": "0xcccc000000000000000000000000000000000003",
+                     "to":   "0xdddd000000000000000000000000000000000004"}
+        monkeypatch.setitem(app_module._trace_edge_cache, (self.SEED, "forward"), [unrelated])
+        resp = client.get(self._qs())
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["edges"] == []
+        assert data["total"] == 0
+
+    # ── direction=both merges forward + backward ─────────────────────
+
+    def test_direction_both_merges_forward_and_backward(self, client, monkeypatch):
+        fwd = {**self._EDGE, "tx_hash": "0xfwd0001"}
+        bwd = {**self._EDGE, "tx_hash": "0xbwd0001"}
+        monkeypatch.setitem(app_module._trace_edge_cache, (self.SEED, "forward"),  [fwd])
+        monkeypatch.setitem(app_module._trace_edge_cache, (self.SEED, "backward"), [bwd])
+        data = client.get(self._qs(direction="both")).get_json()
+        assert data["total"] == 2
+        tx_hashes = {e["tx_hash"] for e in data["edges"]}
+        assert "0xfwd0001" in tx_hashes
+        assert "0xbwd0001" in tx_hashes
+
+    def test_direction_both_with_only_forward_cache_returns_200(self, client, monkeypatch):
+        # "both" succeeds when at least one side exists
+        monkeypatch.setitem(app_module._trace_edge_cache, (self.SEED, "forward"), [self._EDGE])
+        data = client.get(self._qs(direction="both")).get_json()
+        assert data["total"] == 1
+
+    # ── Malformed optional params default silently ───────────────────
+
+    def test_malformed_page_defaults_to_1(self, client, monkeypatch):
+        monkeypatch.setitem(app_module._trace_edge_cache, (self.SEED, "forward"), [self._EDGE])
+        resp = client.get(self._qs() + "&page=notanumber")
+        assert resp.status_code == 200
+        assert resp.get_json()["page"] == 1
+
+    def test_malformed_per_page_defaults_to_25(self, client, monkeypatch):
+        monkeypatch.setitem(app_module._trace_edge_cache, (self.SEED, "forward"), [self._EDGE])
+        resp = client.get(self._qs() + "&per_page=xyz")
+        assert resp.status_code == 200
+        assert resp.get_json()["per_page"] == 25
+
+    # ── Repeat request returns same shape (cache is stable) ──────────
+
+    def test_repeat_request_returns_same_shape(self, client, monkeypatch):
+        monkeypatch.setitem(app_module._trace_edge_cache, (self.SEED, "forward"), [self._EDGE])
+        url = self._qs()
+        r1 = client.get(url).get_json()
+        r2 = client.get(url).get_json()
+        assert r1.keys() == r2.keys()
+        assert r1["total"] == r2["total"]
+        assert r1["total_eth"] == r2["total_eth"]
+
+
+class TestNodeIntelligenceEndpoint:
+    """GET /api/node/intelligence/<address>"""
+
+    ADDR = "0x1234567890123456789012345678901234567890"
+
+    _ADDR_ROW = {
+        "best_label":        "Test Exchange Hot Wallet",
+        "best_label_source": "manual",
+        "address_type":      "exchange",
+        "is_cex_wallet":     True,
+        "chain":             "ethereum",
+    }
+
+    _SIG_ROW = {
+        "id":           42,
+        "pattern_type": "cex_withdrawal_hold",
+        "severity":     "high",
+        "score":        85,
+        "tx_hash":      "0xsig001abc",
+        "block_time":   datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc),
+        "from_address": "0x1234567890123456789012345678901234567890",
+        "to_address":   "0x9999000000000000000000000000000000000001",
+        "amount":       10.0,
+        "amount_usd":   25000.0,
+    }
+
+    _REQUIRED_KEYS = {
+        "address", "label", "category", "is_sanctioned", "is_cex_wallet",
+        "best_label_source", "risk_score", "risk_flags", "watchlist", "chain", "signals",
+    }
+
+    # ── Happy path: known address in DB ─────────────────────────────
+
+    def test_known_address_returns_200(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=self._ADDR_ROW, fetch_all=[])
+        resp = client.get(f"/api/node/intelligence/{self.ADDR}")
+        assert resp.status_code == 200
+
+    def test_known_address_response_contains_all_required_keys(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=self._ADDR_ROW, fetch_all=[])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert self._REQUIRED_KEYS <= set(data.keys())
+
+    def test_known_address_fields_populated(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=self._ADDR_ROW, fetch_all=[])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["label"] == "Test Exchange Hot Wallet"
+        assert data["category"] == "exchange"
+        assert data["is_cex_wallet"] is True
+        assert data["chain"] == "ethereum"
+        assert data["best_label_source"] == "manual"
+
+    # ── Unknown address: DB returns no row → graceful defaults ───────
+
+    def test_unknown_address_returns_200_not_404(self, client, monkeypatch):
+        # Handler never returns 404 for missing address — falls back to defaults
+        _patch_l2(monkeypatch, fetch_one=None, fetch_all=[])
+        resp = client.get(f"/api/node/intelligence/{self.ADDR}")
+        assert resp.status_code == 200
+
+    def test_unknown_address_defaults(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=None, fetch_all=[])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["label"] is None
+        assert data["category"] == "unknown"
+        assert data["is_cex_wallet"] is False
+        assert data["chain"] == "ethereum"
+        assert data["signals"] == []
+        assert data["is_sanctioned"] is False
+
+    # ── Malformed address: no format validation → still 200 ──────────
+
+    def test_malformed_address_returns_200_not_400(self, client, monkeypatch):
+        # The handler has no address-format gate: any non-empty string → 200
+        _patch_l2(monkeypatch, fetch_one=None, fetch_all=[])
+        resp = client.get("/api/node/intelligence/not-a-valid-hex-address")
+        assert resp.status_code == 200
+
+    def test_malformed_address_category_defaults_to_unknown(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=None, fetch_all=[])
+        data = client.get("/api/node/intelligence/not-a-valid-hex-address").get_json()
+        assert data["category"] == "unknown"
+
+    # ── DB error path: handler catches and returns defaults ──────────
+
+    def test_db_error_returns_200_not_500(self, client, monkeypatch):
+        def boom(sql, params=None):
+            raise RuntimeError("connection refused")
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", boom)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", boom)
+        resp = client.get(f"/api/node/intelligence/{self.ADDR}")
+        assert resp.status_code == 200
+
+    def test_db_error_response_uses_defaults(self, client, monkeypatch):
+        def boom(sql, params=None):
+            raise RuntimeError("connection refused")
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", boom)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", boom)
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["category"] == "unknown"
+        assert data["label"] is None
+        assert data["signals"] == []
+
+    # ── Address lowercased in response ───────────────────────────────
+
+    def test_address_normalized_to_lowercase_in_response(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=None, fetch_all=[])
+        mixed = "0xABCDEF1234567890abcdef1234567890ABCDEF12"
+        data = client.get(f"/api/node/intelligence/{mixed}").get_json()
+        assert data["address"] == mixed.lower()
+
+    # ── Signals populated from DB ────────────────────────────────────
+
+    def test_signals_returned_when_db_has_rows(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=self._ADDR_ROW, fetch_all=[self._SIG_ROW])
+        signals = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()["signals"]
+        assert len(signals) == 1
+
+    def test_signal_fields_present_and_serialized(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=self._ADDR_ROW, fetch_all=[self._SIG_ROW])
+        sig = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()["signals"][0]
+        for key in ("id", "pattern_type", "severity", "score", "tx_hash",
+                    "block_time", "from_address", "to_address", "amount", "amount_usd"):
+            assert key in sig, f"signal missing key: {key}"
+        assert sig["id"] == 42
+        assert sig["score"] == 85
+        # datetime is serialized to ISO string
+        assert isinstance(sig["block_time"], str)
+        assert "2026-06-01" in sig["block_time"]
+
+    # ── is_sanctioned derived from address_type ──────────────────────
+
+    def test_is_sanctioned_true_when_address_type_sanctioned(self, client, monkeypatch):
+        row = {**self._ADDR_ROW, "address_type": "sanctioned"}
+        _patch_l2(monkeypatch, fetch_one=row, fetch_all=[])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["is_sanctioned"] is True
+        assert "sanctioned_entity" in data["risk_flags"]
+
+    def test_is_sanctioned_false_for_non_sanctioned_type(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=self._ADDR_ROW, fetch_all=[])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["is_sanctioned"] is False
+
+    # ── risk_flags derived correctly ─────────────────────────────────
+
+    def test_cex_wallet_flag_appears_in_risk_flags(self, client, monkeypatch):
+        row = {**self._ADDR_ROW, "is_cex_wallet": True, "address_type": "unknown"}
+        _patch_l2(monkeypatch, fetch_one=row, fetch_all=[])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert "cex_deposit_wallet" in data["risk_flags"]
+
+    def test_high_score_signal_adds_high_risk_signals_flag(self, client, monkeypatch):
+        high_sig = {**self._SIG_ROW, "score": 82}
+        _patch_l2(monkeypatch, fetch_one=self._ADDR_ROW, fetch_all=[high_sig])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert "high_risk_signals" in data["risk_flags"]
