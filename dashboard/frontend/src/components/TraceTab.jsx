@@ -90,7 +90,7 @@ function TerminalIcon() {
 
 // job prop = { jobId, address, chain, direction, depth, minEth } | null — lifted from App.jsx.
 // Lazy initialisers read it once on mount; subsequent prop changes are ignored by useState.
-export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, onInvestigate }) {
+export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, onInvestigate, caseSnapshot = null, onCaseSnapshotConsumed }) {
   const [address, setAddress] = useState(() => job?.address ?? "");
   const [chain, setChain] = useState(() => job?.chain ?? "ethereum");
   const [direction, setDirection] = useState(() => job?.direction ?? "forward");
@@ -228,6 +228,55 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       }
     }
   }, []);
+
+  // NEW: CasesTab — restore a trace from a case artifact payload.
+  // Mirrors the localStorage restore above but sources from caseSnapshot prop.
+  // Only fires when caseSnapshot is non-null; never writes to localStorage.
+  useEffect(() => {
+    if (!caseSnapshot) return;
+    try {
+      setAddress(caseSnapshot.address);
+      setDirection(caseSnapshot.direction);
+      setDepth(caseSnapshot.depth);
+      setMinEth(caseSnapshot.minEth);
+      setChain(caseSnapshot.chain);
+      setEdges(caseSnapshot.edges || []);
+      setTraceNodes(caseSnapshot.nodes || []);
+      if (caseSnapshot.edges?.length) {
+        const segMap = new Map();
+        caseSnapshot.edges.forEach(e => {
+          if (!e.segmentSeed) return;
+          const k   = e.segmentSeed;
+          const dir = e.traceDir || "forward";
+          const existing = segMap.get(k);
+          if (existing) {
+            existing.edgeCount++;
+            if (existing.dir !== dir) existing.dir = "both";
+          } else {
+            segMap.set(k, { seed: k, dir, edgeCount: 1, timestamp: 0 });
+          }
+        });
+        setTraceSegments([...segMap.values()]);
+      }
+      setLogLines(caseSnapshot.lines || []);
+      setStreamDone(true);
+      setStreaming(false);
+      setJobId(null);
+      setEdgesLoading(false);
+      setView("graph");
+      setGraphSeed(caseSnapshot.address || "");
+      setLabels(caseSnapshot.labels || {});
+      setRestoredFrom({
+        address:     caseSnapshot.address,
+        completedAt: caseSnapshot.completedAt,
+        fromCase:    true,
+      });
+      onCaseSnapshotConsumed?.();
+    } catch (e) {
+      console.error("[TraceTab] Failed to restore trace from case snapshot:", e);
+      onCaseSnapshotConsumed?.();
+    }
+  }, [caseSnapshot]);
 
   useEffect(() => {
     if (prefillAddress) {
@@ -893,7 +942,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
             borderRadius: "2px", padding: "8px 10px", display: "flex", flexDirection: "column", gap: "6px",
           }}>
             <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)" }}>
-              ↻ Restored from previous session
+              {restoredFrom.fromCase ? "↻ Restored from case" : "↻ Restored from previous session"}
               {restoredFrom.completedAt && (
                 <span style={{ display: "block", color: "var(--text-dim)", marginTop: "2px" }}>
                   {new Date(restoredFrom.completedAt).toLocaleString()}
