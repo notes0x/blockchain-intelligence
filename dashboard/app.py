@@ -1858,6 +1858,123 @@ def api_cases_get(case_id: int):
     return jsonify(dict(row))
 
 
+# Artifact types the phase 1 CHECK constraint allows. THIS phase only accepts
+# trace_snapshot on write; the others are rejected (400) until phase 4 lifts
+# the restriction — see api_cases_artifacts_create.
+CASE_ARTIFACT_TYPES = ("trace_snapshot", "signal", "address_label", "note")
+_ARTIFACT_TYPES_THIS_PHASE = ("trace_snapshot",)
+
+
+def _case_exists(case_id: int) -> bool:
+    return l2_db.fetch_one("SELECT 1 FROM cases WHERE id = %s", (case_id,)) is not None
+
+
+def _normalize_artifact_row(row: dict) -> dict:
+    """payload is JSONB; psycopg2 usually hydrates it to a dict, but defend
+    against it arriving as a string (mirrors the context_json handling above)."""
+    out = dict(row)
+    if isinstance(out.get("payload"), str):
+        try:
+            out["payload"] = json.loads(out["payload"])
+        except Exception:
+            pass
+    return out
+
+
+@app.post("/api/cases/<int:case_id>/artifacts")
+def api_cases_artifacts_create(case_id: int):
+    """Attach an artifact to a case. Phase 2: trace_snapshot only."""
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+
+    data = request.get_json(silent=True) or {}
+
+    # ── Validation ──────────────────────────────────────────────────
+    try:
+        if not _case_exists(case_id):
+            return jsonify({"error": f"case {case_id} not found"}), 404
+    except Exception as e:
+        app.logger.error(f"[api_cases_artifacts_create] case {case_id}: {e}")
+        return jsonify({"error": f"Database error: {e}"}), 500
+
+    artifact_type = (data.get("artifact_type") or "").strip()
+    if artifact_type not in CASE_ARTIFACT_TYPES:
+        return jsonify({
+            "error": f"artifact_type must be one of: {', '.join(CASE_ARTIFACT_TYPES)}"
+        }), 400
+    if artifact_type not in _ARTIFACT_TYPES_THIS_PHASE:
+        return jsonify({"error": "only trace_snapshot supported in this phase"}), 400
+
+    payload = data.get("payload")
+    if not isinstance(payload, dict):
+        return jsonify({"error": "payload is required and must be an object"}), 400
+    if not str(payload.get("address") or "").strip():
+        return jsonify({"error": "payload.address is required"}), 400
+
+    ref_id = data.get("ref_id")
+    if ref_id is not None:
+        ref_id = str(ref_id).strip() or None
+
+    # ── DB write ────────────────────────────────────────────────────
+    # INSERT ... RETURNING needs an explicit commit (l2_db.fetch_one does not
+    # commit). Same pattern as POST /api/cases (entity_manager.create_entity).
+    try:
+        with l2_db.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO case_artifacts (case_id, artifact_type, ref_id, payload)
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (case_id, artifact_type, ref_id, json.dumps(payload)),
+                )
+                new_id = cur.fetchone()[0]
+            conn.commit()
+        row = l2_db.fetch_one("SELECT * FROM case_artifacts WHERE id = %s", (new_id,))
+    except Exception as e:
+        app.logger.error(f"[api_cases_artifacts_create] case {case_id}: {e}")
+        return jsonify({"error": f"Database error: {e}"}), 500
+
+    return jsonify(_normalize_artifact_row(row)), 201
+
+
+@app.get("/api/cases/<int:case_id>/artifacts")
+def api_cases_artifacts_list(case_id: int):
+    """List a case's artifacts, newest first. Optional ?artifact_type= filter.
+    404 if the case does not exist."""
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+
+    artifact_type = (request.args.get("artifact_type") or "").strip()
+    if artifact_type and artifact_type not in CASE_ARTIFACT_TYPES:
+        return jsonify({
+            "error": f"artifact_type must be one of: {', '.join(CASE_ARTIFACT_TYPES)}"
+        }), 400
+
+    try:
+        if not _case_exists(case_id):
+            return jsonify({"error": f"case {case_id} not found"}), 404
+        if artifact_type:
+            rows = l2_db.fetch_all(
+                "SELECT * FROM case_artifacts WHERE case_id = %s AND artifact_type = %s"
+                " ORDER BY created_at DESC, id DESC",
+                (case_id, artifact_type),
+            )
+        else:
+            rows = l2_db.fetch_all(
+                "SELECT * FROM case_artifacts WHERE case_id = %s"
+                " ORDER BY created_at DESC, id DESC",
+                (case_id,),
+            )
+    except Exception as e:
+        app.logger.error(f"[api_cases_artifacts_list] case {case_id}: {e}")
+        return jsonify({"error": f"Database error: {e}"}), 500
+
+    artifacts = [_normalize_artifact_row(r) for r in rows]
+    return jsonify({"count": len(artifacts), "artifacts": artifacts})
+
+
 @app.patch("/api/cases/<int:case_id>")
 def api_cases_update(case_id: int):
     """Update any of: title, description, seed_address, status, priority,
