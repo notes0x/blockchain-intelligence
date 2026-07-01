@@ -166,6 +166,14 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   // NEW: Prompt16 — prevent double graph-fetch (handleDone + useEffect both fire on done)
   const fetchedRef = useRef(false);
 
+  // NEW: SnapshotImages — evidence images live inside TraceGraph's hook, so we
+  // mirror the live map into a ref to capture it when saving a snapshot, and
+  // drive a restore map back down when a snapshot is reopened. imagesRestore is
+  // { images, key } | null; a fresh trace clears it so the shared per-wallet
+  // manifest loads as usual.
+  const imagesRef = useRef({});
+  const [imagesRestore, setImagesRestore] = useState(null);
+
   // NEW: Prompt16 — persist labels to localStorage whenever they change
   useEffect(() => {
     const key = `trace_labels_${(graphSeed || address.trim()).toLowerCase()}`;
@@ -266,6 +274,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       setView("graph");
       setGraphSeed(caseSnapshot.address || "");
       setLabels(caseSnapshot.labels || {});
+      // NEW: SnapshotImages — restore exactly this snapshot's images (a unique
+      // key forces the hook to reopen even if the same snapshot is reopened
+      // twice). Older snapshots predate images → {} → a clean canvas.
+      setImagesRestore({ images: caseSnapshot.images || {}, key: Date.now() });
       setRestoredFrom({
         address:     caseSnapshot.address,
         completedAt: caseSnapshot.completedAt,
@@ -304,6 +316,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       setActiveSegmentFilter(null);
       setGraphSeed(addr);
       setLabels({}); // NEW: Prompt16 — reset canvas labels for new trace
+      setImagesRestore(null); // NEW: SnapshotImages — drop snapshot override so the shared manifest loads
       forwardEdgesRef.current = [];
       forwardNodesRef.current = [];
     }
@@ -420,6 +433,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       lines: logLines,
       completedAt,
       labels,
+      images: imagesRef.current || {},   // NEW: SnapshotImages — freeze the on-canvas evidence images into this snapshot
     };
 
     setSaving(true);
@@ -1160,6 +1174,8 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                       labels={labels}
                       setLabels={setLabels}
                       onInvestigate={onInvestigate}
+                      imagesRestore={imagesRestore}
+                      onImagesChange={(imgs) => { imagesRef.current = imgs; }}
                     />
                   </div>
         )}

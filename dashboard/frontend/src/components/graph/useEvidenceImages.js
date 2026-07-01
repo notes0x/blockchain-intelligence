@@ -5,14 +5,36 @@ import { useEffect, useRef, useState } from "react";
 // on-canvas layout. State carries the server URL, not base64. Returns the image
 // map + setter (for rendering/history), the hidden-input ref, and the two
 // handlers the toolbar/file-input wire to.
-export default function useEvidenceImages(seedAddress) {
+//
+// `restore` (optional) — { images, key } | null. When a case snapshot is
+// reopened, the snapshot's own image map is authoritative: we show exactly
+// those images and do NOT touch the shared per-wallet manifest (neither load
+// it, which would leak newer images backward, nor persist to it, which would
+// overwrite the live bucket with old snapshot data). `key` must be unique per
+// reopen so the same snapshot can be restored more than once.
+export default function useEvidenceImages(seedAddress, restore = null) {
   const imageInputRef = useRef(null);
   const imagesReadyRef = useRef(false);   // gate persistence until the load completes
   const imagesSaveTimer = useRef(null);
+  const restoreActiveRef = useRef(false); // true while showing a reopened snapshot
+  const lastRestoreKeyRef = useRef(null);
   const [images, setImages] = useState({});
 
-  // load the server manifest whenever the trace (seed) changes
+  // Source the image map on seed change OR snapshot reopen. A reopen is detected
+  // by a new restore.key; it wins over the shared manifest and marks the view as
+  // "restored" so we stop syncing with the shared bucket.
   useEffect(() => {
+    if (restore && restore.key && restore.key !== lastRestoreKeyRef.current) {
+      lastRestoreKeyRef.current = restore.key;
+      restoreActiveRef.current = true;
+      imagesReadyRef.current = false;
+      setImages(restore.images || {});
+      imagesReadyRef.current = true;
+      return;
+    }
+
+    // Normal / fresh trace: load the shared per-wallet manifest.
+    restoreActiveRef.current = false;
     const seed = (seedAddress || "").toLowerCase();
     imagesReadyRef.current = false;
     if (!seed) { setImages({}); imagesReadyRef.current = true; return; }
@@ -20,11 +42,12 @@ export default function useEvidenceImages(seedAddress) {
       .then((r) => (r.ok ? r.json() : { images: {} }))
       .then((d) => { setImages(d.images || {}); imagesReadyRef.current = true; })
       .catch(() => { setImages({}); imagesReadyRef.current = true; });
-  }, [seedAddress]);
+  }, [seedAddress, restore?.key]);
 
   // persist layout (positions/sizes) to the server when images change (debounced)
   useEffect(() => {
     if (!imagesReadyRef.current) return;          // skip the load-induced change
+    if (restoreActiveRef.current) return;         // a reopened snapshot never writes the shared manifest
     const seed = (seedAddress || "").toLowerCase();
     if (!seed) return;
     clearTimeout(imagesSaveTimer.current);

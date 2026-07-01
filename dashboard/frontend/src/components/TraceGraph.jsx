@@ -324,7 +324,7 @@ function CustomLabel({ id, label, setLabels, zoomScale = 1 }) {
   );
 }
 
-export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels, onInvestigate }) {
+export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels, onInvestigate, imagesRestore = null, onImagesChange }) {
   // Safety aliases — guard against callers that don't pass these props yet
   const _labels    = labels    ?? {};
   const _setLabels = setLabels ?? (() => {});
@@ -360,8 +360,13 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     expHideTimer.current = setTimeout(() => setHovNode(null), 220);
   };
 
-  // Phase C — Add Image: server-side evidence images (durable + shared)
-  const { images, setImages, imageInputRef, onAddImageClick, onImageFile } = useEvidenceImages(seedAddress);
+  // Phase C — Add Image: server-side evidence images (durable + shared).
+  // imagesRestore lets a reopened case snapshot supply its own image map so
+  // snapshots stay point-in-time (see useEvidenceImages).
+  const { images, setImages, imageInputRef, onAddImageClick, onImageFile } = useEvidenceImages(seedAddress, imagesRestore);
+
+  // Surface the live image map to the parent so a saved snapshot can capture it.
+  useEffect(() => { onImagesChange?.(images); }, [images]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Phase C — Undo/Redo for canvas annotations (labels, images, pins)
   const { undo, redo, canUndo, canRedo, recordPinChange } = useAnnotationHistory({
