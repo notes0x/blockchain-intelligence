@@ -118,6 +118,18 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   const [view, setView] = useState("graph"); // "graph" | "logs"
   const [restoredFrom, setRestoredFrom] = useState(null); // { address, completedAt } or null
 
+  // NEW: SaveToCase — inline "Save to Case" panel. An explicit, additional
+  // action that bundles the displayed trace + canvas labels into one
+  // case_artifacts row; entirely separate from blockchain_last_trace autosave.
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [saveCases, setSaveCases] = useState([]);           // selectable (non-closed) cases
+  const [saveCasesLoading, setSaveCasesLoading] = useState(false);
+  const [saveTargetId, setSaveTargetId] = useState("");     // "" | "__new__" | case id
+  const [newCaseTitle, setNewCaseTitle] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(null);
+  const [saved, setSaved] = useState(false);                // success flash, mirrors `copied`
+
   // ENHANCEMENT 1 (merge traces): the graph keeps its ORIGINAL seed when a
   // context-menu trace merges new hops in; the form address can differ.
   const [graphSeed, setGraphSeed] = useState(() => job?.address ?? "");
@@ -309,6 +321,96 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       await fetch(`/api/trace/cancel/${jobId}`, { method: "POST" });
     } catch {}
     // TraceTerminal SSE will fire done+cancelled — UI updates via handleDone
+  }
+
+  // NEW: SaveToCase — open the panel and load selectable cases. Closed cases
+  // are excluded as save targets (only open / awaiting_action are valid).
+  async function openSavePanel() {
+    setSaveOpen(true);
+    setSaveError(null);
+    setSaved(false);
+    setSaveTargetId("");
+    setNewCaseTitle("");
+    setSaveCasesLoading(true);
+    try {
+      const r = await fetch("/api/cases");
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || "Failed to load cases");
+      setSaveCases((d.cases || []).filter((c) => c.status !== "closed"));
+    } catch (e) {
+      setSaveError(e.message);
+      setSaveCases([]);
+    } finally {
+      setSaveCasesLoading(false);
+    }
+  }
+
+  // NEW: SaveToCase — bundle the displayed trace (+ canvas labels) into one
+  // trace_snapshot artifact on the chosen (or newly created) case. Payload is
+  // the blockchain_last_trace shape PLUS `labels`.
+  async function handleSaveToCase() {
+    setSaveError(null);
+    const seed = graphSeed || address.trim();
+
+    // completedAt: reuse the value already written to blockchain_last_trace for
+    // the displayed trace; fall back to now if that slot is absent.
+    let completedAt;
+    try {
+      completedAt = JSON.parse(localStorage.getItem("blockchain_last_trace") || "null")?.completedAt;
+    } catch {}
+    if (!completedAt) completedAt = new Date().toISOString();
+
+    const payload = {
+      address: seed,
+      direction,
+      depth,
+      minEth: parseFloat(minEth) || 0.1,
+      chain,
+      edges,
+      nodes: traceNodes,
+      lines: logLines,
+      completedAt,
+      labels,
+    };
+
+    setSaving(true);
+    try {
+      // Resolve the target case id — create first when "+ New case" is chosen.
+      let caseId = saveTargetId;
+      if (saveTargetId === "__new__") {
+        const title = newCaseTitle.trim();
+        if (!title) { setSaveError("Enter a title for the new case."); setSaving(false); return; }
+        const cr = await fetch("/api/cases", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, seed_address: seed }),
+        });
+        const cd = await cr.json();
+        if (!cr.ok) throw new Error(cd.error || "Failed to create case");
+        caseId = cd.id;
+      } else if (!caseId) {
+        setSaveError("Select a case, or choose “+ New case”."); setSaving(false); return;
+      }
+
+      const ar = await fetch(`/api/cases/${caseId}/artifacts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ artifact_type: "trace_snapshot", payload }),
+      });
+      const ad = await ar.json();
+      if (!ar.ok) throw new Error(ad.error || "Failed to save snapshot");
+
+      // Success: collapse the panel and flash confirmation (mirrors `copied`).
+      setSaving(false);
+      setSaveOpen(false);
+      setSaveTargetId("");
+      setNewCaseTitle("");
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (e) {
+      setSaveError(e.message);
+      setSaving(false);
+    }
   }
 
   function handleDone({ status }) {
@@ -808,6 +910,110 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
             >
               Run new trace to replace
             </button>
+          </div>
+        )}
+
+        {/* NEW: SaveToCase — explicit save of the displayed trace into a case.
+            Visible only with a completed trace to save (same gate as stats). */}
+        {streamDone && edges.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            {!saveOpen ? (
+              <button
+                onClick={openSavePanel}
+                style={{
+                  width: "100%", padding: "8px", borderRadius: "2px",
+                  fontFamily: "var(--font-mono)", fontSize: "0.65rem", letterSpacing: "0.08em",
+                  fontWeight: 700,
+                  background: saved ? "rgba(20,83,45,0.3)" : "var(--bg-elevated)",
+                  color: saved ? "#22C55E" : "var(--text-secondary)",
+                  border: `1px solid ${saved ? "#166534" : "var(--border-normal)"}`,
+                  cursor: "pointer", transition: "all 0.15s",
+                }}
+                onMouseEnter={(e) => { if (!saved) e.currentTarget.style.borderColor = "var(--border-bright)"; }}
+                onMouseLeave={(e) => { if (!saved) e.currentTarget.style.borderColor = "var(--border-normal)"; }}
+              >
+                {saved ? "Saved to case ✓" : "⤓ SAVE TO CASE"}
+              </button>
+            ) : (
+              <div style={{
+                background: "var(--bg-elevated)", border: "1px solid var(--border-dim)",
+                borderRadius: "2px", padding: "10px 12px", display: "flex", flexDirection: "column", gap: "8px",
+              }}>
+                <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", letterSpacing: "0.1em", color: "var(--text-secondary)" }}>
+                  SAVE TRACE TO CASE
+                </div>
+
+                {saveCasesLoading ? (
+                  <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.65rem", color: "var(--text-dim)" }} className="animate-pulse">
+                    Loading cases…
+                  </div>
+                ) : (
+                  <select
+                    value={saveTargetId}
+                    onChange={(e) => { setSaveTargetId(e.target.value); setSaveError(null); }}
+                    style={{
+                      width: "100%", background: "var(--bg-input)", border: "1px solid var(--border-normal)",
+                      color: "var(--text-primary)", fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)",
+                      borderRadius: "2px", padding: "7px 10px", outline: "none", boxSizing: "border-box", cursor: "pointer",
+                    }}
+                  >
+                    <option value="">Select a case…</option>
+                    {saveCases.map((c) => (
+                      <option key={c.id} value={c.id}>{c.title} ({c.status})</option>
+                    ))}
+                    <option value="__new__">+ New case</option>
+                  </select>
+                )}
+
+                {saveTargetId === "__new__" && (
+                  <input
+                    type="text"
+                    value={newCaseTitle}
+                    onChange={(e) => setNewCaseTitle(e.target.value)}
+                    placeholder="New case title"
+                    autoFocus
+                    style={{
+                      width: "100%", background: "var(--bg-input)", border: "1px solid var(--border-normal)",
+                      color: "var(--text-primary)", fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)",
+                      borderRadius: "2px", padding: "7px 10px", outline: "none", boxSizing: "border-box",
+                    }}
+                  />
+                )}
+
+                {saveError && (
+                  <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.65rem", color: "var(--accent-red)" }}>
+                    {saveError}
+                  </div>
+                )}
+
+                <div style={{ display: "flex", gap: "6px" }}>
+                  <button
+                    onClick={handleSaveToCase}
+                    disabled={saving}
+                    style={{
+                      flex: 1, padding: "7px", borderRadius: "2px",
+                      fontFamily: "var(--font-mono)", fontSize: "0.65rem", letterSpacing: "0.08em", fontWeight: 700,
+                      background: saving ? "var(--bg-elevated)" : "var(--accent-amber)",
+                      color: saving ? "var(--text-dim)" : "#000",
+                      border: "none", cursor: saving ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    {saving ? "SAVING…" : "CONFIRM"}
+                  </button>
+                  <button
+                    onClick={() => { setSaveOpen(false); setSaveError(null); }}
+                    style={{
+                      padding: "7px 10px", borderRadius: "2px",
+                      fontFamily: "var(--font-mono)", fontSize: "0.65rem", letterSpacing: "0.06em",
+                      background: "none", color: "var(--text-secondary)",
+                      border: "1px solid var(--border-normal)", cursor: "pointer",
+                    }}
+                  >
+                    CANCEL
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
