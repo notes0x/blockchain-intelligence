@@ -5,8 +5,9 @@ import TriageTab      from "./components/TriageTab.jsx";
 import SignalsTab     from "./components/SignalsTab.jsx";
 import InvestigateTab from "./components/InvestigateTab.jsx";
 import TraceTab       from "./components/TraceTab.jsx";
+import CasesTab       from "./components/CasesTab.jsx";
 import LabelModal     from "./components/LabelModal.jsx";
-import { TerminalIcon, MonitorIcon, ChecklistIcon, SignalIcon, SearchIcon, NetworkIcon } from "./components/Icons.jsx";
+import { TerminalIcon, MonitorIcon, ChecklistIcon, SignalIcon, SearchIcon, NetworkIcon, FolderIcon } from "./components/Icons.jsx";
 
 const TABS = [
   { id: "control",     label: "Control",     Icon: TerminalIcon },
@@ -15,6 +16,7 @@ const TABS = [
   { id: "signals",     label: "Signals",     Icon: SignalIcon },
   { id: "investigate", label: "Investigate", Icon: SearchIcon },
   { id: "trace",       label: "Trace",       Icon: NetworkIcon },
+  { id: "cases",       label: "Cases",       Icon: FolderIcon },
 ];
 
 function getHashTab() {
@@ -48,6 +50,7 @@ export default function App() {
   const [prefilledTab, setPrefilledTab]             = useState(null);
   const [investigateJob, setInvestigateJob]         = useState(null);
   const [traceJob, setTraceJob]                     = useState(null);
+  const [caseTraceJob, setCaseTraceJob]             = useState(null);
   const [investigateLines, setInvestigateLines]     = useState([]);
   const [signalAddressFilter, setSignalAddressFilter] = useState("");
 
@@ -106,6 +109,11 @@ export default function App() {
   const consumePrefill = useCallback(() => {
     setPrefilledAddress("");
     setPrefilledTab(null);
+  }, []);
+
+  const handleReopenTrace = useCallback((payload) => {
+    setCaseTraceJob(payload);
+    setActiveTab("trace");
   }, []);
 
   const monitorRunning = status?.monitor_running ?? false;
@@ -390,7 +398,12 @@ export default function App() {
               prefillAddress={prefilledTab === "trace" ? prefilledAddress : ""}
               onConsumed={consumePrefill}
               onInvestigate={(addr) => navigateTo("investigate", addr)}
+              caseSnapshot={caseTraceJob}
+              onCaseSnapshotConsumed={() => setCaseTraceJob(null)}
             />
+          )}
+          {activeTab === "cases" && (
+            <CasesTab onReopenTrace={handleReopenTrace} />
           )}
         </main>
       </div>

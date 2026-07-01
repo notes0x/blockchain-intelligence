@@ -250,3 +250,11 @@ export function SignalIcon({ size = 12 }) {
     </svg>
   );
 }
+
+export function FolderIcon({ size = 12 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <path d="M1 10V4L2 3h3l1.5 1.5H11V10H1z" strokeLinejoin="round" />
+    </svg>
+  );
+}
