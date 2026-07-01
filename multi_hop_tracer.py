@@ -60,6 +60,58 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 # ─────────────────────────────────────────────────────────────────
+# USD / ASSET-AWARE FILTERING HELPERS — Feature 3 (USD trace)     # NEW: Feature3(USD trace)
+# Pure functions so the filtering rules are unit-testable without  # NEW: Feature3(USD trace)
+# a live Web3/Etherscan connection.                                # NEW: Feature3(USD trace)
+# ─────────────────────────────────────────────────────────────────
+
+def _usd_value_or_none(amount, price):  # NEW: Feature3(USD trace)
+    """amount * price, or None if price is unavailable."""  # NEW: Feature3(USD trace)
+    if price is None:  # NEW: Feature3(USD trace)
+        return None  # NEW: Feature3(USD trace)
+    try:  # NEW: Feature3(USD trace)
+        return amount * price  # NEW: Feature3(USD trace)
+    except (TypeError, ValueError):  # NEW: Feature3(USD trace)
+        return None  # NEW: Feature3(USD trace)
+
+
+def _passes_usd_filter(value_eth, usd_value, min_eth, min_usd):  # NEW: Feature3(USD trace)
+    """Whether an ETH-denominated edge survives the min_eth/min_usd rule.
+    Falls back to the ETH-only rule whenever USD filtering is off
+    (min_usd is None) or the price lookup failed (usd_value is None) —
+    a price-API outage must never silently drop a real edge."""  # NEW: Feature3(USD trace)
+    if min_usd is None or usd_value is None:  # NEW: Feature3(USD trace)
+        return value_eth >= min_eth  # NEW: Feature3(USD trace)
+    return usd_value >= min_usd  # NEW: Feature3(USD trace)
+
+
+def _token_usd_value(symbol, value_norm, price, stablecoins):  # NEW: Feature3(USD trace)
+    """USD-equivalent value for an ERC-20 transfer. Stablecoins are 1:1
+    USD (same proxy already used for the token_flows summary table);
+    other tokens use `price` (per-unit USD) when available. Returns None
+    when neither applies."""  # NEW: Feature3(USD trace)
+    if not isinstance(symbol, str):  # NEW: Feature3(USD trace)
+        return None  # NEW: Feature3(USD trace)
+    if symbol.lower() in stablecoins:  # NEW: Feature3(USD trace)
+        return value_norm  # NEW: Feature3(USD trace)
+    if price is not None:  # NEW: Feature3(USD trace)
+        try:  # NEW: Feature3(USD trace)
+            return value_norm * price  # NEW: Feature3(USD trace)
+        except (TypeError, ValueError):  # NEW: Feature3(USD trace)
+            return None  # NEW: Feature3(USD trace)
+    return None  # NEW: Feature3(USD trace)
+
+
+def _passes_token_usd_filter(value_norm, usd_value, min_token_usd, min_usd):  # NEW: Feature3(USD trace)
+    """Whether a token-transfer edge survives filtering once USD filtering
+    is active. Falls back to the existing min_token_usd heuristic when a
+    real USD value couldn't be computed (fail-safe)."""  # NEW: Feature3(USD trace)
+    if usd_value is not None:  # NEW: Feature3(USD trace)
+        return usd_value >= min_usd  # NEW: Feature3(USD trace)
+    return value_norm >= min_token_usd  # NEW: Feature3(USD trace)
+
+
+# ─────────────────────────────────────────────────────────────────
 # VOLUME-AWARE ETHERSCAN CLIENT
 # ─────────────────────────────────────────────────────────────────
 
