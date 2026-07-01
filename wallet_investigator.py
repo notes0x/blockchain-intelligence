@@ -2946,12 +2946,19 @@ class WalletInvestigator:
 # ENTRY POINT
 # ─────────────────────────────────────────────────────────────────
 
+def _parse_cli_enrich_usd(argv: list) -> bool:  # NEW: Feature3(USD trace)
+    """Whether --enrich-usd was passed on the CLI. Extracted from __main__
+    so the flag-parsing rule is unit-testable without running the script."""
+    return "--enrich-usd" in argv
+
+
 if __name__ == "__main__":
     TARGET = sys.argv[1] if len(sys.argv) > 1 else "0xc7A253fD3C61CF69d043e6184c107dF4E29475B5"
     CHAIN  = sys.argv[2] if len(sys.argv) > 2 else "ethereum"
+    ENRICH_USD = _parse_cli_enrich_usd(sys.argv)  # NEW: Feature3(USD trace)
 
     inv    = WalletInvestigator(chain=CHAIN)
-    report = inv.investigate(TARGET, export_pdf=True)  # NEW: Feature7
+    report = inv.investigate(TARGET, enrich_usd=ENRICH_USD, export_pdf=True)  # NEW: Feature3(USD trace) Feature7
     inv.print_report(report)
 
     short   = f"{TARGET[:8]}...{TARGET[-4:]}"
