@@ -1466,7 +1466,7 @@ class PriceOracle:  # NEW: Feature3
     """  # NEW: Feature3
 
     LLAMA_URL  = "https://coins.llama.fi/prices/historical/{ts}/{coin_id}"  # NEW: Feature3
-    CACHE_FILE = "prices.json"  # NEW: Feature3
+    CACHE_FILE = "prices_historical.json"  # NEW: Feature3(USD trace) — dedicated filename; core/price_oracle.py owns _cache/prices.json
 
     def __init__(self, cache_dir: str = None, ttl_hours: int = 24):  # NEW: Feature3
         self._cache_dir  = cache_dir or os.path.join(_SCRIPT_DIR, "_cache")  # NEW: Feature3
