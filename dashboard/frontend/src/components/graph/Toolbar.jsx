@@ -72,6 +72,20 @@ const TimelineIcon = () => (
   </svg>
 );
 
+// NEW: EntityClustering — "collapse known entities" tool. Three small dots
+// pulled into one — visually reads as "group these".
+const ClusterIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none"
+    stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+    <circle cx="8" cy="8" r="2.6" fill="currentColor" stroke="none" opacity="0.85" />
+    <circle cx="3.2" cy="4" r="1.4" />
+    <circle cx="12.8" cy="4" r="1.4" />
+    <circle cx="3.2" cy="12" r="1.4" />
+    <circle cx="12.8" cy="12" r="1.4" />
+    <path d="M4.3 4.9L6.6 6.7M11.7 4.9L9.4 6.7M4.3 11.1L6.6 9.3M11.7 11.1L9.4 9.3" strokeWidth="1.1" />
+  </svg>
+);
+
 function Divider() {
   return <div style={{ height: 1, background: "var(--border-normal)", margin: "1px 3px" }} />;
 }
@@ -127,6 +141,8 @@ export default function Toolbar({
   onUndo, onRedo, canUndo, canRedo,
   highlightMode, onHighlight,          // NEW: Phase 5 — highlight modes
   timelineActive, onToggleTimeline,    // NEW: Phase 7 — timeline
+  // NEW: EntityClustering — "collapse known entities" toggle
+  collapseAllActive, onToggleCollapseAll, hasClusters,
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -195,6 +211,16 @@ export default function Toolbar({
         onClick={onToggleTimeline}
       >
         <TimelineIcon />
+      </Tool>
+
+      {/* NEW: EntityClustering — collapse every clusterable entity at once */}
+      <Tool
+        label={collapseAllActive ? "EXPAND ALL ENTITIES" : "COLLAPSE KNOWN ENTITIES"}
+        active={collapseAllActive}
+        disabled={!hasClusters}
+        onClick={onToggleCollapseAll}
+      >
+        <ClusterIcon />
       </Tool>
 
       {/* NEW: Phase 5 — investigative highlight modes */}

@@ -88,7 +88,7 @@ function TerminalIcon() {
   );
 }
 
-// job prop = { jobId, address, chain, direction, depth, minEth } | null — lifted from App.jsx.
+// job prop = { jobId, address, chain, direction, depth, minEth, minUsd } | null — lifted from App.jsx.
 // Lazy initialisers read it once on mount; subsequent prop changes are ignored by useState.
 export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, onInvestigate, caseSnapshot = null, onCaseSnapshotConsumed }) {
   const [address, setAddress] = useState(() => job?.address ?? "");
@@ -100,6 +100,9 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   const bothPhaseRef                = useRef(null);
   const [depth, setDepth] = useState(() => job?.depth ?? 2);
   const [minEth, setMinEth] = useState(() => job?.minEth ?? "0.1");
+  // NEW: Feature3(USD trace) — optional USD threshold alongside min ETH. Blank
+  // by default so an unset value doesn't change existing ETH-only behavior.
+  const [minUsd, setMinUsd] = useState(() => job?.minUsd ?? "");
 
   const [jobId, setJobId] = useState(() => job?.jobId ?? null);
   const [streaming, setStreaming] = useState(() => !!job?.jobId);
@@ -192,6 +195,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
         setDirection(state.direction);
         setDepth(state.depth);
         setMinEth(state.minEth);
+        setMinUsd(state.minUsd ?? ""); // NEW: Feature3(USD trace)
         setChain(state.chain);
         setEdges(state.edges || []);
         setTraceNodes(state.nodes || []);
@@ -247,6 +251,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       setDirection(caseSnapshot.direction);
       setDepth(caseSnapshot.depth);
       setMinEth(caseSnapshot.minEth);
+      setMinUsd(caseSnapshot.minUsd ?? ""); // NEW: Feature3(USD trace)
       setChain(caseSnapshot.chain);
       setEdges(caseSnapshot.edges || []);
       setTraceNodes(caseSnapshot.nodes || []);
@@ -350,14 +355,21 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
         setBothPhase(null);
         bothPhaseRef.current = null;
       }
+      // NEW: Feature3(USD trace) — min_usd only sent when set; blank leaves
+      // the trace ETH-only (unchanged behavior).
+      const minUsdNum = minUsd !== "" ? parseFloat(minUsd) : NaN;
       const res = await fetch("/api/trace", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address: addr, direction: effectiveDir, depth, min_eth: parseFloat(minEth) || 0.1, chain }),
+        body: JSON.stringify({
+          address: addr, direction: effectiveDir, depth,
+          min_eth: parseFloat(minEth) || 0.1, chain,
+          min_usd: Number.isFinite(minUsdNum) ? minUsdNum : undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error || "Server error"); return; }
-      onJobStart?.({ jobId: data.job_id, address: addr, chain, direction: dir, depth, minEth });
+      onJobStart?.({ jobId: data.job_id, address: addr, chain, direction: dir, depth, minEth, minUsd });
       setJobId(data.job_id);
       setStreaming(true);
     } catch (e) {
@@ -427,6 +439,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
       direction,
       depth,
       minEth: parseFloat(minEth) || 0.1,
+      minUsd: minUsd === "" ? "" : (parseFloat(minUsd) || ""), // NEW: Feature3(USD trace)
       chain,
       edges,
       nodes: traceNodes,
@@ -540,6 +553,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                 address: graphSeedRef.current || address.trim(),
                 direction, depth,
                 minEth: parseFloat(minEth) || 0.1,
+                minUsd: minUsd === "" ? "" : (parseFloat(minUsd) || ""), // NEW: Feature3(USD trace)
                 chain,
                 edges: newEdges,
                 nodes: newNodes.map(n => { const p = posMap.get(n.id); return { ...n, x: p?.[0], y: p?.[1] }; }),
@@ -587,6 +601,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                 address: graphSeedRef.current || address.trim(),
                 direction, depth,
                 minEth: parseFloat(minEth) || 0.1,
+                minUsd: minUsd === "" ? "" : (parseFloat(minUsd) || ""), // NEW: Feature3(USD trace)
                 chain,
                 edges: newEdges,
                 nodes: newNodes.map(n => { const p = posMap.get(n.id); return { ...n, x: p?.[0], y: p?.[1] }; }),
@@ -622,6 +637,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                 address: graphSeedRef.current || address.trim(),
                 direction, depth,
                 minEth: parseFloat(minEth) || 0.1,
+                minUsd: minUsd === "" ? "" : (parseFloat(minUsd) || ""), // NEW: Feature3(USD trace)
                 chain,
                 edges: newEdges,
                 nodes: newNodes.map(n => { const p = posMap.get(n.id); return { ...n, x: p?.[0], y: p?.[1] }; }),
@@ -828,6 +844,30 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
             value={minEth}
             onChange={(e) => setMinEth(e.target.value)}
             step="0.01" min="0"
+            style={{
+              width:        "100%",
+              background:   "var(--bg-input)",
+              border:       "1px solid var(--border-normal)",
+              color:        "var(--text-primary)",
+              fontFamily:   "var(--font-mono)",
+              fontSize:     "var(--text-xs)",
+              borderRadius: "2px",
+              padding:      "7px 10px",
+              outline:      "none",
+              boxSizing:    "border-box",
+            }}
+          />
+        </div>
+
+        {/* NEW: Feature3(USD trace) — optional USD threshold; blank = ETH-only (unchanged behavior) */}
+        <div>
+          <label style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", letterSpacing: "0.08em", display: "block", marginBottom: "5px" }}>MIN USD (optional)</label>
+          <input
+            type="number"
+            value={minUsd}
+            onChange={(e) => setMinUsd(e.target.value)}
+            step="1" min="0"
+            placeholder="e.g. 10000"
             style={{
               width:        "100%",
               background:   "var(--bg-input)",
