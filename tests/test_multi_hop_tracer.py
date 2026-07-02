@@ -252,3 +252,55 @@ class TestNativeEdgeWeight:
         tracer = self._bare_tracer()
         assert tracer._native_edge_weight(G, "0xa", "0xb") == 2.0
         assert tracer._native_edge_weight(G, "0xc", "0xd") == 0.0
+
+
+class TestBuildSummaryTotalEthTraced:
+    """Regression test for the total_eth_traced sibling of the
+    find_paths_to_exchanges cross-denomination aggregate-weight bug."""
+
+    def _bare_tracer(self):
+        return MultiHopTracer.__new__(MultiHopTracer)
+
+    def _minimal_hops_df(self):
+        return pd.DataFrame([
+            {"address": "0xa", "depth": 0, "expansion_halted": False,
+             "classification": "wallet", "spoof_tokens": []},
+            {"address": "0xb", "depth": 1, "expansion_halted": False,
+             "classification": "wallet", "spoof_tokens": []},
+        ])
+
+    def test_mixed_eth_and_token_edges_summed_natively(self):
+        import networkx as nx
+        G = nx.DiGraph()
+        # Same-pair collision: ETH + USDT merged into one edge slot,
+        # with a corrupted aggregate weight of 1000 + 500 = 1500.
+        G.add_edge("0xa", "0xb", weight=1500.0, token="ETH",
+                    transactions=[
+                        {"weight": 1000.0, "token": "ETH"},
+                        {"weight": 500.0, "token": "USDT"},
+                    ])
+        tracer = self._bare_tracer()
+        summary = tracer._build_summary("0xa", self._minimal_hops_df(), G, token_df=None)
+        assert summary["total_eth_traced"] == 1000.0
+
+    def test_token_only_edges_do_not_count_as_eth(self):
+        import networkx as nx
+        G = nx.DiGraph()
+        G.add_edge("0xa", "0xb", weight=500.0, token="USDT",
+                    transactions=[{"weight": 500.0, "token": "USDT"}])
+        tracer = self._bare_tracer()
+        summary = tracer._build_summary("0xa", self._minimal_hops_df(), G, token_df=None)
+        assert summary["total_eth_traced"] == 0.0
+
+    def test_eth_only_graph_unchanged_from_pre_fix_behavior(self):
+        # min_usd=None equivalent: every edge is ETH-only. Must match what
+        # G.size(weight="weight") would have returned before this fix.
+        import networkx as nx
+        G = nx.DiGraph()
+        G.add_edge("0xa", "0xb", weight=1.5, token="ETH",
+                    transactions=[{"weight": 1.5, "token": "ETH"}])
+        G.add_edge("0xb", "0xa", weight=0.5, token="ETH",
+                    transactions=[{"weight": 0.5, "token": "ETH"}])
+        tracer = self._bare_tracer()
+        summary = tracer._build_summary("0xa", self._minimal_hops_df(), G, token_df=None)
+        assert summary["total_eth_traced"] == G.size(weight="weight") == 2.0

@@ -1345,7 +1345,8 @@ class MultiHopTracer:
             "high_volume_halted":     int(
                 (hops_df["classification"] == "high_volume_infrastructure").sum()
             ),
-            "total_eth_traced":       G.size(weight="weight"),
+            "total_eth_traced":       sum(  # NEW: Feature3(USD trace)
+                self._native_edge_weight(G, u, v) for u, v in G.edges()),  # NEW: Feature3(USD trace)
             "token_symbols_seen":     list(token_summary_clean.keys()),
             "token_summary":          token_summary_clean,
             "token_summary_all":      token_summary,
