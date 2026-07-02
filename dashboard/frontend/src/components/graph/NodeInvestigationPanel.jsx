@@ -63,6 +63,14 @@ function fmtEth(v) {
        :             `${v.toFixed(4)} ETH`;
 }
 
+// NEW: Feature3(USD trace) — $ formatting alongside fmtEth
+function fmtUsd(v) {
+  if (!v && v !== 0) return "—";
+  return v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(2)}M`
+       : v >= 1_000     ? `$${(v / 1_000).toFixed(2)}K`
+       :                  `$${v.toFixed(2)}`;
+}
+
 function fmtDate(iso) {
   if (!iso) return null;
   const d = new Date(iso);
@@ -176,6 +184,16 @@ export default function NodeInvestigationPanel({
   const outflow  = outEdges.reduce((s, e) => s + (parseFloat(e.weight) || 0), 0);
   const balance  = inflow - outflow;
   const txCount  = inEdges.length + outEdges.length;
+
+  // NEW: Feature3(USD trace) — USD totals, only "available" when every edge
+  // in that direction carries a usd_value (otherwise fall back to ETH-only)
+  const usdValueOf = (e) =>
+    e.usd_value !== undefined && e.usd_value !== null && e.usd_value !== ""
+      ? parseFloat(e.usd_value) : null;
+  const inUsdAvailable  = inEdges.length > 0  && inEdges.every((e)  => usdValueOf(e) != null);
+  const outUsdAvailable = outEdges.length > 0 && outEdges.every((e) => usdValueOf(e) != null);
+  const inflowUsd  = inUsdAvailable  ? inEdges.reduce((s, e)  => s + usdValueOf(e), 0)  : null;
+  const outflowUsd = outUsdAvailable ? outEdges.reduce((s, e) => s + usdValueOf(e), 0) : null;
   const inDegree  = new Set(inEdges.map((e)  => e.from)).size;
   const outDegree = new Set(outEdges.map((e) => e.to)).size;
 
@@ -297,8 +315,10 @@ export default function NodeInvestigationPanel({
 
       {/* GRAPH ACTIVITY (client-side) */}
       <Section title="Graph Activity">
-        <Row label="Inflow"   value={fmtEth(inflow)} />
-        <Row label="Outflow"  value={fmtEth(outflow)} />
+        <Row label="Inflow"
+             value={inflowUsd != null ? `${fmtUsd(inflowUsd)} (${fmtEth(inflow)})` : fmtEth(inflow)} />
+        <Row label="Outflow"
+             value={outflowUsd != null ? `${fmtUsd(outflowUsd)} (${fmtEth(outflow)})` : fmtEth(outflow)} />
         <Row label="Balance"  value={`${balance >= 0 ? "+" : ""}${fmtEth(Math.abs(balance)).replace("ETH", "").trim()} ETH`} />
         <Row label="Tx count" value={txCount} />
         <Row label="In-degree"  value={`${inDegree} senders`} />
