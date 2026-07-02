@@ -502,6 +502,8 @@ def api_trace():
     depth = str(data.get("depth") or 2)
     min_eth = str(data.get("min_eth") or 0.1)
     chain = (data.get("chain") or "ethereum").strip()
+    min_usd_raw = data.get("min_usd")  # NEW: Feature3(USD trace)
+    min_usd = str(min_usd_raw) if min_usd_raw not in (None, "") else ""  # NEW: Feature3(USD trace)
     if not address:
         return jsonify({"error": "address required"}), 400
     if active_job_count() >= MAX_JOBS:
@@ -509,12 +511,13 @@ def api_trace():
 
     cmd = [
         sys.executable, str(PROJECT_DIR / "multi_hop_tracer.py"),
-        address, direction, depth, min_eth, chain,
+        address, direction, depth, min_eth, chain, min_usd,  # NEW: Feature3(USD trace)
     ]
     job_id = spawn_job(
         cmd,
         {"type": "trace", "address": address, "direction": direction,
-         "depth": depth, "min_eth": min_eth, "chain": chain},
+         "depth": depth, "min_eth": min_eth, "chain": chain,
+         "min_usd": min_usd},  # NEW: Feature3(USD trace)
     )
     return jsonify({"job_id": job_id})
 

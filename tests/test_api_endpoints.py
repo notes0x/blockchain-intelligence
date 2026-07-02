@@ -701,3 +701,44 @@ class TestNodeIntelligenceEndpoint:
         _patch_l2(monkeypatch, fetch_one=self._ADDR_ROW, fetch_all=[high_sig])
         data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
         assert "high_risk_signals" in data["risk_flags"]
+
+
+class TestTraceMinUsd:
+    """/api/trace — min_usd threading (Deliverable 2)."""
+
+    def _capture_cmd(self, monkeypatch):
+        captured = {}
+        def fake_spawn_job(cmd, meta):
+            captured["cmd"] = cmd
+            captured["meta"] = meta
+            return "job-456"
+        monkeypatch.setattr(app_module, "spawn_job", fake_spawn_job)
+        return captured
+
+    def test_min_usd_appended_when_provided(self, client, monkeypatch):
+        captured = self._capture_cmd(monkeypatch)
+        resp = client.post("/api/trace",
+                            json={"address": "0x1234567890123456789012345678901234567890",
+                                  "min_usd": 50})
+        assert resp.status_code == 200
+        assert captured["cmd"][-1] == "50"
+
+    def test_min_usd_empty_string_when_absent(self, client, monkeypatch):
+        captured = self._capture_cmd(monkeypatch)
+        resp = client.post("/api/trace",
+                            json={"address": "0x1234567890123456789012345678901234567890"})
+        assert resp.status_code == 200
+        assert captured["cmd"][-1] == ""
+
+    def test_cmd_arg_order_unchanged_ahead_of_min_usd(self, client, monkeypatch):
+        captured = self._capture_cmd(monkeypatch)
+        resp = client.post("/api/trace",
+                            json={"address": "0x1234567890123456789012345678901234567890",
+                                  "direction": "backward", "depth": 4, "min_eth": 0.5,
+                                  "chain": "arbitrum", "min_usd": 25})
+        assert resp.status_code == 200
+        cmd = captured["cmd"]
+        assert cmd[-6:] == [
+            "0x1234567890123456789012345678901234567890",
+            "backward", "4", "0.5", "arbitrum", "25",
+        ]
