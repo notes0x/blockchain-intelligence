@@ -48,6 +48,7 @@ from wallet_investigator import (
     BridgeDetector,
     ClusterAnalyzer,    # NEW: Feature4
     SanctionsChecker,   # NEW: Feature2
+    PriceOracle,        # NEW: Feature3(USD trace)
     KNOWN_LABELS,
     BRIDGE_CONTRACTS,
     CHAIN_CONFIG,
@@ -109,6 +110,87 @@ def _passes_token_usd_filter(value_norm, usd_value, min_token_usd, min_usd):  # 
     if usd_value is not None:  # NEW: Feature3(USD trace)
         return usd_value >= min_usd  # NEW: Feature3(USD trace)
     return value_norm >= min_token_usd  # NEW: Feature3(USD trace)
+
+
+def filter_eth_edges(df, min_eth, min_usd=None, price_fn=None):  # NEW: Feature3(USD trace)
+    """Given a normalised normal_txs or internal_txs DataFrame, return the
+    rows that should become graph edges under the ETH/USD threshold rules.
+    Always returns a frame with a `usd_value` column (None when min_usd is
+    unset or a price lookup failed). Does not apply the isError or
+    direction filters — callers apply those exactly as before. `price_fn`
+    receives a single `timeStamp` value and returns a float or None; only
+    called when min_usd is set."""  # NEW: Feature3(USD trace)
+    if df.empty:  # NEW: Feature3(USD trace)
+        out = df.copy()  # NEW: Feature3(USD trace)
+        out["usd_value"] = None  # NEW: Feature3(USD trace)
+        return out  # NEW: Feature3(USD trace)
+
+    if min_usd is None:  # NEW: Feature3(USD trace)
+        sig = df[df["value_eth"] >= min_eth].copy()  # NEW: Feature3(USD trace)
+        sig["usd_value"] = None  # NEW: Feature3(USD trace)
+        return sig  # NEW: Feature3(USD trace)
+
+    out = df.copy()  # NEW: Feature3(USD trace)
+
+    def _priced(ts):  # NEW: Feature3(USD trace)
+        try:  # NEW: Feature3(USD trace)
+            return price_fn(ts) if price_fn else None  # NEW: Feature3(USD trace)
+        except Exception:  # NEW: Feature3(USD trace)
+            return None  # NEW: Feature3(USD trace)
+
+    # NOTE: usd_value/mask are computed as plain Python lists (via
+    # itertuples), not pandas Series/.apply(). When a column mixes real
+    # None with float values, assigning through a Series coerces None to
+    # NaN (float64 upcast), and `usd_value is None` checks downstream
+    # would then silently misfire on NaN. Lists preserve true None.  # NEW: Feature3(USD trace)
+    records = list(out.itertuples())  # NEW: Feature3(USD trace)
+    usd_values = [  # NEW: Feature3(USD trace)
+        _usd_value_or_none(r.value_eth, _priced(r.timeStamp)) for r in records]  # NEW: Feature3(USD trace)
+    mask = [  # NEW: Feature3(USD trace)
+        _passes_usd_filter(r.value_eth, usd, min_eth, min_usd)  # NEW: Feature3(USD trace)
+        for r, usd in zip(records, usd_values)]  # NEW: Feature3(USD trace)
+    out["usd_value"] = usd_values  # NEW: Feature3(USD trace)
+    return out[mask]  # NEW: Feature3(USD trace)
+
+
+def filter_token_edges(df, min_usd, min_token_usd, stablecoins, price_fn=None):  # NEW: Feature3(USD trace)
+    """Given an already direction-filtered, legitimate (non-spoofed) ERC-20
+    transfers DataFrame, return the rows that should become graph edges
+    once USD filtering is active. Adds a `usd_value` column (stablecoins
+    treated as 1:1 USD; other tokens priced via `price_fn(contractAddress,
+    timeStamp)`, falling back to the existing min_token_usd heuristic when
+    a real price is unavailable). Callers only invoke this when min_usd is
+    not None."""  # NEW: Feature3(USD trace)
+    if df.empty:  # NEW: Feature3(USD trace)
+        out = df.copy()  # NEW: Feature3(USD trace)
+        out["usd_value"] = None  # NEW: Feature3(USD trace)
+        return out  # NEW: Feature3(USD trace)
+
+    out = df.copy()  # NEW: Feature3(USD trace)
+
+    def _priced(row):  # NEW: Feature3(USD trace)
+        sym = row.tokenSymbol  # NEW: Feature3(USD trace)
+        if isinstance(sym, str) and sym.lower() in stablecoins:  # NEW: Feature3(USD trace)
+            return None  # stablecoin path is handled directly by _token_usd_value  # NEW: Feature3(USD trace)
+        try:  # NEW: Feature3(USD trace)
+            return price_fn(getattr(row, "contractAddress", ""), row.timeStamp) if price_fn else None  # NEW: Feature3(USD trace)
+        except Exception:  # NEW: Feature3(USD trace)
+            return None  # NEW: Feature3(USD trace)
+
+    # NOTE: usd_value/mask are computed as plain Python lists (via
+    # itertuples), not pandas Series/.apply(). When a column mixes real
+    # None with float values, assigning through a Series coerces None to
+    # NaN (float64 upcast), and `usd_value is not None` checks downstream
+    # would then silently misfire on NaN. Lists preserve true None.  # NEW: Feature3(USD trace)
+    records = list(out.itertuples())  # NEW: Feature3(USD trace)
+    usd_values = [  # NEW: Feature3(USD trace)
+        _token_usd_value(r.tokenSymbol, r.value_norm, _priced(r), stablecoins)  # NEW: Feature3(USD trace)
+        for r in records]  # NEW: Feature3(USD trace)
+    mask = [  # NEW: Feature3(USD trace)
+        _passes_token_usd_filter(r.value_norm, usd, min_token_usd, min_usd)  # NEW: Feature3(USD trace)
+        for r, usd in zip(records, usd_values)]  # NEW: Feature3(USD trace)
+    out["usd_value"] = usd_values  # NEW: Feature3(USD trace)
+    return out[mask]  # NEW: Feature3(USD trace)
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -434,6 +516,41 @@ class MultiHopTracer:
         self.bridge_detector = BridgeDetector(source_chain=chain)
         self.cluster_analyzer = ClusterAnalyzer(self.enricher)  # NEW: Feature4
         self.sanctions_checker = SanctionsChecker()             # NEW: Feature2
+        self._price_oracle = None                               # NEW: Feature3(USD trace)
+
+    def _get_price_oracle(self):  # NEW: Feature3(USD trace)
+        """Lazily construct the historical PriceOracle. Returns None (and
+        never retries) if construction fails, so a broken oracle degrades
+        USD filtering to the ETH-only fallback instead of crashing the
+        trace."""  # NEW: Feature3(USD trace)
+        if self._price_oracle is None:  # NEW: Feature3(USD trace)
+            try:  # NEW: Feature3(USD trace)
+                self._price_oracle = PriceOracle()  # NEW: Feature3(USD trace)
+            except Exception as e:  # NEW: Feature3(USD trace)
+                print(f"  [!!] PriceOracle unavailable: {e} — USD filtering falls back to ETH-only")  # NEW: Feature3(USD trace)
+                self._price_oracle = False  # sentinel: tried and failed  # NEW: Feature3(USD trace)
+        return self._price_oracle or None  # NEW: Feature3(USD trace)
+
+    def _safe_eth_price(self, timestamp):  # NEW: Feature3(USD trace)
+        """Historical ETH price at `timestamp`, or None on any failure."""  # NEW: Feature3(USD trace)
+        oracle = self._get_price_oracle()  # NEW: Feature3(USD trace)
+        if oracle is None:  # NEW: Feature3(USD trace)
+            return None  # NEW: Feature3(USD trace)
+        try:  # NEW: Feature3(USD trace)
+            return oracle.get_eth_price(timestamp)  # NEW: Feature3(USD trace)
+        except Exception:  # NEW: Feature3(USD trace)
+            return None  # NEW: Feature3(USD trace)
+
+    def _safe_token_price(self, contract_address, timestamp):  # NEW: Feature3(USD trace)
+        """Historical token price at `timestamp`, or None on any failure
+        or when contract_address is empty."""  # NEW: Feature3(USD trace)
+        oracle = self._get_price_oracle()  # NEW: Feature3(USD trace)
+        if oracle is None or not contract_address:  # NEW: Feature3(USD trace)
+            return None  # NEW: Feature3(USD trace)
+        try:  # NEW: Feature3(USD trace)
+            return oracle.get_token_price(contract_address, timestamp)  # NEW: Feature3(USD trace)
+        except Exception:  # NEW: Feature3(USD trace)
+            return None  # NEW: Feature3(USD trace)
 
     # Maximum records fetched per transaction type per hop during BFS.
     # The seed (depth=0) is always unlimited — it's your investigation target.

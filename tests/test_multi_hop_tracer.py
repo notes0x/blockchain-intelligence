@@ -65,3 +65,130 @@ class TestPassesTokenUsdFilter:
     def test_usd_value_missing_falls_back_to_min_token_usd(self):
         assert _passes_token_usd_filter(150.0, None, min_token_usd=100.0, min_usd=50.0) is True
         assert _passes_token_usd_filter(50.0, None, min_token_usd=100.0, min_usd=50.0) is False
+
+
+import pandas as pd
+import pytest
+from multi_hop_tracer import (
+    filter_eth_edges,
+    filter_token_edges,
+    MultiHopTracer,
+)
+import multi_hop_tracer
+
+
+def _eth_df():
+    return pd.DataFrame([
+        {"hash": "0x1", "timeStamp": pd.Timestamp("2026-01-01", tz="UTC"),
+         "value_eth": 0.01, "from": "0xa", "to": "0xb", "direction": "out"},
+        {"hash": "0x2", "timeStamp": pd.Timestamp("2026-01-02", tz="UTC"),
+         "value_eth": 0.0001, "from": "0xa", "to": "0xc", "direction": "out"},
+    ])
+
+
+class TestFilterEthEdges:
+    def test_min_usd_none_uses_eth_threshold_only(self):
+        out = filter_eth_edges(_eth_df(), min_eth=0.001, min_usd=None)
+        assert list(out["hash"]) == ["0x1"]
+        assert out["usd_value"].isna().all()
+
+    def test_min_usd_set_uses_price_fn(self):
+        out = filter_eth_edges(_eth_df(), min_eth=0.001, min_usd=100.0,
+                                price_fn=lambda ts: 3000.0)
+        # 0.01 * 3000 = 30 USD (fails 100 threshold); 0.0001 * 3000 = 0.3 USD (fails)
+        assert list(out["hash"]) == []
+
+    def test_min_usd_set_price_fn_failure_falls_back_to_eth_rule(self):
+        def boom(ts):
+            raise RuntimeError("price API down")
+        out = filter_eth_edges(_eth_df(), min_eth=0.001, min_usd=100.0, price_fn=boom)
+        # price lookup fails for every row -> falls back to value_eth >= min_eth
+        assert list(out["hash"]) == ["0x1"]
+
+    def test_empty_df_returns_empty_with_usd_column(self):
+        out = filter_eth_edges(pd.DataFrame(), min_eth=0.001, min_usd=None)
+        assert out.empty
+        assert "usd_value" in out.columns
+
+
+def _token_df():
+    return pd.DataFrame([
+        {"hash": "0x1", "timeStamp": pd.Timestamp("2026-01-01", tz="UTC"),
+         "value_norm": 500.0, "tokenSymbol": "USDT", "contractAddress": "0xt1",
+         "from": "0xa", "to": "0xb", "direction": "out"},
+        {"hash": "0x2", "timeStamp": pd.Timestamp("2026-01-01", tz="UTC"),
+         "value_norm": 10.0, "tokenSymbol": "LINK", "contractAddress": "0xt2",
+         "from": "0xa", "to": "0xc", "direction": "out"},
+    ])
+
+
+class TestFilterTokenEdges:
+    def test_stablecoin_passes_on_face_value(self):
+        out = filter_token_edges(_token_df(), min_usd=100.0, min_token_usd=100.0,
+                                  stablecoins={"usdt"}, price_fn=lambda c, ts: None)
+        hashes = list(out["hash"])
+        assert "0x1" in hashes  # 500 USDT >= 100
+
+    def test_non_stablecoin_uses_price_fn(self):
+        out = filter_token_edges(_token_df(), min_usd=100.0, min_token_usd=100.0,
+                                  stablecoins={"usdt"}, price_fn=lambda c, ts: 20.0)
+        # LINK: 10 * 20 = 200 USD >= 100
+        hashes = list(out["hash"])
+        assert "0x2" in hashes
+
+    def test_non_stablecoin_no_price_falls_back_to_min_token_usd(self):
+        out = filter_token_edges(_token_df(), min_usd=100.0, min_token_usd=5.0,
+                                  stablecoins={"usdt"}, price_fn=lambda c, ts: None)
+        # LINK price unavailable -> falls back to value_norm(10) >= min_token_usd(5)
+        hashes = list(out["hash"])
+        assert "0x2" in hashes
+
+    def test_empty_df_returns_empty_with_usd_column(self):
+        out = filter_token_edges(pd.DataFrame(), min_usd=100.0, min_token_usd=100.0,
+                                  stablecoins=set())
+        assert out.empty
+        assert "usd_value" in out.columns
+
+
+class TestSafePriceAccess:
+    def _bare_tracer(self):
+        return MultiHopTracer.__new__(MultiHopTracer)
+
+    def test_safe_eth_price_returns_none_when_oracle_unavailable(self, monkeypatch):
+        tracer = self._bare_tracer()
+        tracer._price_oracle = None
+
+        def boom(*a, **kw):
+            raise RuntimeError("no network")
+        monkeypatch.setattr(multi_hop_tracer, "PriceOracle", boom)
+        assert tracer._safe_eth_price(pd.Timestamp("2026-01-01", tz="UTC")) is None
+
+    def test_safe_eth_price_uses_oracle_when_available(self, monkeypatch):
+        tracer = self._bare_tracer()
+        tracer._price_oracle = None
+
+        class FakeOracle:
+            def get_eth_price(self, ts):
+                return 3000.0
+        monkeypatch.setattr(multi_hop_tracer, "PriceOracle", lambda: FakeOracle())
+        assert tracer._safe_eth_price(pd.Timestamp("2026-01-01", tz="UTC")) == 3000.0
+
+    def test_safe_token_price_returns_none_without_contract_address(self, monkeypatch):
+        tracer = self._bare_tracer()
+        tracer._price_oracle = None
+
+        class FakeOracle:
+            def get_token_price(self, addr, ts):
+                return 20.0
+        monkeypatch.setattr(multi_hop_tracer, "PriceOracle", lambda: FakeOracle())
+        assert tracer._safe_token_price("", pd.Timestamp("2026-01-01", tz="UTC")) is None
+
+    def test_safe_token_price_uses_oracle_when_available(self, monkeypatch):
+        tracer = self._bare_tracer()
+        tracer._price_oracle = None
+
+        class FakeOracle:
+            def get_token_price(self, addr, ts):
+                return 20.0
+        monkeypatch.setattr(multi_hop_tracer, "PriceOracle", lambda: FakeOracle())
+        assert tracer._safe_token_price("0xtoken", pd.Timestamp("2026-01-01", tz="UTC")) == 20.0
