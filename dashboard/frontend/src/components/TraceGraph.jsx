@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as d3 from "d3";
 import { Rnd } from "react-rnd";
 import { EDGE_COLORS, edgeStroke, ensureArrowMarkers, markerUrlFor, isIncomingEdge } from "./graph/edgeMarkers.js";
@@ -17,6 +17,9 @@ import { riskBorderColor, riskBorderWidth } from "./graph/useVisualSettings.js";
 import { applyHighlight } from "./graph/useHighlightMode.js";
 import TimelinePanel from "./graph/TimelinePanel.jsx";
 import { buildTimelineData, applyTimeline, clearTimeline } from "./graph/useTimeline.js";
+// NEW: EntityClustering — frontend-only node grouping (entity label, fallback
+// category); no L2 DB dependency, works under L2_AVAILABLE=false.
+import { computeClusters, buildCollapsedGraph } from "./graph/entityClustering.js";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -408,6 +411,52 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   const hiddenCatsRef = useRef(hiddenCategories);
   const selRef = useRef(null); // D3 selections of the most recently built graph
 
+  // NEW: EntityClustering — group nodes sharing an entity label (fallback:
+  // node_type) into collapsible super-nodes. Purely a frontend view over
+  // `edges`/`nodes`; no L2 DB dependency (works under L2_AVAILABLE=false).
+  const clusters = useMemo(() => computeClusters(nodes, seedAddress), [nodes, seedAddress]);
+  const clustersKey = `trace_collapsed_clusters_${(seedAddress || "").toLowerCase()}`;
+  const [collapsedKeys, setCollapsedKeys] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem(clustersKey) || "[]")); }
+    catch { return new Set(); }
+  });
+  // Re-load persisted collapse state whenever the seed (i.e. the trace) changes.
+  useEffect(() => {
+    try { setCollapsedKeys(new Set(JSON.parse(localStorage.getItem(clustersKey) || "[]"))); }
+    catch { setCollapsedKeys(new Set()); }
+  }, [clustersKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    try { localStorage.setItem(clustersKey, JSON.stringify([...collapsedKeys])); } catch {}
+  }, [collapsedKeys, clustersKey]);
+
+  const nodeToClusterKey = useMemo(() => {
+    const m = new Map();
+    clusters.forEach((c, key) => c.members.forEach((id) => m.set(id, key)));
+    return m;
+  }, [clusters]);
+
+  // The effective (possibly collapsed) graph fed into buildGraph and every
+  // other consumer of `edges`/`nodes` in this component (highlight mode,
+  // timeline, minimap, PNG export all read off the live D3 selections that
+  // buildGraph produces from THIS pair, so they stay in sync automatically).
+  const { edges: cEdges, nodes: cNodes, superMeta } = useMemo(
+    () => buildCollapsedGraph(edges, nodes, clusters, collapsedKeys),
+    [edges, nodes, clusters, collapsedKeys]
+  );
+
+  function toggleCluster(key, collapse) {
+    setCollapsedKeys((prev) => {
+      const next = new Set(prev);
+      if (collapse) next.add(key); else next.delete(key);
+      return next;
+    });
+  }
+
+  const collapseAllActive = clusters.size > 0 && [...clusters.keys()].every((k) => collapsedKeys.has(k));
+  function toggleCollapseAll() {
+    setCollapsedKeys(collapseAllActive ? new Set() : new Set(clusters.keys()));
+  }
+
   const marksKey = `trace_marks_${(seedAddress || "").toLowerCase()}`;
 
   function loadMarks() {
@@ -594,10 +643,13 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   }
 
   function buildGraph(svgEl, width, height) {
-    if (!svgEl || !edges || edges.length === 0) return () => {};
+    // NEW: EntityClustering — cEdges/cNodes are `edges`/`nodes` after
+    // collapsing any currently-collapsed clusters into super-nodes; when
+    // nothing is collapsed they are referentially the same arrays.
+    if (!svgEl || !cEdges || cEdges.length === 0) return () => {};
     svgEl.__graphId = (svgEl.__graphId || 0) + 1;
 
-    console.log("[TraceGraph] buildGraph called with", { width, height, edgesCount: edges.length, nodesCount: nodes.length, seedAddress });
+    console.log("[TraceGraph] buildGraph called with", { width, height, edgesCount: cEdges.length, nodesCount: cNodes.length, seedAddress });
 
     // FIX 3: Normalize seed address to lowercase for consistent comparison
     // Addresses may be checksummed or mixed-case from different sources
@@ -605,15 +657,15 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     console.log(`[TraceGraph] Seed address normalized to: ${seed}`);
 
     // Fix 2: build address → node_type lookup from backend-supplied nodes array
-    const nodeTypeMap = new Map(nodes.map((n) => [n.id, n.node_type]));
+    const nodeTypeMap = new Map(cNodes.map((n) => [n.id, n.node_type]));
     // Build address → label lookup for wallet identification
-    const labelMap = new Map(nodes.map((n) => [n.id, n.label || ""]));
+    const labelMap = new Map(cNodes.map((n) => [n.id, n.label || ""]));
 
     // Build direction map: which side of the seed each node belongs to.
     // forward = outgoing (RIGHT), backward = incoming (LEFT)
     // Nodes appearing in both directions get "both" (stay near center).
     const nodeDirMap = new Map();
-    for (const e of edges) {
+    for (const e of cEdges) {
       const dir = e.traceDir || "forward";
       const src = e.from?.toLowerCase();
       const tgt = e.to?.toLowerCase();
@@ -630,7 +682,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     const nodeMap = new Map();
     const links = [];
 
-    for (const e of edges) {
+    for (const e of cEdges) {
       // Backend now properly filters edges by direction, so only forward-relevant
       // edges (outflows) are included for forward traces, and backward-relevant
       // edges (inflows) for backward traces.
@@ -645,7 +697,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       links.push({ source: e.from, target: e.to, weight: w,
                    tx_hash: e.tx_hash || "", block_time: e.block_time || "",
                    traceDir: e.traceDir || "forward",
-                   token: e.token || "ETH", usd_value: usd });  // NEW: Feature3(USD trace)
+                   token: e.token || "ETH", usd_value: usd,
+                   // NEW: EntityClustering — surface aggregation info so hover
+                   // tooltips can show it was rolled up from multiple wallets.
+                   _aggregated: !!e._aggregated, tx_count: e.tx_count });  // NEW: Feature3(USD trace)
     }
 
     // Fan ALL edges between the same node pair (regardless of direction) into
@@ -674,6 +729,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     });
 
     const graphNodes = Array.from(nodeMap.values());
+    // NEW: EntityClustering — tag collapsed super-nodes so click/dblclick/menu
+    // handlers can special-case them (they aren't real on-chain addresses).
+    graphNodes.forEach((n) => {
+      const meta = superMeta.get(n.id);
+      if (meta) { n._cluster = true; n._clusterKey = meta._clusterKey; n._memberCount = meta._memberCount; }
+    });
     const maxEth = Math.max(...graphNodes.map((n) => n.totalEth), 1);
     const rScale = d3.scaleSqrt().domain([0, maxEth]).range([6, 28]);
 
@@ -886,7 +947,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       const amount = d.usd_value != null
         ? `${d.weight} ${d.token || "ETH"} (${formatUsdAmount(d.usd_value)})`
         : `${d.weight} ${d.token || "ETH"}`;
-      return `${amount}${tx}`;
+      // NEW: EntityClustering — aggregated edges summarize N underlying tx instead
+      const agg = d._aggregated ? `\n(aggregated — ${d.tx_count || 1} tx)` : "";
+      return `${amount}${tx}${agg}`;
     });
 
     // NEW: EdgeInvestigationPanel — one hover-only summary label per unordered pair
@@ -961,6 +1024,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .on("click", (event, d) => {
         event.stopPropagation();
         const [a, b] = d._pairKey.split("|");
+        // NEW: EntityClustering — a collapsed super-node isn't a real address;
+        // the edge panel queries the backend by from/to address, so skip it
+        // for any pair touching one (the hover summary label already shows
+        // the aggregated amount/tx-count for this pair).
+        if (a.startsWith("cluster:") || b.startsWith("cluster:")) return;
         setEdgePanelData({ from: a, to: b });
         setNodePanelAddress(null);   // close node panel when edge panel opens
       });
@@ -1043,10 +1111,20 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       // taxonomy (sanctioned keeps its prominent orange width-3 emphasis)
       .attr("stroke", (d) => riskBorderColor(nodeTypeMap.get(d.id)))
       .attr("stroke-width", (d) => riskBorderWidth(nodeTypeMap.get(d.id)))
-      .style("cursor", "pointer")
-      .on("click", (_, d) => onNodeClick?.(d.id))
-      // NEW: Phase D — reveal the inline "+" expander on node hover
-      .on("mouseenter.exp", (_, d) => showExpander({ id: d.id, x: d.x, y: d.y, r: rScale(d.totalEth) }))
+      // NEW: EntityClustering — dashed ring cues "this is a collapsed group"
+      .attr("stroke-dasharray", (d) => (d._cluster ? "3 2" : null))
+      .style("cursor", (d) => (d._cluster ? "zoom-in" : "pointer"))
+      // NEW: EntityClustering — a super-node isn't a real address, so a plain
+      // click shouldn't route to "investigate"; double-click expands it instead.
+      .on("click", (_, d) => { if (d._cluster) return; onNodeClick?.(d.id); })
+      .on("dblclick", (event, d) => {
+        if (!d._cluster) return;
+        event.stopPropagation();
+        toggleCluster(d._clusterKey, false);
+      })
+      // NEW: Phase D — reveal the inline "+" expander on node hover (not
+      // applicable to a synthetic super-node — it has no real address to trace)
+      .on("mouseenter.exp", (_, d) => { if (!d._cluster) showExpander({ id: d.id, x: d.x, y: d.y, r: rScale(d.totalEth) }); })
       .on("mouseleave.exp", scheduleHideExpander)
       // ENHANCEMENT 1: right-click context menu
       .on("contextmenu", (event, d) => {
@@ -1148,6 +1226,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
     // ENHANCEMENT 3: full address, entity label, and category in the tooltip
     node.append("title").text((d) => {
+      // NEW: EntityClustering — a collapsed super-node has no real address;
+      // show the member count and a hint to expand instead.
+      if (d._cluster) {
+        const cat = (nodeTypeMap.get(d.id) || "unknown").toUpperCase();
+        return `${labelMap.get(d.id)}\n${d._memberCount} wallets collapsed — ${cat}\n${d.totalEth.toFixed(4)} ETH flow\nDouble-click to expand`;
+      }
       const known = labelMap.get(d.id);
       const cat = (nodeTypeMap.get(d.id) || "unknown").toUpperCase();
       const mark = marks[d.id] ? `\n[${marks[d.id].toUpperCase()}]` : "";
@@ -1378,7 +1462,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
 
   // Draw on the normal SVG
   useEffect(() => {
-    console.log("[TraceGraph] Normal view useEffect triggered", { edgesCount: edges?.length, expanded, clientWidth: svgRef.current?.clientWidth });
+    console.log("[TraceGraph] Normal view useEffect triggered", { edgesCount: cEdges?.length, expanded, clientWidth: svgRef.current?.clientWidth });
     if (expanded) return; // expanded view has its own effect
 
     // FIX 1: Always destroy previous instance first — even when edges is empty
@@ -1390,7 +1474,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     }
 
     // Only build new graph if we have data
-    if (!edges || edges.length === 0) return;
+    if (!cEdges || cEdges.length === 0) return;
 
     const width = svgRef.current?.clientWidth || 800;
     console.log("[TraceGraph] Building normal graph with width", width);
@@ -1404,7 +1488,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         }
       }
     };
-  }, [edges, seedAddress, expanded, direction]);
+    // NEW: EntityClustering — cEdges/cNodes change whenever a cluster is
+    // collapsed/expanded, so the graph rebuilds to reflect it.
+  }, [cEdges, cNodes, seedAddress, expanded, direction]);
 
   // Draw on the expanded SVG (runs when overlay mounts)
   useEffect(() => {
@@ -1418,7 +1504,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     }
 
     // Only build new graph if we have data
-    if (!edges || edges.length === 0) return;
+    if (!cEdges || cEdges.length === 0) return;
 
     // svgExpandRef.current is populated after the overlay renders
     let cleanup = null;
@@ -1437,7 +1523,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         }
       }
     };
-  }, [edges, seedAddress, expanded, direction]);
+  }, [cEdges, cNodes, seedAddress, expanded, direction]);
 
   // Prevent body scroll while overlay is open
   useEffect(() => {
@@ -1483,6 +1569,14 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   const MENU_W = 232, MENU_H = 298;
   const menuX = contextMenu.x + MENU_W > window.innerWidth  ? contextMenu.x - MENU_W : contextMenu.x;
   const menuY = contextMenu.y + MENU_H > window.innerHeight ? contextMenu.y - MENU_H : contextMenu.y;
+
+  // NEW: EntityClustering — does the right-clicked node need the cluster-aware
+  // menu? Either it IS a collapsed super-node, or it's a real address that
+  // belongs to a clusterable (>=2 member) group which isn't collapsed yet.
+  const menuIsClusterNode = (contextMenu.nodeId || "").startsWith("cluster:");
+  const menuClusterMeta = menuIsClusterNode ? superMeta.get(contextMenu.nodeId) : null;
+  const menuClusterKeyForNode = !menuIsClusterNode ? nodeToClusterKey.get(contextMenu.nodeId) : null;
+  const menuClusterForNode = menuClusterKeyForNode ? clusters.get(menuClusterKeyForNode) : null;
 
   const menuItemStyle = {
     display:       "flex",
@@ -1536,93 +1630,114 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         borderBottom: "1px solid var(--border-dim, #1E2433)",
         background:   "rgba(255,255,255,0.03)",
       }}>
-        {contextMenu.nodeId ? `${contextMenu.nodeId.slice(0, 6)}...${contextMenu.nodeId.slice(-4)}` : ""}
-        {contextMenu.nodeLabel && (
+        {/* NEW: EntityClustering — a super-node has no address; show its label instead */}
+        {menuIsClusterNode
+          ? (menuClusterMeta?.label || "Collapsed group")
+          : (contextMenu.nodeId ? `${contextMenu.nodeId.slice(0, 6)}...${contextMenu.nodeId.slice(-4)}` : "")}
+        {contextMenu.nodeLabel && !menuIsClusterNode && (
           <span style={{ display: "block", color: "#F59E0B", fontSize: "10px", marginTop: "2px" }}>
             {contextMenu.nodeLabel}
           </span>
         )}
       </div>
-      <MenuItem onClick={() => { onNodeClick?.(contextMenu.nodeId); closeMenu(); }}>
-        🔍 Investigate address
-      </MenuItem>
-      {/* NEW: NodeInvestigationPanel — quick intelligence inspection */}
-      <MenuItem onClick={() => {
-        setNodePanelAddress(contextMenu.nodeId);
-        setEdgePanelData(null);   // close edge panel when node panel opens
-        closeMenu();
-      }}>
-        🧠 View intelligence
-      </MenuItem>
-      <MenuItem onClick={() => { onTrace?.(contextMenu.nodeId, "forward"); closeMenu(); }}>
-        → Trace forward from here
-      </MenuItem>
-      <MenuItem onClick={() => { onTrace?.(contextMenu.nodeId, "backward"); closeMenu(); }}>
-        ← Trace backward from here
-      </MenuItem>
-      <MenuItem onClick={async () => {
-        const text = contextMenu.nodeId || "";
-        let success = false;
-        // Primary: Clipboard API (requires HTTPS or localhost)
-        try {
-          await navigator.clipboard.writeText(text);
-          success = true;
-        } catch {}
-        // Fallback: textarea execCommand (works on HTTP local network)
-        if (!success) {
-          try {
-            const el = document.createElement("textarea");
-            el.value = text;
-            el.style.position = "fixed";
-            el.style.opacity  = "0";
-            document.body.appendChild(el);
-            el.select();
-            document.execCommand("copy");
-            document.body.removeChild(el);
-            success = true;
-          } catch {}
-        }
-        if (success) {
-          setCopiedMenu(true);
-          setTimeout(closeMenu, 800);
-        } else {
-          // Last resort: prompt so the user can copy manually
-          window.prompt("Copy address (Ctrl+C / Cmd+C):", text);
-          closeMenu();
-        }
-      }}>
-        {copiedMenu ? "✓ Copied" : "📋 Copy address"}
-      </MenuItem>
-      {/* NEW: Watch / Unwatch */}
-      <MenuItem onClick={toggleWatchMenu} disabled={menuWatchLoad}>
-        {menuWatchLoad
-          ? "👁 …"
-          : menuWatched
-            ? "👁 Unwatch address"
-            : "👁 Watch address"}
-      </MenuItem>
+      {/* NEW: EntityClustering — a collapsed super-node gets a short, dedicated
+          menu (it isn't a real address, so the normal address-oriented actions
+          don't apply). */}
+      {menuIsClusterNode ? (
+        <MenuItem onClick={() => { toggleCluster(menuClusterMeta._clusterKey, false); closeMenu(); }}>
+          ⊞ Expand group ({menuClusterMeta?._memberCount} wallets)
+        </MenuItem>
+      ) : (
+        <>
+          <MenuItem onClick={() => { onNodeClick?.(contextMenu.nodeId); closeMenu(); }}>
+            🔍 Investigate address
+          </MenuItem>
+          {/* NEW: NodeInvestigationPanel — quick intelligence inspection */}
+          <MenuItem onClick={() => {
+            setNodePanelAddress(contextMenu.nodeId);
+            setEdgePanelData(null);   // close edge panel when node panel opens
+            closeMenu();
+          }}>
+            🧠 View intelligence
+          </MenuItem>
+          <MenuItem onClick={() => { onTrace?.(contextMenu.nodeId, "forward"); closeMenu(); }}>
+            → Trace forward from here
+          </MenuItem>
+          <MenuItem onClick={() => { onTrace?.(contextMenu.nodeId, "backward"); closeMenu(); }}>
+            ← Trace backward from here
+          </MenuItem>
+          <MenuItem onClick={async () => {
+            const text = contextMenu.nodeId || "";
+            let success = false;
+            // Primary: Clipboard API (requires HTTPS or localhost)
+            try {
+              await navigator.clipboard.writeText(text);
+              success = true;
+            } catch {}
+            // Fallback: textarea execCommand (works on HTTP local network)
+            if (!success) {
+              try {
+                const el = document.createElement("textarea");
+                el.value = text;
+                el.style.position = "fixed";
+                el.style.opacity  = "0";
+                document.body.appendChild(el);
+                el.select();
+                document.execCommand("copy");
+                document.body.removeChild(el);
+                success = true;
+              } catch {}
+            }
+            if (success) {
+              setCopiedMenu(true);
+              setTimeout(closeMenu, 800);
+            } else {
+              // Last resort: prompt so the user can copy manually
+              window.prompt("Copy address (Ctrl+C / Cmd+C):", text);
+              closeMenu();
+            }
+          }}>
+            {copiedMenu ? "✓ Copied" : "📋 Copy address"}
+          </MenuItem>
+          {/* NEW: Watch / Unwatch */}
+          <MenuItem onClick={toggleWatchMenu} disabled={menuWatchLoad}>
+            {menuWatchLoad
+              ? "👁 …"
+              : menuWatched
+                ? "👁 Unwatch address"
+                : "👁 Watch address"}
+          </MenuItem>
 
-      {/* NEW: DB Label (persists across the platform) */}
-      <MenuItem onClick={openLabelModal}>
-        🏷 Label address
-      </MenuItem>
+          {/* NEW: DB Label (persists across the platform) */}
+          <MenuItem onClick={openLabelModal}>
+            🏷 Label address
+          </MenuItem>
 
-      {/* Divider */}
-      <div style={{ height: "1px", background: "var(--border-dim, #1E2433)", margin: "3px 0" }} />
+          {/* Divider */}
+          <div style={{ height: "1px", background: "var(--border-dim, #1E2433)", margin: "3px 0" }} />
 
-      <MenuItem onClick={() => { addLabelAtMenu(); closeMenu(); }}>
-        🖊 Add canvas note
-      </MenuItem>
-      <MenuItem onClick={() => { markNode(contextMenu.nodeId, "suspicious"); closeMenu(); }}>
-        ⚠️ Mark suspicious
-      </MenuItem>
-      <MenuItem onClick={() => { markNode(contextMenu.nodeId, "verified"); closeMenu(); }}>
-        ✓ Mark verified
-      </MenuItem>
-      <MenuItem onClick={() => { togglePin(contextMenu.nodeId); closeMenu(); }}>
-        {graphApiRef.current?.nodes?.find((n) => n.id === contextMenu.nodeId)?._pinned
-          ? "🔓 Unpin node" : "🔒 Pin node"}
-      </MenuItem>
+          <MenuItem onClick={() => { addLabelAtMenu(); closeMenu(); }}>
+            🖊 Add canvas note
+          </MenuItem>
+          <MenuItem onClick={() => { markNode(contextMenu.nodeId, "suspicious"); closeMenu(); }}>
+            ⚠️ Mark suspicious
+          </MenuItem>
+          <MenuItem onClick={() => { markNode(contextMenu.nodeId, "verified"); closeMenu(); }}>
+            ✓ Mark verified
+          </MenuItem>
+          <MenuItem onClick={() => { togglePin(contextMenu.nodeId); closeMenu(); }}>
+            {graphApiRef.current?.nodes?.find((n) => n.id === contextMenu.nodeId)?._pinned
+              ? "🔓 Unpin node" : "🔒 Pin node"}
+          </MenuItem>
+          {/* NEW: EntityClustering — offered only when this node belongs to a
+              clusterable (>=2 member), not-yet-collapsed group. */}
+          {menuClusterForNode && (
+            <MenuItem onClick={() => { toggleCluster(menuClusterForNode.key, true); closeMenu(); }}>
+              ⊟ Collapse {menuClusterForNode.label} group ({menuClusterForNode.members.length})
+            </MenuItem>
+          )}
+        </>
+      )}
     </div>
   );
 
@@ -1656,7 +1771,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   // Re-created each render (captures latest mode/edges/watchlist) and stored in
   // a ref so buildGraph can re-apply after a rebuild without a dep cycle.
   const runHighlight = () => {
-    applyHighlight(highlightMode, selRef.current, edges, watchlistAddrs);
+    // NEW: EntityClustering — use the effective (possibly collapsed) edges so
+    // highlight matching lines up with the node ids actually rendered.
+    applyHighlight(highlightMode, selRef.current, cEdges, watchlistAddrs);
   };
   highlightApplierRef.current = runHighlight;
 
@@ -1680,8 +1797,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   // D5: apply highlight whenever the mode, watchlist, or graph edges change.
   useEffect(() => {
     if (!selRef.current) return;
-    applyHighlight(highlightMode, selRef.current, edges, watchlistAddrs);
-  }, [highlightMode, watchlistAddrs, edges]);
+    applyHighlight(highlightMode, selRef.current, cEdges, watchlistAddrs);
+  }, [highlightMode, watchlistAddrs, cEdges]);
 
   // D7: mode change handler — clears cached watchlist on reset.
   const handleHighlight = (mode) => {
@@ -1695,11 +1812,13 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   // ── NEW: Phase 7 — investigation timeline ─────────────────────────
   // timelineData is a pure derivation of the current edges — recomputed on
   // every render so a new trace adapts the panel automatically (cheap, sync).
-  const timelineData = buildTimelineData(edges);
+  // NEW: EntityClustering — derived from cEdges so the timeline's node
+  // visibility set matches whatever is actually rendered (collapsed or not).
+  const timelineData = buildTimelineData(cEdges);
 
   const handleTimeChange = (ms) => {
     // Direct D3 mutation — no React state update, no re-render
-    applyTimeline(ms, selRef.current, edges);
+    applyTimeline(ms, selRef.current, cEdges);
   };
 
   const handleTimelineClose = () => {
@@ -1722,7 +1841,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   // TimelinePanel pushes the exact position on its next tick.
   timelineApplierRef.current = () => {
     if (timelineActive) {
-      applyTimeline(timelineData?.maxTime || 0, selRef.current, edges);
+      applyTimeline(timelineData?.maxTime || 0, selRef.current, cEdges);
     }
   };
 
@@ -1789,6 +1908,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               onAddLabel={addNoteLabel}
               highlightMode={highlightMode} onHighlight={handleHighlight}
               timelineActive={timelineActive} onToggleTimeline={handleToggleTimeline}
+              collapseAllActive={collapseAllActive} onToggleCollapseAll={toggleCollapseAll} hasClusters={clusters.size > 0}
             />
             <Minimap
               key={`mini-x-${graphNonce}`}
@@ -1886,6 +2006,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             onAddLabel={addNoteLabel}
             highlightMode={highlightMode} onHighlight={handleHighlight}
             timelineActive={timelineActive} onToggleTimeline={handleToggleTimeline}
+            collapseAllActive={collapseAllActive} onToggleCollapseAll={toggleCollapseAll} hasClusters={clusters.size > 0}
           />
           <Minimap
             key={`mini-n-${graphNonce}`}
