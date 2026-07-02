@@ -1807,14 +1807,16 @@ class MempoolWatcher:  # NEW: MempoolWatcher
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("Usage: python multi_hop_tracer.py <address> [forward|backward] [depth] [min_eth] [chain]")
+        print("Usage: python multi_hop_tracer.py <address> [forward|backward] [depth] [min_eth] [chain] [min_usd]")
         sys.exit(1)
 
-    target    = sys.argv[1]
-    direction = sys.argv[2] if len(sys.argv) > 2 else "forward"
-    max_depth = int(sys.argv[3])   if len(sys.argv) > 3 else 3
-    min_eth   = float(sys.argv[4]) if len(sys.argv) > 4 else 0.001
-    chain     = sys.argv[5]        if len(sys.argv) > 5 else "ethereum"
+    target      = sys.argv[1]
+    direction   = sys.argv[2] if len(sys.argv) > 2 else "forward"
+    max_depth   = int(sys.argv[3])   if len(sys.argv) > 3 else 3
+    min_eth     = float(sys.argv[4]) if len(sys.argv) > 4 else 0.001
+    chain       = sys.argv[5]        if len(sys.argv) > 5 else "ethereum"
+    min_usd_arg = sys.argv[6]        if len(sys.argv) > 6 else ""  # NEW: Feature3(USD trace)
+    min_usd     = float(min_usd_arg) if min_usd_arg not in ("", "None") else None  # NEW: Feature3(USD trace)
 
     tracer = MultiHopTracer(chain=chain)
     result = tracer.trace(
@@ -1823,6 +1825,7 @@ if __name__ == "__main__":
         direction=direction,
         min_eth=min_eth,
         max_nodes=100,
+        min_usd=min_usd,  # NEW: Feature3(USD trace)
     )
     tracer.print_trace(result)
 
@@ -1847,6 +1850,8 @@ if __name__ == "__main__":
                     "block_time":    tx.get("block_time", ""),
                     "internal":      tx.get("internal", False),
                     "tx_count_pair": total,
+                    "token":         tx.get("token", "ETH"),        # NEW: Feature3(USD trace)
+                    "usd_value":     tx.get("usd_value"),           # NEW: Feature3(USD trace)
                 })
         else:
             # Fallback for edges without transaction list
@@ -1858,6 +1863,8 @@ if __name__ == "__main__":
                 "block_time":    "",
                 "internal":      d.get("internal", False),
                 "tx_count_pair": 1,
+                "token":         d.get("token", "ETH"),             # NEW: Feature3(USD trace)
+                "usd_value":     d.get("usd_value"),                # NEW: Feature3(USD trace)
             })
 
     if edge_rows:
