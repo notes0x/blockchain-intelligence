@@ -1862,6 +1862,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         <NodeInvestigationPanel
           address={nodePanelAddress}
           edges={edges}
+          nodes={nodes}
           seedAddress={seedAddress}
           onClose={() => setNodePanelAddress(null)}
           onInvestigate={onInvestigate || onNodeClick}

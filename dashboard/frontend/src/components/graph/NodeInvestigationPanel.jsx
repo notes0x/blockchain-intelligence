@@ -1,4 +1,7 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo, Fragment } from "react";
+// NEW: ExposureEngine — direct/indirect % exposure to illicit categories,
+// computed over the currently loaded trace graph (pure module, no DOM/D3).
+import { computeNodeExposure, formatExposurePct, formatExposureAmount } from "./exposureEngine.js";
 
 /**
  * NodeInvestigationPanel
@@ -131,8 +134,54 @@ function CopyAddr({ value }) {
   );
 }
 
+// NEW: ExposureEngine — row labels for the exposure grid (aggregate first).
+const EXPOSURE_ROWS = [
+  { key: "aggregate", label: "Any illicit" },
+  { key: "sanctioned", label: "Sanctioned" },
+  { key: "mixer", label: "Mixer" },
+  { key: "high_risk", label: "High risk" },
+];
+
+// One "pct (amount)" cell — amber when non-zero, muted "0%" otherwise. Never
+// renders NaN/$NaN: formatExposurePct/formatExposureAmount always fall back
+// to "0%" / "—" for non-finite or zero input.
+function ExposureCell({ block }) {
+  const pct = block?.pct ?? 0;
+  const amount = block?.amount ?? 0;
+  return (
+    <span style={{ color: pct > 0 ? "#F59E0B" : "var(--text-secondary)" }}>
+      {formatExposurePct(pct)}
+      {pct > 0 && <span style={{ color: "var(--text-secondary)" }}> ({amount})</span>}
+    </span>
+  );
+}
+
+function ExposureDirectionTable({ label, data, valueMode }) {
+  return (
+    <div style={{ marginBottom: 10 }}>
+      <div style={{ fontSize: 9, color: "var(--text-secondary)", fontWeight: 700,
+                    letterSpacing: "0.08em", marginBottom: 5, textTransform: "uppercase" }}>
+        {label}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1fr 1fr",
+                    columnGap: 8, rowGap: 4, fontSize: 11 }}>
+        <span />
+        <span style={{ color: "var(--text-secondary)", fontSize: 9, letterSpacing: "0.04em" }}>DIRECT</span>
+        <span style={{ color: "var(--text-secondary)", fontSize: 9, letterSpacing: "0.04em" }}>INDIRECT</span>
+        {EXPOSURE_ROWS.map(({ key, label: rowLabel }) => (
+          <Fragment key={key}>
+            <span style={{ color: "var(--text-secondary)" }}>{rowLabel}</span>
+            <ExposureCell block={{ ...data.direct[key], amount: formatExposureAmount(data.direct[key].amount, valueMode) }} />
+            <ExposureCell block={{ ...data.indirect[key], amount: formatExposureAmount(data.indirect[key].amount, valueMode) }} />
+          </Fragment>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function NodeInvestigationPanel({
-  address, edges = [], seedAddress, onClose, onInvestigate, onTrace,
+  address, edges = [], nodes = [], seedAddress, onClose, onInvestigate, onTrace,
 }) {
   const [data, setData]       = useState(null);
   const [loading, setLoading] = useState(true);
@@ -201,6 +250,14 @@ export default function NodeInvestigationPanel({
     .map((e) => e.block_time).filter(Boolean).sort();
   const firstSeen = allTimes[0] || null;
   const lastSeen  = allTimes[allTimes.length - 1] || null;
+
+  // NEW: ExposureEngine — direct/indirect % exposure to illicit categories,
+  // computed over the currently loaded trace graph. Recomputed only when the
+  // inspected address or the graph's edges/nodes actually change.
+  const exposure = useMemo(
+    () => computeNodeExposure(edges, nodes, address),
+    [edges, nodes, address]
+  );
 
   // ── Derived display values (fall back to client metrics when no DB) ─
   const category   = data?.category || "unknown";
@@ -311,6 +368,15 @@ export default function NodeInvestigationPanel({
             );
           })}
         </div>
+      </Section>
+
+      {/* NEW: ExposureEngine — direct/indirect % exposure to illicit
+          categories, computed client-side over the currently loaded trace
+          graph. Scope is intentionally named "within this trace" — this is
+          not a global/whole-chain exposure figure. */}
+      <Section title="Exposure (within this trace)">
+        <ExposureDirectionTable label="Outbound" data={exposure.outbound} valueMode={exposure.valueMode} />
+        <ExposureDirectionTable label="Inbound" data={exposure.inbound} valueMode={exposure.valueMode} />
       </Section>
 
       {/* GRAPH ACTIVITY (client-side) */}
