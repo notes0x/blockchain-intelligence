@@ -1152,6 +1152,31 @@ class MultiHopTracer:
 
     # ── PATH FINDER ──────────────────────────────────────────────
 
+    def _native_edge_weight(self, G, u, v):  # NEW: Feature3(USD trace)
+        """Native-token (ETH) portion of an edge's weight, ignoring any
+        token/stablecoin transfers that share the same (u, v) pair. G is a
+        simple DiGraph (one edge slot per pair); when min_usd is set, an
+        ETH transfer and a token transfer between the same pair merge into
+        one edge, and the edge's aggregate `weight`/`token` attributes no
+        longer represent a single denomination. This sums only the
+        transactions actually denominated in the native token, so aggregate
+        consumers (find_paths_to_exchanges) aren't corrupted by mixed
+        transfers. When min_usd is None (the default), every edge is
+        ETH-only and this is exactly equivalent to reading `weight`
+        directly — no behavior change from before this feature."""  # NEW: Feature3(USD trace)
+        edge = G.edges.get((u, v))  # NEW: Feature3(USD trace)
+        if not edge:  # NEW: Feature3(USD trace)
+            return 0.0  # NEW: Feature3(USD trace)
+        transactions = edge.get("transactions")  # NEW: Feature3(USD trace)
+        if transactions:  # NEW: Feature3(USD trace)
+            return sum(  # NEW: Feature3(USD trace)
+                tx.get("weight", 0.0) for tx in transactions  # NEW: Feature3(USD trace)
+                if tx.get("token", "ETH") == "ETH"  # NEW: Feature3(USD trace)
+            )  # NEW: Feature3(USD trace)
+        if edge.get("token", "ETH") == "ETH":  # NEW: Feature3(USD trace)
+            return edge.get("weight", 0.0)  # NEW: Feature3(USD trace)
+        return 0.0  # NEW: Feature3(USD trace)
+
     def find_paths_to_exchanges(self, G, seed, cutoff=6):
         exchange_nodes = [n for n in G.nodes() if G.nodes[n].get("is_cex")]
         all_paths      = []
@@ -1160,7 +1185,7 @@ class MultiHopTracer:
             try:
                 for path in nx.all_simple_paths(G, seed.lower(), exchange, cutoff=cutoff):
                     total_eth = sum(
-                        G.edges.get((path[i], path[i+1]), {}).get("weight", 0.0)
+                        self._native_edge_weight(G, path[i], path[i+1])  # NEW: Feature3(USD trace)
                         for i in range(len(path) - 1)
                     )
                     all_paths.append({

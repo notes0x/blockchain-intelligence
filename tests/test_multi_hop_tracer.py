@@ -192,3 +192,63 @@ class TestSafePriceAccess:
                 return 20.0
         monkeypatch.setattr(multi_hop_tracer, "PriceOracle", lambda: FakeOracle())
         assert tracer._safe_token_price("0xtoken", pd.Timestamp("2026-01-01", tz="UTC")) == 20.0
+
+
+class TestNativeEdgeWeight:
+    """Regression tests for the find_paths_to_exchanges cross-denomination
+    aggregate-weight bug found during final review: when min_usd merges an
+    ETH edge and a token edge into the same (from, to) pair, aggregate
+    consumers must not read the corrupted mixed-denomination `weight`."""
+
+    def _bare_tracer(self):
+        return MultiHopTracer.__new__(MultiHopTracer)
+
+    def test_eth_only_edge_returns_weight_unchanged(self):
+        # No collision, min_usd=None equivalent — must match pre-fix behavior exactly.
+        import networkx as nx
+        G = nx.DiGraph()
+        G.add_edge("0xa", "0xb", weight=1.5, token="ETH",
+                    transactions=[{"weight": 1.5, "token": "ETH"}])
+        tracer = self._bare_tracer()
+        assert tracer._native_edge_weight(G, "0xa", "0xb") == 1.5
+
+    def test_token_only_edge_returns_zero(self):
+        # A token-only edge must NOT contribute its raw value as if it were ETH.
+        import networkx as nx
+        G = nx.DiGraph()
+        G.add_edge("0xa", "0xb", weight=500.0, token="USDT",
+                    transactions=[{"weight": 500.0, "token": "USDT"}])
+        tracer = self._bare_tracer()
+        assert tracer._native_edge_weight(G, "0xa", "0xb") == 0.0
+
+    def test_mixed_eth_and_token_edge_sums_only_eth_portion(self):
+        # The collision case: ETH + token merged into one edge slot.
+        # Must return only the ETH portion, not the meaningless combined sum.
+        import networkx as nx
+        G = nx.DiGraph()
+        G.add_edge("0xa", "0xb", weight=1204738.99, token="ETH",  # corrupted aggregate
+                    transactions=[
+                        {"weight": 1000.06, "token": "ETH"},
+                        {"weight": 1770.05, "token": "ETH"},
+                        {"weight": 40.0, "token": "USDT"},
+                        {"weight": 290689.0, "token": "USDT"},
+                    ])
+        tracer = self._bare_tracer()
+        assert tracer._native_edge_weight(G, "0xa", "0xb") == 1000.06 + 1770.05
+
+    def test_missing_edge_returns_zero(self):
+        import networkx as nx
+        G = nx.DiGraph()
+        tracer = self._bare_tracer()
+        assert tracer._native_edge_weight(G, "0xa", "0xb") == 0.0
+
+    def test_no_transactions_list_falls_back_to_edge_token_check(self):
+        # Edges without a transactions list (e.g. constructed by other code
+        # paths/tests) still work correctly via the top-level token field.
+        import networkx as nx
+        G = nx.DiGraph()
+        G.add_edge("0xa", "0xb", weight=2.0, token="ETH")
+        G.add_edge("0xc", "0xd", weight=999.0, token="USDT")
+        tracer = self._bare_tracer()
+        assert tracer._native_edge_weight(G, "0xa", "0xb") == 2.0
+        assert tracer._native_edge_weight(G, "0xc", "0xd") == 0.0
