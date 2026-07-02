@@ -219,6 +219,34 @@ class TestWalletSignalsEndpoint:
         assert resp.is_json
 
 
+class TestInvestigateEnrichUsd:
+    """/api/investigate — --enrich-usd threading (Deliverable 1)."""
+
+    def _capture_cmd(self, monkeypatch):
+        captured = {}
+        def fake_spawn_job(cmd, meta):
+            captured["cmd"] = cmd
+            captured["meta"] = meta
+            return "job-123"
+        monkeypatch.setattr(app_module, "spawn_job", fake_spawn_job)
+        return captured
+
+    def test_enrich_usd_flag_included_by_default(self, client, monkeypatch):
+        captured = self._capture_cmd(monkeypatch)
+        resp = client.post("/api/investigate",
+                            json={"address": "0x1234567890123456789012345678901234567890"})
+        assert resp.status_code == 200
+        assert "--enrich-usd" in captured["cmd"]
+
+    def test_enrich_usd_flag_omitted_when_explicitly_disabled(self, client, monkeypatch):
+        captured = self._capture_cmd(monkeypatch)
+        resp = client.post("/api/investigate",
+                            json={"address": "0x1234567890123456789012345678901234567890",
+                                  "enrich_usd": False})
+        assert resp.status_code == 200
+        assert "--enrich-usd" not in captured["cmd"]
+
+
 class TestErrorsAreJsonNotHtml:
     def test_unknown_trace_job_404_json(self, client):
         resp = client.get("/api/trace/result/no-such-job")

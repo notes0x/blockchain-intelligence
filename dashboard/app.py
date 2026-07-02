@@ -462,13 +462,17 @@ def api_investigate():
     data = request.get_json(silent=True) or {}
     address = (data.get("address") or "").strip()
     chain = (data.get("chain") or "ethereum").strip()
+    enrich_usd = data.get("enrich_usd", True)  # NEW: Feature3(USD trace) — on by default
     if not address:
         return jsonify({"error": "address required"}), 400
     if active_job_count() >= MAX_JOBS:
         return jsonify({"error": "max 3 concurrent jobs — try again shortly"}), 429
 
     cmd = [sys.executable, str(PROJECT_DIR / "wallet_investigator.py"), address, chain]
-    job_id = spawn_job(cmd, {"type": "investigate", "address": address, "chain": chain})
+    if enrich_usd:  # NEW: Feature3(USD trace)
+        cmd.append("--enrich-usd")  # NEW: Feature3(USD trace)
+    job_id = spawn_job(cmd, {"type": "investigate", "address": address, "chain": chain,
+                             "enrich_usd": bool(enrich_usd)})  # NEW: Feature3(USD trace)
     return jsonify({"job_id": job_id})
 
 
