@@ -570,6 +570,7 @@ class MultiHopTracer:
         sleep_between: float = 0.3,
         trace_tokens:  bool  = True,
         min_token_usd: float = 100.0,
+        min_usd:       float = None,  # NEW: Feature3(USD trace)
     ) -> dict:
         print(f"\n{'='*60}")
         print(f"  MULTI-HOP TRACE")
@@ -578,6 +579,7 @@ class MultiHopTracer:
         print(f"  Direction    : {direction}")
         print(f"  Max depth    : {max_depth}")
         print(f"  Min ETH      : {min_eth} {self.chain_cfg['native_token']}")
+        print(f"  Min USD      : {'$' + format(min_usd, ',.2f') if min_usd is not None else 'off (ETH-only)'}")  # NEW: Feature3(USD trace)
         print(f"  Token tracing: {'ON (min ${:.0f})'.format(min_token_usd) if trace_tokens else 'OFF'}")
         print(f"  Vol. limit   : nonce > {NodeClassifier.HIGH_VOLUME_THRESHOLD:,}")
         print(f"  BFS rec. cap : {self.MAX_BFS_RECORDS:,} per tx type per hop (seed unlimited)")
@@ -720,7 +722,8 @@ class MultiHopTracer:
                 # Add normal tx edges to graph
                 # FIX: Filter edges by direction — forward traces show only outflows,
                 # backward traces show only inflows. This ensures seed stays central.
-                sig = df[(df["value_eth"] >= min_eth) & (df["isError"] == 0)]
+                sig = filter_eth_edges(  # NEW: Feature3(USD trace)
+                    df[df["isError"] == 0], min_eth, min_usd, self._safe_eth_price)  # NEW: Feature3(USD trace)
                 if direction == "forward":
                     sig = sig[sig["direction"] == "out"]
                 else:  # backward
@@ -735,6 +738,8 @@ class MultiHopTracer:
                             "weight":     tx["value_eth"],
                             "block":      tx["blockNumber"],
                             "block_time": tx.get("timeStamp", ""),
+                            "token":      "ETH",                       # NEW: Feature3(USD trace)
+                            "usd_value":  tx.get("usd_value"),         # NEW: Feature3(USD trace)
                         }
                         if G.has_edge(tx["from"], tx["to"]):
                             G[tx["from"]][tx["to"]]["weight"] += tx["value_eth"]
@@ -748,13 +753,16 @@ class MultiHopTracer:
                                 block=tx["blockNumber"],
                                 tx_count=1,
                                 transactions=[tx_record],
+                                token="ETH",                           # NEW: Feature3(USD trace)
+                                usd_value=tx_record["usd_value"],      # NEW: Feature3(USD trace)
                             )
 
             # ── Add internal tx edges to graph ────────────────────
             # Internal txs carry ETH moved by contracts — DeFi payouts,
             # Tornado Cash withdrawals, multi-sig relays, etc.
             if not internal_df.empty:
-                int_sig = internal_df[internal_df["value_eth"] >= min_eth]
+                int_sig = filter_eth_edges(  # NEW: Feature3(USD trace)
+                    internal_df, min_eth, min_usd, self._safe_eth_price)  # NEW: Feature3(USD trace)
                 # FIX: Filter by direction to match forward/backward trace semantics
                 if direction == "forward":
                     int_sig = int_sig[int_sig["direction"] == "out"]
@@ -771,6 +779,8 @@ class MultiHopTracer:
                             "block":      0,
                             "block_time": tx.get("timeStamp", ""),
                             "internal":   True,
+                            "token":      "ETH",                       # NEW: Feature3(USD trace)
+                            "usd_value":  tx.get("usd_value"),         # NEW: Feature3(USD trace)
                         }
                         if G.has_edge(tx["from"], tx["to"]):
                             G[tx["from"]][tx["to"]]["weight"] += tx["value_eth"]
@@ -785,6 +795,8 @@ class MultiHopTracer:
                                 internal=True,
                                 tx_count=1,
                                 transactions=[tx_record],
+                                token="ETH",                           # NEW: Feature3(USD trace)
+                                usd_value=tx_record["usd_value"],      # NEW: Feature3(USD trace)
                             )
 
             # ── Determine next addresses to queue ─────────────────
