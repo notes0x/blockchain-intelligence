@@ -923,6 +923,42 @@ class MultiHopTracer:
                             (erc20_df["value_norm"] >= min_token_usd)
                         ]
 
+                        # NEW: Feature3(USD trace) — render legitimate token
+                        # transfers as graph edges once USD filtering is
+                        # active, so stablecoin/token flow is visible in the
+                        # rendered graph (previously used only for BFS
+                        # traversal + the token_flows summary table above).
+                        if min_usd is not None and not erc20_df.empty:  # NEW: Feature3(USD trace)
+                            tok_dir = erc20_df[  # NEW: Feature3(USD trace)
+                                erc20_df["direction"] == ("out" if direction == "forward" else "in")]  # NEW: Feature3(USD trace)
+                            tok_sig = filter_token_edges(  # NEW: Feature3(USD trace)
+                                tok_dir, min_usd, min_token_usd, stablecoins, self._safe_token_price)  # NEW: Feature3(USD trace)
+                            for _, tx in tok_sig.iterrows():  # NEW: Feature3(USD trace)
+                                if tx["from"] and tx["to"]:  # NEW: Feature3(USD trace)
+                                    tok_record = {  # NEW: Feature3(USD trace)
+                                        "hash":       tx.get("hash", ""),  # NEW: Feature3(USD trace)
+                                        "weight":     tx["value_norm"],  # NEW: Feature3(USD trace)
+                                        "block":      0,  # NEW: Feature3(USD trace)
+                                        "block_time": tx.get("timeStamp", ""),  # NEW: Feature3(USD trace)
+                                        "token":      tx.get("tokenSymbol", "ERC20"),  # NEW: Feature3(USD trace)
+                                        "usd_value":  tx.get("usd_value"),  # NEW: Feature3(USD trace)
+                                    }  # NEW: Feature3(USD trace)
+                                    if G.has_edge(tx["from"], tx["to"]):  # NEW: Feature3(USD trace)
+                                        G[tx["from"]][tx["to"]]["weight"] += tx["value_norm"]  # NEW: Feature3(USD trace)
+                                        G[tx["from"]][tx["to"]]["tx_count"] += 1  # NEW: Feature3(USD trace)
+                                        G[tx["from"]][tx["to"]]["transactions"].append(tok_record)  # NEW: Feature3(USD trace)
+                                    else:  # NEW: Feature3(USD trace)
+                                        G.add_edge(  # NEW: Feature3(USD trace)
+                                            tx["from"], tx["to"],  # NEW: Feature3(USD trace)
+                                            weight=tx["value_norm"],  # NEW: Feature3(USD trace)
+                                            tx_hash=tx.get("hash", ""),  # NEW: Feature3(USD trace)
+                                            block=0,  # NEW: Feature3(USD trace)
+                                            tx_count=1,  # NEW: Feature3(USD trace)
+                                            transactions=[tok_record],  # NEW: Feature3(USD trace)
+                                            token=tx.get("tokenSymbol", "ERC20"),  # NEW: Feature3(USD trace)
+                                            usd_value=tok_record["usd_value"],  # NEW: Feature3(USD trace)
+                                        )  # NEW: Feature3(USD trace)
+
                         if not sig_erc20.empty:
                             sig_erc20 = sig_erc20.copy()
                             sig_erc20["hop_address"] = current_addr
