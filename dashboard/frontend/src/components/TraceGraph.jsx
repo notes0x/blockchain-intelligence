@@ -62,13 +62,21 @@ const LEGEND_ITEMS = [
   { color: "#6B7280", label: "Unknown" },
 ];
 
-// Edge amounts are ETH (trace weights), not USD — format accordingly
+// Edge amounts are ETH/token (trace weights) unless usd_value is present
 function formatEdgeAmount(weight, symbol = "ETH") {
   const w = parseFloat(weight) || 0;
   if (w >= 1_000_000) return `${(w / 1_000_000).toFixed(1)}M ${symbol}`;
   if (w >= 1_000)     return `${(w / 1_000).toFixed(1)}K ${symbol}`;
   if (w >= 1)         return `${w.toFixed(2)} ${symbol}`;
   return `${w.toFixed(4)} ${symbol}`;
+}
+
+// NEW: Feature3(USD trace) — $ formatting for edges/pairs with a known usd_value
+function formatUsdAmount(usd) {
+  const v = parseFloat(usd) || 0;
+  if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(1)}M`;
+  if (v >= 1_000)     return `$${(v / 1_000).toFixed(1)}K`;
+  return `$${v.toFixed(2)}`;
 }
 
 const MARK_COLORS = { suspicious: "#EF4444", verified: "#22C55E" };
@@ -627,13 +635,17 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       // edges (outflows) are included for forward traces, and backward-relevant
       // edges (inflows) for backward traces.
       const w = parseFloat(e.weight) || 0;
+      // NEW: Feature3(USD trace) — usd_value arrives as a CSV string; "" / undefined -> null
+      const usd = e.usd_value !== undefined && e.usd_value !== null && e.usd_value !== ""
+        ? parseFloat(e.usd_value) : null;
       if (!nodeMap.has(e.from)) nodeMap.set(e.from, { id: e.from, totalEth: 0 });
       if (!nodeMap.has(e.to))   nodeMap.set(e.to,   { id: e.to,   totalEth: 0 });
       nodeMap.get(e.from).totalEth += w;
       nodeMap.get(e.to).totalEth  += w;
       links.push({ source: e.from, target: e.to, weight: w,
                    tx_hash: e.tx_hash || "", block_time: e.block_time || "",
-                   traceDir: e.traceDir || "forward" });
+                   traceDir: e.traceDir || "forward",
+                   token: e.token || "ETH", usd_value: usd });  // NEW: Feature3(USD trace)
     }
 
     // Fan ALL edges between the same node pair (regardless of direction) into
@@ -870,7 +882,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     // (edges.find() would match the wrong row when multiple txs share the same pair)
     link.append("title").text((d) => {
       const tx = d.tx_hash ? `\n${d.tx_hash}` : "";
-      return `${d.weight} ETH${tx}`;
+      // NEW: Feature3(USD trace) — show $ alongside the native amount when known
+      const amount = d.usd_value != null
+        ? `${d.weight} ${d.token || "ETH"} (${formatUsdAmount(d.usd_value)})`
+        : `${d.weight} ${d.token || "ETH"}`;
+      return `${amount}${tx}`;
     });
 
     // NEW: EdgeInvestigationPanel — one hover-only summary label per unordered pair
@@ -884,11 +900,15 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     links.forEach((l) => {
       const key = pairKeyOf(l);
       const existing = pairSummary.get(key);
+      const w = parseFloat(l.weight) || 0;
       if (existing) {
         existing.count++;
-        existing.totalEth += parseFloat(l.weight) || 0;
+        existing.totalEth += w;
+        // NEW: Feature3(USD trace) — only accumulate USD if every strand so far has it
+        existing.totalUsd = (existing.totalUsd != null && l.usd_value != null)
+          ? existing.totalUsd + l.usd_value : null;
       } else {
-        pairSummary.set(key, { count: 1, totalEth: parseFloat(l.weight) || 0 });
+        pairSummary.set(key, { count: 1, totalEth: w, totalUsd: l.usd_value ?? null });  // NEW: Feature3(USD trace)
         pairRepLinks.push({ ...l, _pairKey: key });
       }
     });
@@ -905,8 +925,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       .attr("opacity", 0)               // hover-only
       .style("pointer-events", "none")
       .text((d) => {
-        const s = pairSummary.get(d._pairKey) || { count: 1, totalEth: 0 };
-        const amt = formatEdgeAmount(s.totalEth, "ETH");
+        const s = pairSummary.get(d._pairKey) || { count: 1, totalEth: 0, totalUsd: null };
+        // NEW: Feature3(USD trace) — prefer $ when every strand in the pair has usd_value
+        const amt = s.totalUsd != null
+          ? formatUsdAmount(s.totalUsd)
+          : formatEdgeAmount(s.totalEth, d.token || "ETH");
         return s.count > 1 ? `${s.count} tx | ${amt}` : amt;
       });
 
