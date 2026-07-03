@@ -9,6 +9,8 @@ import CasesTab       from "./components/CasesTab.jsx";
 // NEW: WalletCompare — side-by-side address intelligence comparison
 import CompareTab     from "./components/CompareTab.jsx";
 import LabelModal     from "./components/LabelModal.jsx";
+// NEW: ActiveCase — header indicator + context hook
+import ActiveCaseIndicator from "./components/ActiveCaseIndicator.jsx";
 import { TerminalIcon, MonitorIcon, ChecklistIcon, SignalIcon, SearchIcon, NetworkIcon, FolderIcon, CompareIcon } from "./components/Icons.jsx";
 
 const TABS = [
@@ -174,6 +176,9 @@ export default function App() {
 
         {/* Right status cluster */}
         <div style={{ display: "flex", alignItems: "center", gap: "20px", position: "relative", zIndex: 1 }}>
+          {/* NEW: ActiveCase — "the case you're currently working in" */}
+          <ActiveCaseIndicator />
+
           {/* NEW: ManualLabelling — always-visible global entry point.
               Opens the modal with an empty, editable address field. */}
           <button

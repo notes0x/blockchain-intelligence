@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import CopyAddress from "./CopyAddress.jsx";
 import { FolderIcon } from "./Icons.jsx";
+// NEW: ActiveCase — "Set active" affordance on the case list + detail view
+import { useActiveCase } from "../ActiveCaseContext.jsx";
 
 const PRIORITY_COLOR = {
   CRITICAL: { bg: "rgba(229,57,53,0.15)",  color: "#ef9a9a", border: "rgba(229,57,53,0.4)" },
@@ -132,6 +134,7 @@ function SignalArtifact({ art }) {
 }
 
 export default function CasesTab({ onReopenTrace }) {
+  const { activeCaseId, setActiveCase, clearActiveCase } = useActiveCase();
   const [cases, setCases]             = useState([]);
   const [listLoading, setListLoading] = useState(true);
   const [selectedId, setSelectedId]   = useState(null);
@@ -253,6 +256,13 @@ export default function CasesTab({ onReopenTrace }) {
     patchCase({ status: next });
   }
 
+  // NEW: ActiveCase — toggle this case as the one shown in the header and
+  // defaulted to by the annotation editor / trace save-to-case.
+  function toggleActive(c) {
+    if (c.id === activeCaseId) clearActiveCase();
+    else setActiveCase(c.id, c.title);
+  }
+
   const closed = caseDetail?.status === "closed";
   const btnBase = { ...M, background: "none", border: "none", cursor: "pointer" };
   const amberBtn = { ...M, color: "var(--accent-amber)", background: "rgba(232,152,32,0.08)",
@@ -322,6 +332,16 @@ export default function CasesTab({ onReopenTrace }) {
                   {c.seed_address && <span style={{ ...M, fontSize: "0.58rem", color: "var(--text-dim)" }}>{abbrevAddr(c.seed_address)}</span>}
                   {c.priority && <Badge priority={c.priority} />}
                   {c.status && c.status !== "open" && <span style={{ ...M, fontSize: "0.58rem", color: "var(--text-dim)" }}>{c.status.replace("_", " ")}</span>}
+                  {/* NEW: ActiveCase — star toggle. A <span> (not a nested
+                      <button>) since the whole row is already a button. */}
+                  <span
+                    onClick={(e) => { e.stopPropagation(); toggleActive(c); }}
+                    title={c.id === activeCaseId ? "Clear active case" : "Set as active case"}
+                    style={{ ...M, fontSize: "0.68rem", marginLeft: "auto", cursor: "pointer",
+                      color: c.id === activeCaseId ? "var(--accent-amber)" : "var(--text-dim)" }}
+                  >
+                    {c.id === activeCaseId ? "★" : "☆"}
+                  </span>
                 </div>
               </button>
             );
@@ -366,6 +386,15 @@ export default function CasesTab({ onReopenTrace }) {
                   borderRadius: "2px", padding: "2px 6px", cursor: "pointer", userSelect: "none" }}>
                 {(caseDetail.status ?? "open").replace("_", " ").toUpperCase()}
               </span>
+              {/* NEW: ActiveCase — set/clear this case as the active one */}
+              <button onClick={() => toggleActive(caseDetail)}
+                style={{ ...M, fontSize: "0.60rem", letterSpacing: "0.06em", fontWeight: 700,
+                  color: caseDetail.id === activeCaseId ? "var(--accent-amber)" : "var(--text-secondary)",
+                  background: caseDetail.id === activeCaseId ? "rgba(232,152,32,0.08)" : "transparent",
+                  border: `1px solid ${caseDetail.id === activeCaseId ? "rgba(232,152,32,0.4)" : "var(--border-normal)"}`,
+                  borderRadius: "2px", padding: "3px 8px", cursor: "pointer" }}>
+                {caseDetail.id === activeCaseId ? "★ ACTIVE CASE" : "☆ SET ACTIVE"}
+              </button>
             </div>
 
             {/* Metadata */}

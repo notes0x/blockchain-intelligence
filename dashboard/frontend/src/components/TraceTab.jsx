@@ -3,6 +3,9 @@ import TraceGraph from "./TraceGraph.jsx";
 import CopyAddress from "./CopyAddress.jsx";
 import { NetworkIcon, ChevronDownIcon, ChevronUpIcon } from "./Icons.jsx";
 import { fetchServerState, pushServerState } from "./graph/stateSync.js";
+import { resolveDefaultCase } from "./graph/resolveDefaultCase.js";
+// NEW: ActiveCase — Save to Case defaults its target to the active case.
+import { useActiveCase } from "../ActiveCaseContext.jsx";
 
 const CHAINS = ["ethereum", "arbitrum", "polygon", "base", "optimism", "bsc", "avalanche"];
 const DEPTHS = [1, 2, 3];
@@ -106,6 +109,7 @@ function TerminalIcon() {
 // job prop = { jobId, address, chain, direction, depth, minEth, minUsd } | null — lifted from App.jsx.
 // Lazy initialisers read it once on mount; subsequent prop changes are ignored by useState.
 export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDirection = null, onConsumed, onInvestigate, caseSnapshot = null, onCaseSnapshotConsumed }) {
+  const { activeCaseId } = useActiveCase(); // NEW: ActiveCase
   const [address, setAddress] = useState(() => job?.address ?? "");
   const [chain, setChain] = useState(() => job?.chain ?? "ethereum");
   const [direction, setDirection] = useState(() => job?.direction ?? "forward");
@@ -445,6 +449,8 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
 
   // NEW: SaveToCase — open the panel and load selectable cases. Closed cases
   // are excluded as save targets (only open / awaiting_action are valid).
+  // NEW: ActiveCase — defaults the target to the active case, still fully
+  // overridable via the selector below.
   async function openSavePanel() {
     setSaveOpen(true);
     setSaveError(null);
@@ -456,7 +462,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
       const r = await fetch("/api/cases");
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Failed to load cases");
-      setSaveCases((d.cases || []).filter((c) => c.status !== "closed"));
+      const selectable = (d.cases || []).filter((c) => c.status !== "closed");
+      setSaveCases(selectable);
+      const activeIsSelectable = selectable.some((c) => String(c.id) === String(activeCaseId));
+      setSaveTargetId(resolveDefaultCase(activeIsSelectable ? activeCaseId : null, null));
     } catch (e) {
       setSaveError(e.message);
       setSaveCases([]);

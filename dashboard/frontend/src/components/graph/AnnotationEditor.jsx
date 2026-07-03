@@ -1,5 +1,9 @@
 import { useState, useEffect } from "react";
 import { parseTags } from "./annotationTags.js";
+import { resolveDefaultCase } from "./resolveDefaultCase.js";
+// NEW: ActiveCase — the case selector now defaults to the active case when
+// set, falling back to the existing per-browser last-picked case.
+import { useActiveCase } from "../../ActiveCaseContext.jsx";
 
 /**
  * AnnotationEditor — "add notes + tags to a specific address or transaction,
@@ -7,12 +11,13 @@ import { parseTags } from "./annotationTags.js";
  * rather than a new store: a node/tx annotation IS a note artifact with
  * ref_id = the address or tx_hash and payload = { text, tags, target_type }.
  *
- * NEW: NodeTxAnnotations — an annotation needs a target case, and "active
- * case" context doesn't exist yet (that's phase 14 — see CLAUDE.md-adjacent
- * task notes). Until then this includes its own case selector, remembering
- * the last-picked case in localStorage so it isn't re-picked on every open;
- * phase 14 can replace that with a real active-case default without
- * changing this component's contract.
+ * NEW: NodeTxAnnotations — an annotation needs a target case; the selector
+ * below still lets every annotation override its target independently.
+ * NEW: ActiveCase — the selector's initial default is now
+ * resolveDefaultCase(activeCaseId, lastPickedCaseId): the case you're
+ * currently working in (ActiveCaseContext) wins when set, falling back to
+ * this component's own per-browser "last picked" memory (predating active-
+ * case) so existing behavior is preserved for anyone who hasn't set one.
  *
  * Shared by graph/NodeIntelPanel.jsx (targetType="node", refId=address) and
  * graph/EdgeInvestigationPanel.jsx (targetType="transaction", refId=tx_hash)
@@ -39,10 +44,15 @@ function fmtDate(iso) {
 }
 
 export default function AnnotationEditor({ refId, targetType }) {
+  const { activeCaseId } = useActiveCase();
   const [cases, setCases]         = useState([]);
   const [casesLoaded, setCasesLoaded] = useState(false);
+  // NEW: ActiveCase — active case wins, else this component's own
+  // per-browser last-picked case, else no default (see resolveDefaultCase.js).
   const [caseId, setCaseId]       = useState(() => {
-    try { return localStorage.getItem(LAST_CASE_KEY) || ""; } catch { return ""; }
+    let lastPicked = "";
+    try { lastPicked = localStorage.getItem(LAST_CASE_KEY) || ""; } catch { /* ignore */ }
+    return resolveDefaultCase(activeCaseId, lastPicked);
   });
   const [annotations, setAnnotations] = useState([]);
   const [loadingAnnotations, setLoadingAnnotations] = useState(false);
