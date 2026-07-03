@@ -104,6 +104,15 @@ describe("normalizeSummaryIntel — Investigate context (summary JSON only)", ()
     assert.equal(intel.volume.outflowEth, null);
     assert.equal(intel.volume.balanceEth, null);
   });
+
+  // NEW: SurfaceConfidence — the summary schema has no DB confidence
+  // (Layer 1 has no DB); always null here regardless of other fields.
+  test("confidence is always null — no DB confidence in the summary schema", () => {
+    assert.equal(normalizeSummaryIntel(summary()).risk.confidence, null);
+    assert.equal(normalizeSummaryIntel(summary()).risk.confidenceSource, null);
+    assert.equal(normalizeSummaryIntel({ address: "0xbare" }).risk.confidence, null);
+    assert.equal(normalizeSummaryIntel(null).risk.confidence, null);
+  });
 });
 
 describe("normalizeTraceIntel — trace/graph context", () => {
@@ -158,6 +167,35 @@ describe("normalizeTraceIntel — trace/graph context", () => {
   test("counterparties is null (not computed client-side) — the summary path is the one that has it", () => {
     const intel = normalizeTraceIntel({ address: "0xseed", apiData: null, edges: [], nodes: [] });
     assert.equal(intel.counterparties, null);
+  });
+
+  // NEW: SurfaceConfidence — maps confidence/confidence_source from
+  // /api/node/intelligence straight through into the shared shape.
+  test("maps confidence and confidence_source when present", () => {
+    const apiData = { risk_score: 40, confidence: 0.85, confidence_source: "address" };
+    const intel = normalizeTraceIntel({ address: "0xseed", apiData, edges: [], nodes: [] });
+    assert.equal(intel.risk.confidence, 0.85);
+    assert.equal(intel.risk.confidenceSource, "address");
+  });
+
+  test("confidence null when apiData is null (unknown address / DB unavailable)", () => {
+    const intel = normalizeTraceIntel({ address: "0xseed", apiData: null, edges: [], nodes: [] });
+    assert.equal(intel.risk.confidence, null);
+    assert.equal(intel.risk.confidenceSource, null);
+  });
+
+  test("confidence null when apiData omits it (older response shape)", () => {
+    const apiData = { risk_score: 40 };
+    const intel = normalizeTraceIntel({ address: "0xseed", apiData, edges: [], nodes: [] });
+    assert.equal(intel.risk.confidence, null);
+    assert.equal(intel.risk.confidenceSource, null);
+  });
+
+  test("confidence 0 (edge of range) is not coerced to null", () => {
+    const apiData = { risk_score: 0, confidence: 0, confidence_source: "label" };
+    const intel = normalizeTraceIntel({ address: "0xseed", apiData, edges: [], nodes: [] });
+    assert.equal(intel.risk.confidence, 0);
+    assert.equal(intel.risk.confidenceSource, "label");
   });
 });
 

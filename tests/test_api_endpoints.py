@@ -853,6 +853,99 @@ class TestNodeIntelligenceEndpoint:
         data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
         assert "high_risk_signals" in data["risk_flags"]
 
+    # ── NEW: SurfaceConfidence — 0-1 value, fallback chain address -> entity
+    # -> label ────────────────────────────────────────────────────────
+
+    def test_confidence_absent_from_old_row_shape_degrades_to_null(self, client, monkeypatch):
+        # _ADDR_ROW predates the confidence/entity_id columns being selected —
+        # must not KeyError, must degrade cleanly.
+        _patch_l2(monkeypatch, fetch_one=self._ADDR_ROW, fetch_all=[])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["confidence"] is None
+        assert data["confidence_source"] is None
+
+    def test_confidence_present_at_address_level(self, client, monkeypatch):
+        row = {**self._ADDR_ROW, "confidence": 0.85, "entity_id": None}
+        _patch_l2(monkeypatch, fetch_one=row, fetch_all=[])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["confidence"] == 0.85
+        assert data["confidence_source"] == "address"
+
+    def test_confidence_falls_back_to_entity_when_address_confidence_null(self, client, monkeypatch):
+        def fake_fetch_one(sql, params=None):
+            if "FROM   addresses" in sql:
+                return {**self._ADDR_ROW, "confidence": None, "entity_id": 7}
+            if "FROM entities" in sql:
+                return {"confidence": 0.65}
+            return None
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", fake_fetch_one)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: [])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["confidence"] == 0.65
+        assert data["confidence_source"] == "entity"
+
+    def test_confidence_falls_back_to_label_when_address_and_entity_null(self, client, monkeypatch):
+        def fake_fetch_one(sql, params=None):
+            if "FROM   addresses" in sql:
+                return {**self._ADDR_ROW, "confidence": None, "entity_id": 7}
+            if "FROM entities" in sql:
+                return {"confidence": None}
+            if "FROM   address_labels" in sql:
+                return {"confidence": 0.4}
+            return None
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", fake_fetch_one)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: [])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["confidence"] == 0.4
+        assert data["confidence_source"] == "label"
+
+    def test_confidence_null_when_no_entity_and_no_label_row(self, client, monkeypatch):
+        def fake_fetch_one(sql, params=None):
+            if "FROM   addresses" in sql:
+                return {**self._ADDR_ROW, "confidence": None, "entity_id": None}
+            if "FROM   address_labels" in sql:
+                return None
+            return None
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", fake_fetch_one)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: [])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["confidence"] is None
+        assert data["confidence_source"] is None
+
+    def test_confidence_null_for_unknown_address(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=None, fetch_all=[])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["confidence"] is None
+        assert data["confidence_source"] is None
+
+    def test_confidence_null_on_db_error(self, client, monkeypatch):
+        def boom(sql, params=None):
+            raise RuntimeError("connection refused")
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", boom)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", boom)
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["confidence"] is None
+        assert data["confidence_source"] is None
+
+    def test_entity_lookup_failure_falls_back_to_label(self, client, monkeypatch):
+        # A DB error mid-chain (entity lookup) must not blow up the request —
+        # it should fall through to the next tier, same as a null value would.
+        def fake_fetch_one(sql, params=None):
+            if "FROM   addresses" in sql:
+                return {**self._ADDR_ROW, "confidence": None, "entity_id": 7}
+            if "FROM entities" in sql:
+                raise RuntimeError("entities table unavailable")
+            if "FROM   address_labels" in sql:
+                return {"confidence": 0.3}
+            return None
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", fake_fetch_one)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: [])
+        resp = client.get(f"/api/node/intelligence/{self.ADDR}")
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["confidence"] == 0.3
+        assert data["confidence_source"] == "label"
+
 
 class TestTraceMinUsd:
     """/api/trace — min_usd threading (Deliverable 2)."""

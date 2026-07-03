@@ -1831,7 +1831,7 @@ def get_node_intelligence(address):
             addr_row = l2_db.fetch_one(
                 """
                 SELECT best_label, best_label_source, address_type,
-                       is_cex_wallet, chain
+                       is_cex_wallet, chain, confidence, entity_id
                 FROM   addresses
                 WHERE  address = %s
                 """,
@@ -1846,6 +1846,53 @@ def get_node_intelligence(address):
     is_cex_wallet  = bool(addr_row["is_cex_wallet"])              if addr_row else False
     chain          = addr_row["chain"]                            if addr_row else "ethereum"
     is_sanctioned  = (address_type == "sanctioned")
+
+    # NEW: SurfaceConfidence — most specific available confidence (0-1 scale,
+    # entities/addresses/address_labels.confidence per db/schema.sql:19,44,74).
+    # Fallback chain: address (this exact address's own row) -> entity (the
+    # real-world actor's confidence, shared across all its addresses) ->
+    # label (the address_labels row backing best_label_source, or the most
+    # recent active one). Any miss/failure at any tier -> null; stays inside
+    # this route's existing L2/DB-gated try/except pattern. .get() (not
+    # bracket indexing) throughout so a row shaped without these columns
+    # (e.g. an older cached row) degrades instead of raising KeyError.
+    confidence        = None
+    confidence_source = None
+    if addr_row:
+        addr_confidence = addr_row.get("confidence")
+        if addr_confidence is not None:
+            confidence, confidence_source = float(addr_confidence), "address"
+
+        entity_id = addr_row.get("entity_id")
+        if confidence is None and entity_id is not None and L2_AVAILABLE:
+            try:
+                entity_row = l2_db.fetch_one(
+                    "SELECT confidence FROM entities WHERE id = %s",
+                    (entity_id,),
+                )
+                entity_confidence = entity_row.get("confidence") if entity_row else None
+                if entity_confidence is not None:
+                    confidence, confidence_source = float(entity_confidence), "entity"
+            except Exception as e:
+                app.logger.warning(f"[node/intelligence] entity confidence lookup failed: {e}")
+
+        if confidence is None and L2_AVAILABLE:
+            try:
+                label_row = l2_db.fetch_one(
+                    """
+                    SELECT confidence
+                    FROM   address_labels
+                    WHERE  address = %s AND is_active = TRUE
+                    ORDER  BY (source = %s) DESC, created_at DESC
+                    LIMIT  1
+                    """,
+                    (addr, best_label_src or ""),
+                )
+                label_confidence = label_row.get("confidence") if label_row else None
+                if label_confidence is not None:
+                    confidence, confidence_source = float(label_confidence), "label"
+            except Exception as e:
+                app.logger.warning(f"[node/intelligence] label confidence lookup failed: {e}")
 
     # ── 2. Related signals (most recent 5, either direction) ──────────
     sig_rows = None
@@ -1902,6 +1949,8 @@ def get_node_intelligence(address):
         "watchlist":         is_watched,
         "chain":             chain,
         "signals":           signals,
+        "confidence":        confidence,         # NEW: SurfaceConfidence — 0-1, or null
+        "confidence_source": confidence_source,   # NEW: SurfaceConfidence — "address" | "entity" | "label" | null
     })
 
 

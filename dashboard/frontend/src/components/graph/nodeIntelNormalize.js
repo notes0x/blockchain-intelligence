@@ -12,7 +12,8 @@
  * SHARED SHAPE (both normalizers return exactly this):
  *   {
  *     address, identity: { label, category, chain, source },
- *     risk: { score, priorityLabel, flags: [{key,label,color}], isSanctioned },
+ *     risk: { score, priorityLabel, flags: [{key,label,color}], isSanctioned,
+ *             confidence, confidenceSource },
  *     exposure: <computeNodeExposure() result> | null,
  *     activity: { firstSeen, lastSeen, txCount, inDegree, outDegree },
  *     volume: { inflowEth, outflowEth, inflowUsd, outflowUsd, balanceEth },
@@ -123,6 +124,12 @@ export function normalizeTraceIntel({ address, apiData, edges = [], nodes = [] }
       priorityLabel: null, // trace context uses the numeric score, not a priority chip
       flags:         mapTraceFlags(apiData?.risk_flags),
       isSanctioned:  !!apiData?.is_sanctioned,
+      // NEW: SurfaceConfidence — 0-1 DB confidence (address -> entity ->
+      // label fallback, resolved server-side by /api/node/intelligence).
+      // null when the address is unknown, the DB is unavailable, or no
+      // tier has a value — NodeIntelPanel renders "—" for null.
+      confidence:       apiData?.confidence ?? null,
+      confidenceSource: apiData?.confidence_source ?? null,
     },
     exposure: computeNodeExposure(edges, nodes, address),
     activity: {
@@ -174,6 +181,10 @@ export function normalizeSummaryIntel(summary) {
       priorityLabel: derivePriorityFromFlags(flags),
       flags:         mapSummaryFlags(flags),
       isSanctioned:  s.sanctioned === true,
+      // NEW: SurfaceConfidence — the Phase-6 summary JSON has no DB
+      // confidence (Layer 1 has no DB); degrades to "—" in this context.
+      confidence:       null,
+      confidenceSource: null,
     },
     exposure: null, // requires a loaded trace graph — SEAM, not solved here
     activity: {

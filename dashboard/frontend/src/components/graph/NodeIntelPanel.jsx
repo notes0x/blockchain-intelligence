@@ -231,6 +231,13 @@ export default function NodeIntelPanel({
   const riskScore  = intel?.risk?.score;
   const priorityLabel = intel?.risk?.priorityLabel;
   const riskFlags  = intel?.risk?.flags || [];
+  // NEW: SurfaceConfidence — 0-1 DB confidence, shown as a percentage. null
+  // (unknown address, DB unavailable, or the Investigate/summary context,
+  // which has no DB confidence at all) renders as "—", never NaN%.
+  const confidenceRaw = intel?.risk?.confidence;
+  const confidencePct = (typeof confidenceRaw === "number" && Number.isFinite(confidenceRaw))
+    ? Math.round(confidenceRaw * 100) : null;
+  const confidenceSource = intel?.risk?.confidenceSource;
   const isSanctioned = !!intel?.risk?.isSanctioned;
   const exposure   = intel?.exposure;
   const activity   = intel?.activity || {};
@@ -314,6 +321,34 @@ export default function NodeIntelPanel({
           </div>
         ) : (
           <Row label="Score" value="—" />
+        )}
+        {/* NEW: SurfaceConfidence — same bar+figure treatment as the risk
+            score above, distinct color so it doesn't read as a danger
+            signal. "(source)" only shown when there's an actual value to
+            attribute — a trivial addition, not a separate row. */}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 2 }}>
+          <span style={{ fontSize: 9, color: C.textS, letterSpacing: "0.06em",
+                        textTransform: "uppercase", minWidth: 62, flexShrink: 0 }}>
+            Confidence
+          </span>
+          {confidencePct != null ? (
+            <>
+              <div style={{ background: "var(--border-dim)", borderRadius: 3, height: 6, flex: 1 }}>
+                <div style={{ width: `${confidencePct}%`, height: "100%", background: C.cyan,
+                  borderRadius: 3, transition: "width 0.4s ease" }} />
+              </div>
+              <span style={{ fontSize: 12, fontWeight: 700, color: C.cyan, minWidth: 32, textAlign: "right" }}>
+                {confidencePct}%
+              </span>
+            </>
+          ) : (
+            <span style={{ fontSize: 11, color: C.textS, marginLeft: "auto" }}>—</span>
+          )}
+        </div>
+        {confidencePct != null && confidenceSource && (
+          <div style={{ fontSize: 9, color: C.textS, marginBottom: 6 }}>
+            from {confidenceSource}-level record
+          </div>
         )}
         {isSanctioned && (
           <div style={{ display: "inline-block", background: "#5e1a1a", color: "#F59E0B",
