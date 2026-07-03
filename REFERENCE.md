@@ -11,6 +11,16 @@ A complete command reference for `wallet_investigator.py` and `multi_hop_tracer.
 python wallet_investigator.py 0xADDRESS
 ```
 
+**With USD enrichment** (adds `usd_value` to transactions; July 2026)
+```bash
+python wallet_investigator.py 0xADDRESS ethereum --enrich-usd
+```
+
+> Every run also writes a structured **`investigation_summary.json`** to the
+> output folder — the machine-readable intel (identity, volume, counterparties,
+> risk flags, sanctioned status) that the dashboard's ScoreCard and node-intel
+> panel now read from, instead of scraping the terminal output.
+
 **Other chains**
 ```bash
 python wallet_investigator.py 0xADDRESS arbitrum
@@ -27,8 +37,20 @@ python wallet_investigator.py 0xADDRESS avalanche
 
 **Syntax**
 ```bash
-python multi_hop_tracer.py <address> <direction> <depth> <min_eth> <chain>
+python multi_hop_tracer.py <address> <direction> <depth> <min_eth> <chain> [min_usd]
 ```
+
+> **`min_usd` (optional 6th argument — added July 2026).** When supplied, edges are
+> priced in USD (DefiLlama) and the trace filters on **USD value** instead of ETH:
+> ERC-20/stablecoin transfers become graph edges (not just ETH), and `min_eth`
+> becomes the fallback threshold used only when a price lookup fails. Leaving it
+> blank (or `None`) preserves the exact pre-July behaviour. Trace CSVs gain two
+> columns when this runs: `token` and `usd_value`.
+>
+> ```bash
+> # Only follow flows worth $50k+ (USD-denominated), any asset
+> python multi_hop_tracer.py 0xADDRESS forward 2 0.001 ethereum 50000
+> ```
 
 **Forward trace — follow where money went**
 ```bash
@@ -136,7 +158,7 @@ wallet_investigator.py to display the label in its output.
 
 ### Check recently added manual labels
 ```bash
-PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+PGPASSWORD=<your_local_password> psql -h localhost -U postgres -d onchain_intel -c "
 SELECT 
     address,
     best_label,
@@ -153,7 +175,7 @@ LIMIT 10;
 
 ### Check if a specific address is labelled
 ```bash
-PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+PGPASSWORD=<your_local_password> psql -h localhost -U postgres -d onchain_intel -c "
 SELECT address, best_label, best_label_source, confidence
 FROM addresses
 WHERE address = '0xYOUR_ADDRESS_HERE';
@@ -162,7 +184,7 @@ WHERE address = '0xYOUR_ADDRESS_HERE';
 
 ### Check for duplicate signals (should always return 0 rows)
 ```bash
-PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+PGPASSWORD=<your_local_password> psql -h localhost -U postgres -d onchain_intel -c "
 SELECT tx_hash, COUNT(*) FROM signal_events
 GROUP BY tx_hash HAVING COUNT(*) > 1;
 "
@@ -170,7 +192,7 @@ GROUP BY tx_hash HAVING COUNT(*) > 1;
 
 ### Signal pipeline summary for today
 ```bash
-PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+PGPASSWORD=<your_local_password> psql -h localhost -U postgres -d onchain_intel -c "
 SELECT pattern_type, COUNT(*) AS count,
        SUM(amount_usd)::bigint AS total_usd,
        AVG(score)::int AS avg_score
@@ -183,7 +205,7 @@ ORDER BY total_usd DESC;
 
 ### Tweet draft queue (ready to review)
 ```bash
-PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+PGPASSWORD=<your_local_password> psql -h localhost -U postgres -d onchain_intel -c "
 SELECT id, pattern_type, score, amount_usd,
        from_entity_name, LEFT(tweet_draft, 100) AS draft_preview
 FROM signal_events
@@ -195,7 +217,7 @@ LIMIT 10;
 
 ### Enrichment queue depth
 ```bash
-PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+PGPASSWORD=<your_local_password> psql -h localhost -U postgres -d onchain_intel -c "
 SELECT status, COUNT(*) FROM enrichment_jobs
 GROUP BY status ORDER BY count DESC;
 "
@@ -203,7 +225,7 @@ GROUP BY status ORDER BY count DESC;
 
 ### Address label history (full audit trail)
 ```bash
-PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+PGPASSWORD=<your_local_password> psql -h localhost -U postgres -d onchain_intel -c "
 SELECT address, label, source, confidence, source_url, created_at
 FROM address_labels
 WHERE address = '0xYOUR_ADDRESS_HERE'
@@ -213,7 +235,7 @@ ORDER BY created_at DESC;
 
 ### Full wallet activity (last 30 days)
 ```bash
-PGPASSWORD=0814 psql -h localhost -U postgres -d onchain_intel -c "
+PGPASSWORD=<your_local_password> psql -h localhost -U postgres -d onchain_intel -c "
 SELECT id, pattern_type, score, block_time,
        from_entity_name, token_symbol, amount_usd, tweet_status
 FROM signal_events
@@ -232,8 +254,9 @@ ORDER BY created_at DESC;
 |-----------|-----------------|-------------------|
 | `direction` | Forward = where did money go. Backward = where did it come from | Start with backward on unknown wallets |
 | `depth` | How many hops to follow | 2 for most investigations. 3 for deep traces. Never go above 3 without a high min_eth |
-| `min_eth` | Minimum ETH value to follow | 0.1 for general use. 1.0 for high-value cases. 0.01 only for small wallets |
+| `min_eth` | Minimum ETH value to follow | 0.1 for general use. 1.0 for high-value cases. 0.01 only for small wallets. When `min_usd` is set, this is only the *fallback* used if a price lookup fails — keep it low (e.g. 0.001) |
 | `chain` | Which blockchain | Defaults to ethereum if omitted |
+| `min_usd` *(optional, July 2026)* | Minimum **USD** value to follow (prices via DefiLlama; includes ERC-20/stablecoins) | Omit for ETH-only behaviour. Set e.g. `50000` to follow only large wires regardless of asset |
 
 ---
 
@@ -278,11 +301,12 @@ python wallet_investigator.py 0xHOPADDRESS
 | `output_..._internal.csv` | All internal transactions |
 | `output_..._erc20.csv` | All ERC-20 transfers |
 | `bridge_events_....csv` | Bridge deposits detected (if any) |
+| `investigation_summary.json` | Structured intel summary (identity, volume, counterparties, risk flags, sanctioned) — read by the dashboard *(July 2026)* |
 
 ### `multi_hop_tracer.py`
 | File | Contents |
 |------|----------|
-| `trace_..._forward.csv` | Graph edge list (from, to, weight) |
+| `trace_..._forward.csv` | Graph edge list (from, to, weight; plus `token` + `usd_value` columns when `min_usd` is used — July 2026) |
 | `bridge_events_..._forward.csv` | Bridge deposits across all hops |
 | `token_flows_..._forward.csv` | All token flows including spam |
 | `token_flows_..._forward_signal.csv` | Filtered signal tokens only |
@@ -338,10 +362,11 @@ to new deposit signals automatically.
 
 ### Automated Test Suite
 Run: python -m pytest tests/ -v
-272 tests, completes in ~6 seconds, no live services needed.
+483 Python tests, completes in ~6 seconds, no live services needed.
+Frontend: cd dashboard/frontend && npm test (66 tests, Node's built-in runner).
 
 ### Risk Label Database
-6,844 high-risk addresses in KNOWN_LABELS.
+6,962 high-risk addresses in KNOWN_LABELS.
 Refresh: python scripts/seed_risk_labels.py
 
 ### Funder Heuristic Enrichment (Stage 4)
@@ -365,15 +390,67 @@ and report signals_skipped_duplicate in the summary.
 
 ---
 
+## New in July 2026 — Investigation Experience v6
+
+A 16-part upgrade to the investigation *experience*, spanning Layer 1 (CLI) and
+the dashboard. Every item is additive and backward-compatible; all 483 Python +
+66 JS tests pass.
+
+### Layer 1 (CLI)
+- **USD / stablecoin tracing** — `multi_hop_tracer.py` gained the optional 6th
+  `min_usd` argument (see the tracer syntax above): USD-denominated filtering,
+  ERC-20/stablecoin transfers as graph edges, and `token`/`usd_value` CSV
+  columns. `wallet_investigator.py --enrich-usd` adds USD values.
+- **Structured summary** — `wallet_investigator.py` writes
+  `investigation_summary.json` (consumed by the dashboard instead of stdout
+  scraping).
+
+### Dashboard
+- **USD everywhere** — a "Min USD" field on the Trace form; `$` figures on edge
+  labels and node inflow/outflow.
+- **Entity clustering** — collapse an exchange's many wallets into one
+  super-node (right-click → *Collapse [Entity] group*); expand on demand; a
+  "Collapse known entities" toolbar toggle.
+- **Indirect exposure** — direct/indirect % exposure to sanctioned / mixer /
+  high-risk shown per address in the node panel.
+- **Sealed reports** — one-click timestamped HTML report (graph + exposure +
+  transaction table + notes) with a SHA-256 integrity hash, an append-only
+  `reports/manifest.jsonl`, and a per-report `.sha256` sidecar for
+  chain-of-custody.
+- **Path highlighting** — right-click *Set as path source/target* to highlight
+  the shortest directed route between two addresses.
+- **Confidence & aliases** — the stored confidence score and an address's other
+  labels ("Also known as") now surface in the node panel.
+- **Compare tab** — two wallets/entities side by side with a difference strip.
+- **Unified Investigate** — the node-intelligence panel is embedded in the
+  Investigate view with one-click *Trace forward/backward/both*.
+- **Cases as evidence files** — attach notes, address-labels, and signals (not
+  just trace snapshots); per-node and per-transaction notes + tags; an
+  **active-case** header context that defaults saves/annotations; **connected
+  investigations** (which cases an address appears in); and a **case activity
+  timeline**.
+- **Durable state** — investigate history, last trace, node positions, and
+  collapsed clusters persist server-side (survive a browser cache clear /
+  different machine).
+
+### Internal fix worth knowing
+- `/api/trace/result` previously discarded **every hop-2+ edge** of a single
+  depth>1 trace (it kept only edges touching the seed), which starved entity
+  clustering and exposure. It now uses a direction-aware **reachability**
+  filter, so a single deep trace delivers its full multi-hop graph to the UI.
+
+---
+
 ## Documentation
 
 - **`database_reference_guide.md`** — Database schema overview, safe patterns for
   adding/updating addresses and entities, and a library of ready-to-use SQL queries
   for daily triage and investigation. **Start here** if you're querying the database
   or adding new labels.
-- **`blockchain_intelligence_reference_v5.docx`** — Full operational manual:
+- **`blockchain_intelligence_reference_v6.docx`** — Full operational manual (v6):
   environment setup, tmux procedures, CLI command reference for
-  `wallet_investigator.py` and `multi_hop_tracer.py`, post-build steps.
+  `wallet_investigator.py` and `multi_hop_tracer.py`, post-build steps, and
+  **Section 15 — the July 2026 investigation-experience upgrades**.
 
 ## Known Issues
 
@@ -461,3 +538,13 @@ singleton instead. The file is safe to inspect with `cat watchlist.json | python
 | `GET` | `/api/watchlist/check/<address>` | Check watch status |
 | `GET` | `/api/entities` | All entities |
 | `GET` | `/api/enrichment/queue` | Enrichment job queue |
+| `GET` | `/api/node/intelligence/<address>` | Node intel: label, category, risk, **confidence** + source, **aliases**, signals *(July 2026)* |
+| `POST` | `/api/trace` | Start a trace — body now accepts optional `min_usd` *(July 2026)* |
+| `GET` | `/api/investigate/result/<job_id>` | Structured `investigation_summary.json` for a completed investigation *(July 2026)* |
+| `POST` | `/api/report` | Generate a sealed, timestamped HTML investigation report *(July 2026)* |
+| `GET` `PUT` | `/api/state/<key>` | Durable server-side UI state (history, positions, clusters) *(July 2026)* |
+| `GET` `POST` | `/api/cases` | List / create cases *(July 2026)* |
+| `GET` `PATCH` | `/api/cases/<id>` | Fetch / update a case *(July 2026)* |
+| `GET` `POST` | `/api/cases/<id>/artifacts` | List / attach case artifacts — filters `?artifact_type=`, `?ref_id=` *(July 2026)* |
+| `GET` | `/api/cases/<id>/timeline` | Case activity timeline *(July 2026)* |
+| `GET` | `/api/address/<address>/cases` | Cases an address appears in (connected investigations) *(July 2026)* |
