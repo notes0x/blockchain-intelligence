@@ -859,3 +859,77 @@ class TestTraceMinUsd:
             "0x1234567890123456789012345678901234567890",
             "backward", "4", "0.5", "arbitrum", "25",
         ]
+
+
+class TestStateEndpoint:
+    """GET/PUT /api/state/<key> — server-side durable investigation state."""
+
+    def test_get_missing_key_404_json(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "STATE_DIR", tmp_path)
+        resp = client.get("/api/state/last_trace")
+        assert resp.status_code == 404
+        assert resp.is_json
+
+    def test_put_then_get_round_trips(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "STATE_DIR", tmp_path)
+        value = {"nodes": [{"id": "0xaaa", "x": 12.5, "y": -3.0, "pinned": True}]}
+        put_resp = client.put("/api/state/last_trace", json={"value": value})
+        assert put_resp.status_code == 200
+        assert put_resp.get_json() == {"ok": True}
+
+        get_resp = client.get("/api/state/last_trace")
+        assert get_resp.status_code == 200
+        body = get_resp.get_json()
+        assert body["key"] == "last_trace"
+        assert body["value"] == value
+
+    def test_state_persists_across_simulated_restart(self, client, monkeypatch, tmp_path):
+        # "Restart" == a fresh read straight off disk with no in-memory state
+        # carried over; the filesystem file is the only thing that survives.
+        monkeypatch.setattr(app_module, "STATE_DIR", tmp_path)
+        value = {"history": [{"address": "0xaaa", "ts": 1234}]}
+        client.put("/api/state/investigate_history", json={"value": value})
+
+        persisted = list(tmp_path.glob("*.json"))
+        assert len(persisted) == 1
+        assert json.loads(persisted[0].read_text(encoding="utf-8")) == value
+
+        # A brand-new request cycle re-reads from disk, not from any cache.
+        get_resp = client.get("/api/state/investigate_history")
+        assert get_resp.get_json()["value"] == value
+
+    def test_put_overwrites_previous_value(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "STATE_DIR", tmp_path)
+        client.put("/api/state/last_trace", json={"value": {"v": 1}})
+        client.put("/api/state/last_trace", json={"value": {"v": 2}})
+        resp = client.get("/api/state/last_trace")
+        assert resp.get_json()["value"] == {"v": 2}
+
+    @pytest.mark.parametrize("bad_key", [
+        "../secrets", "..%2Fsecrets", "a/b", "a.b", "", " ", "a b", "a" * 129,
+    ])
+    def test_invalid_key_rejected(self, client, monkeypatch, tmp_path, bad_key):
+        monkeypatch.setattr(app_module, "STATE_DIR", tmp_path)
+        # A key containing "/" never reaches our route at all — it either
+        # 404s (no matching rule) or 405s (falls through to the GET-only SPA
+        # catch-all route) at the Flask routing layer. Either outcome means
+        # the value is never treated as a state key, which is what matters.
+        get_resp = client.get(f"/api/state/{bad_key}")
+        assert get_resp.status_code in (400, 404, 405)
+        put_resp = client.put(f"/api/state/{bad_key}", json={"value": {"x": 1}})
+        assert put_resp.status_code in (400, 404, 405)
+        # Nothing should have been written to disk for any rejected key.
+        assert list(tmp_path.glob("*.json")) == []
+
+    def test_put_missing_value_field_400_json(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "STATE_DIR", tmp_path)
+        resp = client.put("/api/state/last_trace", json={"nope": 1})
+        assert resp.status_code == 400
+        assert resp.is_json
+
+    def test_traversal_key_cannot_escape_state_dir(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "STATE_DIR", tmp_path)
+        outside = tmp_path.parent / "escaped.json"
+        resp = client.put("/api/state/..%2f..%2fescaped", json={"value": {"x": 1}})
+        assert resp.status_code in (400, 404, 405)
+        assert not outside.exists()

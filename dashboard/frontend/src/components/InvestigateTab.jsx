@@ -3,6 +3,7 @@ import LiveStream from "./LiveStream.jsx";
 import ScoreCard from "./ScoreCard.jsx";
 import LabelButton from "./LabelButton.jsx";
 import { SearchIcon } from "./Icons.jsx";
+import { fetchServerState, pushServerState } from "./graph/stateSync.js";
 
 const CHAINS = ["ethereum", "arbitrum", "polygon", "base", "optimism", "bsc", "avalanche"];
 
@@ -15,6 +16,7 @@ const PRIORITY_COLOR = {
 };
 
 const HISTORY_KEY = "inv_history";
+const HISTORY_STATE_KEY = "investigate_history"; // NEW: ServerSideState — server-backed key
 
 function loadHistory() {
   try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"); } catch { return []; }
@@ -61,8 +63,32 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
   const [error,        setError]        = useState(null);
   const [files,        setFiles]        = useState([]);
   const [history,      setHistory]      = useState(() => loadHistory());
+  const skipNextHistoryPushRef = useRef(true); // NEW: ServerSideState — true while the pending `history` value originated locally-only or from the server (not worth pushing back)
 
   useEffect(() => { saveHistory(history); }, [history]);
+
+  // NEW: ServerSideState — hydrate from localStorage happens synchronously
+  // above (unchanged UX / no loading flash). Once mounted, reconcile against
+  // the server copy (source of truth for durability); if the server has a
+  // record, it wins and localStorage is brought back in sync. If the server
+  // is unreachable or empty, the local history already in state is kept as-is.
+  useEffect(() => {
+    let cancelled = false;
+    fetchServerState(HISTORY_STATE_KEY).then((serverHistory) => {
+      if (cancelled || !Array.isArray(serverHistory)) return;
+      skipNextHistoryPushRef.current = true; // this value came FROM the server — no need to push it back
+      setHistory(serverHistory);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  // NEW: ServerSideState — push every local history change through to the
+  // server (debounced). Skips the initial-mount value and the server
+  // reconcile above, both of which the server already has.
+  useEffect(() => {
+    if (skipNextHistoryPushRef.current) { skipNextHistoryPushRef.current = false; return; }
+    pushServerState(HISTORY_STATE_KEY, history);
+  }, [history]);
 
   useEffect(() => {
     if (!prefillAddress) return;

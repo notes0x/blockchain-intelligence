@@ -2,9 +2,24 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import TraceGraph from "./TraceGraph.jsx";
 import CopyAddress from "./CopyAddress.jsx";
 import { NetworkIcon, ChevronDownIcon, ChevronUpIcon } from "./Icons.jsx";
+import { fetchServerState, pushServerState } from "./graph/stateSync.js";
 
 const CHAINS = ["ethereum", "arbitrum", "polygon", "base", "optimism", "bsc", "avalanche"];
 const DEPTHS = [1, 2, 3];
+
+// NEW: ServerSideState — 'blockchain_last_trace' is written from many call
+// sites across this file and TraceGraph.jsx; these two helpers are the only
+// place that also write-through to the server, so every site that persists
+// or clears the trace does so consistently.
+const LAST_TRACE_STATE_KEY = "last_trace";
+function persistLastTrace(obj) {
+  try { localStorage.setItem('blockchain_last_trace', JSON.stringify(obj)); } catch {}
+  pushServerState(LAST_TRACE_STATE_KEY, obj);
+}
+function clearLastTrace() {
+  try { localStorage.removeItem('blockchain_last_trace'); } catch {}
+  pushServerState(LAST_TRACE_STATE_KEY, null);
+}
 
 function isValidAddress(addr) {
   return /^0x[0-9a-fA-F]{40}$/.test(addr.trim());
@@ -185,60 +200,82 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     try { localStorage.setItem(key, JSON.stringify(labels)); } catch {}
   }, [labels, graphSeed, address]);
 
-  // NEW: Restore trace from localStorage on mount
+  // NEW: Restore trace from localStorage on mount. Extracted so the
+  // NEW: ServerSideState fallback below (no local cache — cleared browser
+  // or a different machine) can restore from the exact same code path.
+  function applyRestoredTrace(state) {
+    setAddress(state.address);
+    setDirection(state.direction);
+    setDepth(state.depth);
+    setMinEth(state.minEth);
+    setMinUsd(state.minUsd ?? ""); // NEW: Feature3(USD trace)
+    setChain(state.chain);
+    setEdges(state.edges || []);
+    setTraceNodes(state.nodes || []);
+    // ENHANCEMENT (segment filter): rebuild segment buttons from the tagged
+    // edges. Old sessions without segmentSeed yield an empty map, which
+    // correctly hides the filter row (no crash, no special-casing).
+    if (state.edges?.length) {
+      const segMap = new Map();
+      state.edges.forEach(e => {
+        if (!e.segmentSeed) return;
+        const k = e.segmentSeed;
+        const dir = e.traceDir || "forward";
+        const existing = segMap.get(k);
+        if (existing) {
+          existing.edgeCount++;
+          if (existing.dir !== dir) existing.dir = "both";
+        } else {
+          segMap.set(k, { seed: k, dir, edgeCount: 1, timestamp: 0 });
+        }
+      });
+      setTraceSegments([...segMap.values()]);
+    }
+    setLogLines(state.lines || []);
+    setStreamDone(true);
+    setStreaming(false);   // prevent TraceTerminal reconnecting to old job
+    setJobId(null);        // prevent fetchWithRetry effect from re-firing
+    setEdgesLoading(false); // ensure graph renders immediately on restore
+    setView("graph");
+    setGraphSeed(state.address || "");
+    setRestoredFrom({ address: state.address, completedAt: state.completedAt });
+    // NEW: Prompt16 — restore canvas labels from address-keyed localStorage slot
+    const seed = (state.address || "").toLowerCase();
+    if (seed) {
+      try {
+        const stored = localStorage.getItem(`trace_labels_${seed}`);
+        if (stored) setLabels(JSON.parse(stored));
+      } catch {}
+    }
+  }
+
   useEffect(() => {
     const saved = localStorage.getItem('blockchain_last_trace');
     if (saved) {
       try {
-        const state = JSON.parse(saved);
-        setAddress(state.address);
-        setDirection(state.direction);
-        setDepth(state.depth);
-        setMinEth(state.minEth);
-        setMinUsd(state.minUsd ?? ""); // NEW: Feature3(USD trace)
-        setChain(state.chain);
-        setEdges(state.edges || []);
-        setTraceNodes(state.nodes || []);
-        // ENHANCEMENT (segment filter): rebuild segment buttons from the tagged
-        // edges. Old sessions without segmentSeed yield an empty map, which
-        // correctly hides the filter row (no crash, no special-casing).
-        if (state.edges?.length) {
-          const segMap = new Map();
-          state.edges.forEach(e => {
-            if (!e.segmentSeed) return;
-            const k = e.segmentSeed;
-            const dir = e.traceDir || "forward";
-            const existing = segMap.get(k);
-            if (existing) {
-              existing.edgeCount++;
-              if (existing.dir !== dir) existing.dir = "both";
-            } else {
-              segMap.set(k, { seed: k, dir, edgeCount: 1, timestamp: 0 });
-            }
-          });
-          setTraceSegments([...segMap.values()]);
-        }
-        setLogLines(state.lines || []);
-        setStreamDone(true);
-        setStreaming(false);   // prevent TraceTerminal reconnecting to old job
-        setJobId(null);        // prevent fetchWithRetry effect from re-firing
-        setEdgesLoading(false); // ensure graph renders immediately on restore
-        setView("graph");
-        setGraphSeed(state.address || "");
-        setRestoredFrom({ address: state.address, completedAt: state.completedAt });
-        // NEW: Prompt16 — restore canvas labels from address-keyed localStorage slot
-        const seed = (state.address || "").toLowerCase();
-        if (seed) {
-          try {
-            const stored = localStorage.getItem(`trace_labels_${seed}`);
-            if (stored) setLabels(JSON.parse(stored));
-          } catch {}
-        }
+        applyRestoredTrace(JSON.parse(saved));
       } catch (e) {
         console.error("[TraceTab] Failed to restore trace from localStorage:", e);
         localStorage.removeItem('blockchain_last_trace');
       }
+      return;
     }
+    // NEW: ServerSideState — no local trace cached (fresh browser, cleared
+    // storage, or a different machine). Fall back to the server's last-known
+    // trace so the investigation survives exactly the scenario localStorage
+    // can't handle. Primes localStorage first so TraceGraph's own read of
+    // 'blockchain_last_trace' (for node x/y positions) also picks it up.
+    let cancelled = false;
+    fetchServerState(LAST_TRACE_STATE_KEY).then((serverState) => {
+      if (cancelled || !serverState) return;
+      try {
+        localStorage.setItem('blockchain_last_trace', JSON.stringify(serverState));
+        applyRestoredTrace(serverState);
+      } catch (e) {
+        console.error("[TraceTab] Failed to restore trace from server:", e);
+      }
+    });
+    return () => { cancelled = true; };
   }, []);
 
   // NEW: CasesTab — restore a trace from a case artifact payload.
@@ -311,8 +348,8 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
     // gating, so the handleDone branches tag the segment with the right address.
     activeTraceSeedRef.current = addr;
     if (!merge) {
-      // NEW: Clear localStorage when starting a new trace
-      localStorage.removeItem('blockchain_last_trace');
+      // NEW: Clear trace state (local + server) when starting a new trace
+      clearLastTrace();
       setRestoredFrom(null);
       setEdges([]);
       setTraceNodes([]);
@@ -549,7 +586,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                   if (n.x !== undefined) posMap.set(n.id, [n.x, n.y]);
                 });
               } catch {}
-              localStorage.setItem('blockchain_last_trace', JSON.stringify({
+              persistLastTrace({
                 address: graphSeedRef.current || address.trim(),
                 direction, depth,
                 minEth: parseFloat(minEth) || 0.1,
@@ -559,7 +596,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                 nodes: newNodes.map(n => { const p = posMap.get(n.id); return { ...n, x: p?.[0], y: p?.[1] }; }),
                 lines: logLinesRef.current,
                 completedAt: new Date().toISOString(),
-              }));
+              });
 
               // Trigger backward phase — mutate ref AFTER edges are captured
               bothPhaseRef.current = "backward";
@@ -597,7 +634,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                   if (n.x !== undefined) posMap.set(n.id, [n.x, n.y]);
                 });
               } catch {}
-              localStorage.setItem('blockchain_last_trace', JSON.stringify({
+              persistLastTrace({
                 address: graphSeedRef.current || address.trim(),
                 direction, depth,
                 minEth: parseFloat(minEth) || 0.1,
@@ -607,7 +644,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                 nodes: newNodes.map(n => { const p = posMap.get(n.id); return { ...n, x: p?.[0], y: p?.[1] }; }),
                 lines: logLinesRef.current,
                 completedAt: new Date().toISOString(),
-              }));
+              });
 
             } else {
               // Normal single-direction or context-menu merge trace
@@ -633,7 +670,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                   if (n.x !== undefined) posMap.set(n.id, [n.x, n.y]);
                 });
               } catch {}
-              localStorage.setItem('blockchain_last_trace', JSON.stringify({
+              persistLastTrace({
                 address: graphSeedRef.current || address.trim(),
                 direction, depth,
                 minEth: parseFloat(minEth) || 0.1,
@@ -643,7 +680,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                 nodes: newNodes.map(n => { const p = posMap.get(n.id); return { ...n, x: p?.[0], y: p?.[1] }; }),
                 lines: logLinesRef.current,
                 completedAt: new Date().toISOString(),
-              }));
+              });
             }
             return;
 
@@ -1005,7 +1042,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
             </div>
             <button
               onClick={() => {
-                localStorage.removeItem("blockchain_last_trace");
+                clearLastTrace();
                 setRestoredFrom(null); setEdges([]); setTraceNodes([]); setLogLines([]); setStreamDone(false);
                 handleRun();
               }}

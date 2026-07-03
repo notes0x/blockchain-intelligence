@@ -17,6 +17,7 @@ import { riskBorderColor, riskBorderWidth } from "./graph/useVisualSettings.js";
 import { applyHighlight } from "./graph/useHighlightMode.js";
 import TimelinePanel from "./graph/TimelinePanel.jsx";
 import { buildTimelineData, applyTimeline, clearTimeline } from "./graph/useTimeline.js";
+import { fetchServerState, pushServerState } from "./graph/stateSync.js";
 // NEW: EntityClustering — frontend-only node grouping (entity label, fallback
 // category); no L2 DB dependency, works under L2_AVAILABLE=false.
 import { computeClusters, buildCollapsedGraph } from "./graph/entityClustering.js";
@@ -419,17 +420,35 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   // `edges`/`nodes`; no L2 DB dependency (works under L2_AVAILABLE=false).
   const clusters = useMemo(() => computeClusters(nodes, seedAddress), [nodes, seedAddress]);
   const clustersKey = `trace_collapsed_clusters_${(seedAddress || "").toLowerCase()}`;
+  const clustersStateKey = `collapsed_clusters_${(seedAddress || "").toLowerCase()}`; // NEW: ServerSideState — server key, per seed
   const [collapsedKeys, setCollapsedKeys] = useState(() => {
     try { return new Set(JSON.parse(localStorage.getItem(clustersKey) || "[]")); }
     catch { return new Set(); }
   });
+  // Guards the write-through effect below so values we just received FROM
+  // the server (or from local hydration on a seed switch) aren't pushed
+  // straight back to the server as a redundant PUT.
+  const skipNextClusterPushRef = useRef(true);
   // Re-load persisted collapse state whenever the seed (i.e. the trace) changes.
   useEffect(() => {
     try { setCollapsedKeys(new Set(JSON.parse(localStorage.getItem(clustersKey) || "[]"))); }
     catch { setCollapsedKeys(new Set()); }
+    skipNextClusterPushRef.current = true;
+    // NEW: ServerSideState — reconcile against the server's copy for this
+    // seed; server wins when present so a cleared/new browser still sees
+    // whichever clusters were collapsed last.
+    let cancelled = false;
+    fetchServerState(clustersStateKey).then((serverKeys) => {
+      if (cancelled || !Array.isArray(serverKeys)) return;
+      skipNextClusterPushRef.current = true;
+      setCollapsedKeys(new Set(serverKeys));
+    });
+    return () => { cancelled = true; };
   }, [clustersKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     try { localStorage.setItem(clustersKey, JSON.stringify([...collapsedKeys])); } catch {}
+    if (skipNextClusterPushRef.current) { skipNextClusterPushRef.current = false; return; }
+    pushServerState(clustersStateKey, [...collapsedKeys]);
   }, [collapsedKeys, clustersKey]);
 
   const nodeToClusterKey = useMemo(() => {
@@ -760,6 +779,9 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         });
         prev.nodes = [...byId.values()];
         localStorage.setItem('blockchain_last_trace', JSON.stringify(prev));
+        // NEW: ServerSideState — debounced write-through; ticks/drags fire this
+        // often, pushServerState coalesces them into one PUT per settle.
+        pushServerState('last_trace', prev);
       } catch { /* silent */ }
     };
 

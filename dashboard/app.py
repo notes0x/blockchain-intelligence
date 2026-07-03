@@ -20,6 +20,7 @@ import re as _re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -1134,6 +1135,69 @@ def api_evidence_manifest_put(seed: str):
         (d / "manifest.json").write_text(json.dumps({"images": images}))
     except Exception as e:
         app.logger.warning(f"[evidence] manifest write failed for {seed[:10]}: {e}")
+        return jsonify({"error": "write failed"}), 500
+    return jsonify({"ok": True})
+
+
+# ── NEW: ServerSideState — durable investigation state (filesystem KV) ─────
+# Design choice: JSON files under dashboard/state/<key>.json, atomic writes
+# (temp file + os.replace, same directory so the rename stays on one
+# filesystem). No DB dependency — works identically whether L2_AVAILABLE is
+# True or False, needs no schema/migration, and survives a server restart.
+# Matches the single-analyst usage model this dashboard is built for; a
+# Postgres-backed table would only pay off once state needs to be queried
+# or shared across analysts, which isn't a current requirement. The
+# frontend keeps localStorage as a write-through cache — this endpoint is
+# additive, and if it's unreachable the UI falls back to local state exactly
+# as before this feature existed.
+STATE_DIR = Path(__file__).parent / "state"
+_STATE_KEY_RE = _re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
+
+
+def _state_path(key: str):
+    return STATE_DIR / f"{key}.json"
+
+
+@app.get("/api/state/<key>")
+def api_state_get(key: str):
+    """Return {"key", "value"} for a stored state key, or 404 if unset."""
+    if not _STATE_KEY_RE.match(key or ""):
+        return jsonify({"error": "invalid key"}), 400
+    p = _state_path(key)
+    if not p.exists():
+        return jsonify({"error": "not found"}), 404
+    try:
+        value = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        app.logger.warning(f"[state] read failed for {key}: {e}")
+        return jsonify({"error": "not found"}), 404
+    return jsonify({"key": key, "value": value})
+
+
+@app.put("/api/state/<key>")
+def api_state_put(key: str):
+    """Persist an arbitrary JSON-serializable value under `key`, atomically."""
+    if not _STATE_KEY_RE.match(key or ""):
+        return jsonify({"error": "invalid key"}), 400
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or "value" not in data:
+        return jsonify({"error": 'body must be {"value": ...}'}), 400
+    value = data["value"]
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(dir=str(STATE_DIR), prefix=f".{key}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(value, f)
+            os.replace(tmp_path, str(_state_path(key)))
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+    except Exception as e:
+        app.logger.warning(f"[state] write failed for {key}: {e}")
         return jsonify({"error": "write failed"}), 500
     return jsonify({"ok": True})
 
