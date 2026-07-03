@@ -1894,6 +1894,39 @@ def get_node_intelligence(address):
             except Exception as e:
                 app.logger.warning(f"[node/intelligence] label confidence lookup failed: {e}")
 
+    # NEW: EntityAliases — the address's other active labels (distinct
+    # sources may each label the same address differently, e.g. "Binance" /
+    # "Binance Hot Wallet 14" / "Binance 14"). Ordered by confidence (the
+    # only stored priority signal for address_labels rows — there is no
+    # defined source-ranking table), then recency. De-duped case-
+    # insensitively, and the primary label (already shown separately) is
+    # excluded so aliases never repeats what "Label" already displays.
+    aliases = []
+    if L2_AVAILABLE:
+        try:
+            alias_rows = l2_db.fetch_all(
+                """
+                SELECT label, source, confidence
+                FROM   address_labels
+                WHERE  address = %s AND is_active = TRUE
+                ORDER  BY confidence DESC NULLS LAST, created_at DESC
+                """,
+                (addr,),
+            )
+            primary_key = (label or "").strip().lower()
+            seen = {primary_key} if primary_key else set()
+            for r in (alias_rows or []):
+                alias_label = (r.get("label") or "").strip()
+                if not alias_label:
+                    continue
+                key = alias_label.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                aliases.append({"label": alias_label, "source": r.get("source")})
+        except Exception as e:
+            app.logger.warning(f"[node/intelligence] alias lookup failed: {e}")
+
     # ── 2. Related signals (most recent 5, either direction) ──────────
     sig_rows = None
     if L2_AVAILABLE:
@@ -1951,6 +1984,7 @@ def get_node_intelligence(address):
         "signals":           signals,
         "confidence":        confidence,         # NEW: SurfaceConfidence — 0-1, or null
         "confidence_source": confidence_source,   # NEW: SurfaceConfidence — "address" | "entity" | "label" | null
+        "aliases":           aliases,             # NEW: EntityAliases — [{label, source}], excludes the primary
     })
 
 

@@ -975,6 +975,97 @@ class TestNodeIntelligenceEndpoint:
         assert data["confidence"] == 0.3
         assert data["confidence_source"] == "label"
 
+    # ── NEW: EntityAliases — distinct other active labels ────────────
+
+    @staticmethod
+    def _alias_row(label, source="etherscan", confidence=0.8):
+        return {"label": label, "source": source, "confidence": confidence}
+
+    def _fake_fetch_all_aliases(self, alias_rows):
+        """Dispatch fetch_all by SQL text so the alias query and the signals
+        query (both fetch_all) can return different fixtures in one test —
+        _patch_l2's fetch_all mock can't distinguish them (same value for
+        every call), so tests that need both use this instead."""
+        def fake(sql, params=None):
+            if "FROM   address_labels" in sql:
+                return alias_rows
+            return []  # signals
+        return fake
+
+    def test_aliases_excludes_primary_and_dedupes_case_insensitively(self, client, monkeypatch):
+        # primary label (via _ADDR_ROW) is "Test Exchange Hot Wallet"
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._ADDR_ROW)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", self._fake_fetch_all_aliases([
+            self._alias_row("Binance", source="etherscan", confidence=0.95),
+            self._alias_row("binance", source="dune", confidence=0.90),               # case-insensitive dup of "Binance"
+            self._alias_row("Binance Hot Wallet 14", source="arkham", confidence=0.85),
+            self._alias_row("Test Exchange Hot Wallet", source="inferred", confidence=0.99),  # == primary -> excluded
+        ]))
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        labels = [a["label"] for a in data["aliases"]]
+        assert "Test Exchange Hot Wallet" not in labels
+        assert labels.count("Binance") == 1
+        assert "binance" not in labels  # the case-insensitive dup was collapsed, not kept as a second entry
+        assert "Binance Hot Wallet 14" in labels
+        assert len(data["aliases"]) == 2  # Binance + Binance Hot Wallet 14 only
+
+    def test_alias_entries_carry_source(self, client, monkeypatch):
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._ADDR_ROW)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", self._fake_fetch_all_aliases([
+            self._alias_row("Binance", source="etherscan", confidence=0.95),
+        ]))
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["aliases"] == [{"label": "Binance", "source": "etherscan"}]
+
+    def test_aliases_preserve_query_order_after_dedup(self, client, monkeypatch):
+        # The route trusts the SQL ORDER BY (confidence DESC) for priority;
+        # this asserts Python-side dedup doesn't scramble that order.
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._ADDR_ROW)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", self._fake_fetch_all_aliases([
+            self._alias_row("Highest Confidence", confidence=0.99),
+            self._alias_row("Middle Confidence", confidence=0.7),
+            self._alias_row("Lowest Confidence", confidence=0.2),
+        ]))
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert [a["label"] for a in data["aliases"]] == \
+            ["Highest Confidence", "Middle Confidence", "Lowest Confidence"]
+
+    def test_aliases_empty_for_single_label_address(self, client, monkeypatch):
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._ADDR_ROW)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", self._fake_fetch_all_aliases([
+            self._alias_row("Test Exchange Hot Wallet"),  # only the primary label is on file
+        ]))
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["aliases"] == []
+
+    def test_aliases_empty_when_no_labels_at_all(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=self._ADDR_ROW, fetch_all=[])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["aliases"] == []
+
+    def test_aliases_empty_for_unknown_address(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=None, fetch_all=[])
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["aliases"] == []
+
+    def test_aliases_empty_on_db_error_not_500(self, client, monkeypatch):
+        def boom(sql, params=None):
+            raise RuntimeError("connection refused")
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", boom)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", boom)
+        resp = client.get(f"/api/node/intelligence/{self.ADDR}")
+        assert resp.status_code == 200
+        assert resp.get_json()["aliases"] == []
+
+    def test_aliases_skip_blank_label_rows(self, client, monkeypatch):
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._ADDR_ROW)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", self._fake_fetch_all_aliases([
+            self._alias_row(""), self._alias_row("   "), self._alias_row(None),
+            self._alias_row("Real Alias"),
+        ]))
+        data = client.get(f"/api/node/intelligence/{self.ADDR}").get_json()
+        assert data["aliases"] == [{"label": "Real Alias", "source": "etherscan"}]
+
 
 class TestTraceMinUsd:
     """/api/trace — min_usd threading (Deliverable 2)."""

@@ -113,6 +113,14 @@ describe("normalizeSummaryIntel — Investigate context (summary JSON only)", ()
     assert.equal(normalizeSummaryIntel({ address: "0xbare" }).risk.confidence, null);
     assert.equal(normalizeSummaryIntel(null).risk.confidence, null);
   });
+
+  // NEW: EntityAliases — the summary carries a single Layer-1 label, no
+  // multi-source aliases; always empty in this context.
+  test("aliases is always an empty array — no multi-source aliases in the summary schema", () => {
+    assert.deepEqual(normalizeSummaryIntel(summary()).identity.aliases, []);
+    assert.deepEqual(normalizeSummaryIntel({ address: "0xbare" }).identity.aliases, []);
+    assert.deepEqual(normalizeSummaryIntel(null).identity.aliases, []);
+  });
 });
 
 describe("normalizeTraceIntel — trace/graph context", () => {
@@ -196,6 +204,24 @@ describe("normalizeTraceIntel — trace/graph context", () => {
     const intel = normalizeTraceIntel({ address: "0xseed", apiData, edges: [], nodes: [] });
     assert.equal(intel.risk.confidence, 0);
     assert.equal(intel.risk.confidenceSource, "label");
+  });
+
+  // NEW: EntityAliases — maps apiData.aliases straight through.
+  test("maps aliases when present", () => {
+    const apiData = { risk_score: 40, aliases: [{ label: "Binance", source: "etherscan" }, { label: "Binance 14", source: "dune" }] };
+    const intel = normalizeTraceIntel({ address: "0xseed", apiData, edges: [], nodes: [] });
+    assert.deepEqual(intel.identity.aliases, [{ label: "Binance", source: "etherscan" }, { label: "Binance 14", source: "dune" }]);
+  });
+
+  test("aliases empty array when apiData has none or is null", () => {
+    assert.deepEqual(normalizeTraceIntel({ address: "0xseed", apiData: { aliases: [] }, edges: [], nodes: [] }).identity.aliases, []);
+    assert.deepEqual(normalizeTraceIntel({ address: "0xseed", apiData: null, edges: [], nodes: [] }).identity.aliases, []);
+  });
+
+  test("aliases empty array when apiData omits it (older response shape)", () => {
+    const apiData = { risk_score: 40 };
+    const intel = normalizeTraceIntel({ address: "0xseed", apiData, edges: [], nodes: [] });
+    assert.deepEqual(intel.identity.aliases, []);
   });
 });
 

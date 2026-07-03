@@ -296,6 +296,26 @@ export default function NodeIntelPanel({
             </div>
             <Row label="Chain"  value={intel?.identity?.chain || "ethereum"} />
             <Row label="Source" value={intel?.identity?.source || "—"} />
+            {/* NEW: EntityAliases — other active labels for this address
+                (excludes the primary "Label" above, already de-duped
+                server-side). Hidden entirely when empty rather than "—",
+                matching how Top Counterparties degrades elsewhere in this
+                file. */}
+            {intel?.identity?.aliases?.length > 0 && (
+              <div style={{ marginTop: 6 }}>
+                <div style={{ color: C.textS, fontSize: 11, marginBottom: 4 }}>Also known as</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                  {intel.identity.aliases.map((a, i) => (
+                    <span key={`${a.label}-${i}`} title={a.source ? `via ${a.source}` : undefined}
+                      style={{ fontSize: 10, color: C.textP, background: "var(--bg-elevated)",
+                        border: `1px solid ${C.borderD}`, borderRadius: 3, padding: "2px 7px" }}>
+                      {a.label}
+                      {a.source && <span style={{ color: C.textS }}> · {a.source}</span>}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         )}
       </Section>

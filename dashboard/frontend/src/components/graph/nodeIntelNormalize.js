@@ -11,7 +11,8 @@
  *
  * SHARED SHAPE (both normalizers return exactly this):
  *   {
- *     address, identity: { label, category, chain, source },
+ *     address, identity: { label, category, chain, source,
+ *                           aliases: [{label, source}] },
  *     risk: { score, priorityLabel, flags: [{key,label,color}], isSanctioned,
  *             confidence, confidenceSource },
  *     exposure: <computeNodeExposure() result> | null,
@@ -118,6 +119,9 @@ export function normalizeTraceIntel({ address, apiData, edges = [], nodes = [] }
       category: apiData?.category || CATEGORY_FALLBACK,
       chain:    apiData?.chain || "ethereum",
       source:   apiData?.best_label_source || null,
+      // NEW: EntityAliases — the address's other active labels (already
+      // excludes the primary and is de-duped server-side).
+      aliases:  apiData?.aliases || [],
     },
     risk: {
       score:         apiData?.risk_score ?? 0,
@@ -175,6 +179,9 @@ export function normalizeSummaryIntel(summary) {
       category: ident.category || CATEGORY_FALLBACK,
       chain:    s.chain || "ethereum",
       source:   null, // no equivalent in the summary schema
+      // NEW: EntityAliases — the Phase-6 summary carries a single Layer-1
+      // label, no multi-source aliases; always empty in this context.
+      aliases:  [],
     },
     risk: {
       score:         null, // no numeric 0-100 score in the summary — priority chip instead
