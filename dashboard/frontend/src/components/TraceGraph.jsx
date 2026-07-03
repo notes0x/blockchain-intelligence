@@ -24,6 +24,9 @@ import { computeClusters, buildCollapsedGraph } from "./graph/entityClustering.j
 // NEW: ReportGeneration — same exposure algorithm the node panel already
 // renders, reused so the report can never diverge from what's on screen.
 import { computeNodeExposure } from "./graph/exposureEngine.js";
+// NEW: PathHighlighting — shortest directed route between two chosen nodes;
+// no L2 DB dependency, works under L2_AVAILABLE=false.
+import { pathHighlight, applyPathHighlight } from "./graph/pathHighlight.js";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -148,6 +151,56 @@ function CollapseIcon() {
       <polyline points="1,8 1,12 5,12" />
       <line x1="6" y1="7" x2="1" y2="12" />
     </svg>
+  );
+}
+
+// NEW: PathHighlighting — small, non-blocking status readout for the active
+// path selection (which endpoint(s) are set, whether a route was found, and
+// its summed value) plus a one-click clear. Rendered in both the normal and
+// expanded views, same as Toolbar/Minimap.
+function PathStatusBadge({ sourceId, targetId, result, onClear }) {
+  if (!sourceId && !targetId) return null;
+
+  const short = (id) => (id ? `${id.slice(0, 6)}…${id.slice(-4)}` : "?");
+  let text, borderColor;
+  if (!sourceId || !targetId) {
+    text = `PATH: ${short(sourceId || targetId)} — pick ${sourceId ? "a target" : "a source"}`;
+    borderColor = "var(--border-normal, #2A3142)";
+  } else if (result?.found) {
+    const hops = Math.max(0, result.pathNodeIds.size - 1);
+    const value = result.totalValue > 0
+      ? (result.valueMode === "usd"
+          ? ` · $${result.totalValue.toLocaleString(undefined, { maximumFractionDigits: 0 })}`
+          : ` · ${result.totalValue.toFixed(4)} ETH`)
+      : "";
+    text = `ROUTE FOUND: ${hops} hop${hops === 1 ? "" : "s"}${value}`;
+    borderColor = "#22C55E";
+  } else {
+    text = `NO ROUTE: ${short(sourceId)} → ${short(targetId)}`;
+    borderColor = "#EF4444";
+  }
+
+  return (
+    <div style={{
+      position: "absolute", top: 12, right: 12, zIndex: 40,
+      display: "flex", alignItems: "center", gap: 8,
+      background: "rgba(19,22,32,0.9)", backdropFilter: "blur(4px)",
+      border: `1px solid ${borderColor}`, borderRadius: 4,
+      padding: "5px 9px", fontFamily: "var(--font-mono)", fontSize: "0.55rem",
+      letterSpacing: "0.04em", color: "#E2E8F0", whiteSpace: "nowrap",
+    }}>
+      <span>{text}</span>
+      <button
+        onClick={onClear}
+        title="Clear path"
+        style={{
+          background: "none", border: "none", color: "#94A3B8", cursor: "pointer",
+          fontSize: "0.62rem", padding: 0, lineHeight: 1,
+        }}
+      >
+        ✕
+      </button>
+    </div>
   );
 }
 
@@ -407,6 +460,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   // NEW: Phase 7 — investigation timeline (temporal graph scrubbing)
   const [timelineActive, setTimelineActive] = useState(false);
   const timelineApplierRef = useRef(null);
+  // NEW: PathHighlighting — shortest directed route between two chosen nodes.
+  const [pathSourceId, setPathSourceId] = useState(null);
+  const [pathTargetId, setPathTargetId] = useState(null);
+  const pathApplierRef = useRef(null);
   // Category filter toggles persist across sessions (analyst preference)
   const [hiddenCategories, setHiddenCategories] = useState(() => {
     try { return new Set(JSON.parse(localStorage.getItem("trace_hidden_categories") || "[]")); }
@@ -473,6 +530,17 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       return next;
     });
   }
+
+  // NEW: PathHighlighting — computed over the effective (possibly collapsed)
+  // graph so node ids match what's actually rendered via selRef. SEAM: this
+  // does not reach inside a collapsed entity cluster — a path through one of
+  // a cluster's real member wallets is represented (if at all) via the
+  // synthetic super-node here. Expand the cluster first for full-resolution
+  // path-finding through it (see pathHighlight.js header for the full note).
+  const pathResult = useMemo(
+    () => (pathSourceId && pathTargetId) ? pathHighlight(cNodes, cEdges, pathSourceId, pathTargetId) : null,
+    [pathSourceId, pathTargetId, cNodes, cEdges]
+  );
 
   const collapseAllActive = clusters.size > 0 && [...clusters.keys()].every((k) => collapsedKeys.has(k));
   function toggleCollapseAll() {
@@ -1477,6 +1545,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     // NEW: Phase 7 — re-apply timeline filter after rebuild (TimelinePanel will
     // push the exact scrub position on its next tick)
     if (timelineApplierRef.current) timelineApplierRef.current();
+    // NEW: PathHighlighting — re-apply any active path highlight after rebuild
+    if (pathApplierRef.current) pathApplierRef.current();
     applyCategoryFilters();
 
     return () => {
@@ -1630,6 +1700,28 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     </button>
   );
 
+  // NEW: PathHighlighting — shared between the cluster-node and normal-node
+  // menu branches below. Works on super-nodes too: cNodes/cEdges already
+  // substitute super-nodes as ordinary nodes in the effective graph, so
+  // picking one as a path endpoint just works via the same BFS (see the
+  // SEAM note on pathResult above for what it does NOT reach into).
+  const pathMenuItems = contextMenu.nodeId && (
+    <>
+      <div style={{ height: "1px", background: "var(--border-dim, #1E2433)", margin: "3px 0" }} />
+      <MenuItem onClick={() => { setPathSource(contextMenu.nodeId); closeMenu(); }}>
+        🎯 Set as path source{pathSourceId === contextMenu.nodeId ? " ✓" : ""}
+      </MenuItem>
+      <MenuItem onClick={() => { setPathTarget(contextMenu.nodeId); closeMenu(); }}>
+        🏁 Set as path target{pathTargetId === contextMenu.nodeId ? " ✓" : ""}
+      </MenuItem>
+      {(pathSourceId || pathTargetId) && (
+        <MenuItem onClick={() => { clearPath(); closeMenu(); }}>
+          ✕ Clear path
+        </MenuItem>
+      )}
+    </>
+  );
+
   const contextMenuEl = contextMenu.visible && (
     <div
       style={{
@@ -1669,9 +1761,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           menu (it isn't a real address, so the normal address-oriented actions
           don't apply). */}
       {menuIsClusterNode ? (
-        <MenuItem onClick={() => { toggleCluster(menuClusterMeta._clusterKey, false); closeMenu(); }}>
-          ⊞ Expand group ({menuClusterMeta?._memberCount} wallets)
-        </MenuItem>
+        <>
+          <MenuItem onClick={() => { toggleCluster(menuClusterMeta._clusterKey, false); closeMenu(); }}>
+            ⊞ Expand group ({menuClusterMeta?._memberCount} wallets)
+          </MenuItem>
+          {pathMenuItems}
+        </>
       ) : (
         <>
           <MenuItem onClick={() => { onNodeClick?.(contextMenu.nodeId); closeMenu(); }}>
@@ -1691,6 +1786,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           <MenuItem onClick={() => { onTrace?.(contextMenu.nodeId, "backward"); closeMenu(); }}>
             ← Trace backward from here
           </MenuItem>
+          {pathMenuItems}
           <MenuItem onClick={async () => {
             const text = contextMenu.nodeId || "";
             let success = false;
@@ -1836,6 +1932,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     if (mode && timelineActive) {          // NEW: Phase 7 — clear timeline when highlight opens
       handleTimelineClose();
     }
+    // NEW: PathHighlighting — clear an active path when highlight mode opens
+    if (mode && (pathSourceId || pathTargetId)) {
+      setPathSourceId(null);
+      setPathTargetId(null);
+    }
     setHighlightMode(mode);
     if (!mode) setWatchlistAddrs(new Set());
   };
@@ -1861,8 +1962,10 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     if (timelineActive) {
       handleTimelineClose();
     } else {
-      // Opening timeline: clear highlight mode to avoid conflicting opacity
+      // Opening timeline: clear highlight mode and any active path to avoid
+      // conflicting opacity (NEW: PathHighlighting)
       if (highlightMode) handleHighlight(null);
+      if (pathSourceId || pathTargetId) { setPathSourceId(null); setPathTargetId(null); }
       setTimelineActive(true);
     }
   };
@@ -1875,6 +1978,40 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       applyTimeline(timelineData?.maxTime || 0, selRef.current, cEdges);
     }
   };
+
+  // ── NEW: PathHighlighting ──────────────────────────────────────────
+  // Mutually exclusive with highlight mode and the timeline (same
+  // "opening one clears the other" convention already used between those
+  // two) so no two systems fight over the same D3 opacity attribute.
+  const setPathSource = (id) => {
+    if (pathTargetId) {
+      if (highlightMode) handleHighlight(null);
+      if (timelineActive) handleTimelineClose();
+    }
+    setPathSourceId(id);
+  };
+  const setPathTarget = (id) => {
+    if (pathSourceId) {
+      if (highlightMode) handleHighlight(null);
+      if (timelineActive) handleTimelineClose();
+    }
+    setPathTargetId(id);
+  };
+  const clearPath = () => {
+    setPathSourceId(null);
+    setPathTargetId(null);
+  };
+
+  // Apply/clear path opacity whenever the computed path changes — same
+  // no-rebuild live-selection mechanism as highlight mode (D5 above).
+  useEffect(() => {
+    if (!selRef.current) return;
+    applyPathHighlight(pathResult, selRef.current);
+  }, [pathResult]);
+
+  // Re-applier stored in a ref so buildGraph can re-run path highlighting
+  // after a rebuild resets D3 attrs (mirrors highlightApplierRef/timelineApplierRef).
+  pathApplierRef.current = () => applyPathHighlight(pathResult, selRef.current);
 
   return (
     <>
@@ -1961,6 +2098,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               collapseAllActive={collapseAllActive} onToggleCollapseAll={toggleCollapseAll} hasClusters={clusters.size > 0}
               onGenerateReport={openReportModal}
             />
+            {/* NEW: PathHighlighting — active path status + clear */}
+            <PathStatusBadge sourceId={pathSourceId} targetId={pathTargetId} result={pathResult} onClear={clearPath} />
             <Minimap
               key={`mini-x-${graphNonce}`}
               nodes={graphApiRef.current?.nodes} seed={(seedAddress || "").toLowerCase()}
@@ -2060,6 +2199,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             collapseAllActive={collapseAllActive} onToggleCollapseAll={toggleCollapseAll} hasClusters={clusters.size > 0}
             onGenerateReport={openReportModal}
           />
+          {/* NEW: PathHighlighting — active path status + clear */}
+          <PathStatusBadge sourceId={pathSourceId} targetId={pathTargetId} result={pathResult} onClear={clearPath} />
           <Minimap
             key={`mini-n-${graphNonce}`}
             nodes={graphApiRef.current?.nodes} seed={(seedAddress || "").toLowerCase()}

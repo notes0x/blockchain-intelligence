@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test src/components/graph/*.test.js"
   },
   "dependencies": {
     "ansi-to-html": "^0.7.2",
