@@ -133,7 +133,7 @@ function SignalArtifact({ art }) {
   );
 }
 
-export default function CasesTab({ onReopenTrace }) {
+export default function CasesTab({ onReopenTrace, preselectCaseId = null, onCaseIdConsumed }) {
   const { activeCaseId, setActiveCase, clearActiveCase } = useActiveCase();
   const [cases, setCases]             = useState([]);
   const [listLoading, setListLoading] = useState(true);
@@ -163,6 +163,15 @@ export default function CasesTab({ onReopenTrace }) {
       .finally(() => setListLoading(false));
   }
   useEffect(() => { fetchCases(); }, []);
+
+  // NEW: ConnectedCases — arrival via "#cases/<id>" (a click in
+  // ConnectedCasesSection). One-shot: select it, then tell App.jsx it's
+  // been consumed, mirroring prefilledAddress/consumePrefill elsewhere.
+  useEffect(() => {
+    if (!preselectCaseId) return;
+    selectCase(Number(preselectCaseId));
+    onCaseIdConsumed?.();
+  }, [preselectCaseId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function selectCase(id) {
     setSelectedId(id); setDetailLoading(true);

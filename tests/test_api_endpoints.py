@@ -1534,3 +1534,96 @@ class TestCaseArtifactsEndpoint:
         sql, params = fetch_all.call_args[0]
         assert "ref_id" not in sql
         assert params == (self.CASE_ID,)
+
+
+class TestAddressCasesEndpoint:
+    """GET /api/address/<address>/cases — 'this address also appears in
+    case #12', for NodeIntelPanel's Connected investigations section."""
+
+    ADDR = "0xABCDEF1234567890abcdef1234567890ABCDEF12"
+
+    def _row(self, case_id=1, title="Investigation Alpha", status="open", artifact_types=None):
+        return {
+            "case_id": case_id, "title": title, "status": status,
+            "artifact_types": artifact_types if artifact_types is not None else ["address_label"],
+        }
+
+    def test_address_in_no_case_returns_empty_list(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_all=[])
+        resp = client.get(f"/api/address/{self.ADDR}/cases")
+        assert resp.status_code == 200
+        assert resp.get_json() == {"cases": []}
+
+    def test_address_in_one_case(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_all=[self._row()])
+        data = client.get(f"/api/address/{self.ADDR}/cases").get_json()
+        assert data["cases"] == [
+            {"case_id": 1, "title": "Investigation Alpha", "status": "open", "artifact_types": ["address_label"]}
+        ]
+
+    def test_address_in_multiple_cases_returned_distinct(self, client, monkeypatch):
+        rows = [
+            self._row(case_id=1, title="Case One", artifact_types=["address_label"]),
+            self._row(case_id=2, title="Case Two", artifact_types=["note", "trace_snapshot"]),
+        ]
+        _patch_l2(monkeypatch, fetch_all=rows)
+        data = client.get(f"/api/address/{self.ADDR}/cases").get_json()
+        case_ids = [c["case_id"] for c in data["cases"]]
+        assert case_ids == [1, 2]
+        assert len(case_ids) == len(set(case_ids))  # distinct, not once per artifact row
+
+    def test_artifact_types_sorted(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_all=[self._row(artifact_types=["trace_snapshot", "address_label", "note"])])
+        data = client.get(f"/api/address/{self.ADDR}/cases").get_json()
+        assert data["cases"][0]["artifact_types"] == ["address_label", "note", "trace_snapshot"]
+
+    def test_address_normalized_to_lowercase_for_lookup(self, client, monkeypatch):
+        fetch_all = MagicMock(return_value=[])
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
+        client.get(f"/api/address/{self.ADDR}/cases")
+        sql, params = fetch_all.call_args[0]
+        assert params == (self.ADDR.lower(), self.ADDR.lower())
+
+    def test_query_is_parameterized_with_fixed_fragments(self, client, monkeypatch):
+        # Mirrors the Phase-12 ?ref_id= filter tests: fixed WHERE fragments,
+        # values only ever passed as %s params — never string-interpolated.
+        fetch_all = MagicMock(return_value=[])
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
+        client.get(f"/api/address/{self.ADDR}/cases")
+        sql, params = fetch_all.call_args[0]
+        assert "LOWER(ca.ref_id) = %s" in sql
+        assert "LOWER(ca.payload->>'address') = %s" in sql
+        assert "GROUP  BY c.id, c.title, c.status" in sql or "GROUP BY c.id, c.title, c.status" in sql
+        assert self.ADDR.lower() not in sql  # the address never appears in the SQL text itself
+        assert params == (self.ADDR.lower(), self.ADDR.lower())
+
+    def test_malformed_address_returns_200_empty_not_400(self, client, monkeypatch):
+        # No format gate (matches /api/node/intelligence's convention) — a
+        # malformed address just naturally matches zero rows.
+        _patch_l2(monkeypatch, fetch_all=[])
+        resp = client.get("/api/address/not-a-valid-address/cases")
+        assert resp.status_code == 200
+        assert resp.get_json() == {"cases": []}
+
+    def test_empty_address_returns_empty_list(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_all=[])
+        resp = client.get("/api/address/ /cases")
+        assert resp.status_code == 200
+        assert resp.get_json() == {"cases": []}
+
+    def test_db_error_returns_200_empty_not_500(self, client, monkeypatch):
+        def boom(sql, params=None):
+            raise RuntimeError("connection refused")
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", boom)
+        resp = client.get(f"/api/address/{self.ADDR}/cases")
+        assert resp.status_code == 200
+        assert resp.get_json() == {"cases": []}
+
+    def test_l2_unavailable_returns_empty_list_without_querying(self, client, monkeypatch):
+        monkeypatch.setattr(app_module, "L2_AVAILABLE", False)
+        fetch_all = MagicMock(return_value=[self._row()])
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
+        resp = client.get(f"/api/address/{self.ADDR}/cases")
+        assert resp.status_code == 200
+        assert resp.get_json() == {"cases": []}
+        fetch_all.assert_not_called()

@@ -4,6 +4,11 @@ import { formatExposurePct, formatExposureAmount } from "./exposureEngine.js";
 // Phase-10 note case artifact (ref_id = address). Purely additive: a new
 // Section below, nothing existing changes.
 import AnnotationEditor from "./AnnotationEditor.jsx";
+// NEW: ConnectedCases — "this address also appears in case #12." Fetches
+// its own data (GET /api/address/<address>/cases) independent of the intel
+// source, so it works in both the trace/drawer and Investigate/inline
+// contexts. Hides itself entirely when empty.
+import ConnectedCasesSection from "./ConnectedCasesSection.jsx";
 
 /**
  * NodeIntelPanel — the shared, presentational node-intelligence panel.
@@ -488,6 +493,10 @@ export default function NodeIntelPanel({
           })
         )}
       </Section>
+
+      {/* NEW: ConnectedCases — "this address also appears in case #12."
+          Self-contained: renders nothing when there are no connected cases. */}
+      <ConnectedCasesSection address={address} />
 
       {/* NEW: NodeTxAnnotations — notes + tags on this address, saved into a
           case file (Phase-10 note artifact, ref_id = address). */}

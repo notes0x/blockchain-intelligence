@@ -2520,6 +2520,67 @@ def api_cases_artifacts_list(case_id: int):
     return jsonify({"count": len(artifacts), "artifacts": artifacts})
 
 
+# NEW: ConnectedCases — a dedicated route (not folded into
+# /api/node/intelligence) so the node panel's "Connected investigations"
+# section works in BOTH contexts it renders in: the trace-graph drawer
+# (fed by /api/node/intelligence) AND the Investigate inline panel (fed by
+# the Phase-6 summary JSON, which has no DB access at all). The panel just
+# fetches this route whenever it has an address, independent of which
+# source supplied the rest of the intel.
+@app.get("/api/address/<address>/cases")
+def api_address_cases(address):
+    """Cases where this address already appears in case_artifacts —
+    'this address also appears in case #12'.
+
+    Counts two sources (a case matching via either or both is returned
+    once, distinct — see the GROUP BY):
+      - case_artifacts.ref_id — address_label / note annotations
+        (Phases 10/12) whose ref_id IS the address.
+      - trace_snapshot artifacts' payload->>'address' — the seed address
+        of a saved trace snapshot.
+
+    Parameterized SQL only: the WHERE clause is a fixed string: two
+    fragments, two %s value placeholders — no per-request string building,
+    mirroring api_cases_artifacts_list's ?ref_id= filter.
+
+    DB-gated: L2_AVAILABLE=false or any failure -> []. No address-format
+    gate (consistent with /api/node/intelligence's existing convention) —
+    a malformed address just naturally matches zero rows, so there's no
+    separate 400 branch for the panel to special-case."""
+    addr = (address or "").strip().lower()
+    if not addr or not L2_AVAILABLE:
+        return jsonify({"cases": []})
+
+    try:
+        rows = l2_db.fetch_all(
+            """
+            SELECT c.id AS case_id, c.title, c.status,
+                   ARRAY_AGG(DISTINCT ca.artifact_type) AS artifact_types
+            FROM   case_artifacts ca
+            JOIN   cases c ON c.id = ca.case_id
+            WHERE  LOWER(ca.ref_id) = %s
+                OR (ca.artifact_type = 'trace_snapshot' AND LOWER(ca.payload->>'address') = %s)
+            GROUP  BY c.id, c.title, c.status
+            ORDER  BY c.id DESC
+            """,
+            (addr, addr),
+        )
+    except Exception as e:
+        app.logger.warning(f"[address/cases] lookup failed for {addr}: {e}")
+        return jsonify({"cases": []})
+
+    cases = [
+        {
+            "case_id":        r["case_id"],
+            "title":          r["title"],
+            "status":         r["status"],
+            "artifact_types": sorted(r["artifact_types"] or []),
+        }
+        for r in (rows or [])
+    ]
+    return jsonify({"cases": cases})
+
+
 @app.patch("/api/cases/<int:case_id>")
 def api_cases_update(case_id: int):
     """Update any of: title, description, seed_address, status, priority,

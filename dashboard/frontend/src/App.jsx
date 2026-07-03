@@ -24,10 +24,18 @@ const TABS = [
   { id: "cases",       label: "Cases",       Icon: FolderIcon },
 ];
 
+// NEW: ConnectedCases — the hash may carry a one-shot param after the tab,
+// e.g. "#cases/12" (ConnectedCasesSection navigating to a specific case).
+// Only the "cases" tab currently uses this; every other tab ignores it.
+function parseHash() {
+  const raw = window.location.hash.replace("#", "");
+  const [tabPart, param] = raw.split("/");
+  const tab = TABS.find((t) => t.id === tabPart)?.id ?? "control";
+  return { tab, param: param || null };
+}
+
 function getHashTab() {
-  const hash = window.location.hash.replace("#", "");
-  // Control is the default tab when no (or an unknown) hash is present
-  return TABS.find((t) => t.id === hash)?.id ?? "control";
+  return parseHash().tab;
 }
 
 function formatUTC() {
@@ -67,9 +75,20 @@ export default function App() {
   const [labelModalAddress, setLabelModalAddress]   = useState(null);
   const [labelRefreshKey, setLabelRefreshKey]       = useState(0);
 
+  // NEW: ConnectedCases — one-shot "arrival intent" for the cases tab, e.g.
+  // arriving via "#cases/12" from ConnectedCasesSection. Only ever SET here
+  // (never cleared on a plain hash change with no param, to avoid a race
+  // against the tab-sync effect below rewriting the hash); CasesTab clears
+  // it itself once consumed, mirroring prefilledAddress/consumePrefill.
+  const [preselectCaseId, setPreselectCaseId] = useState(() => parseHash().param);
+
   // Hash routing
   useEffect(() => {
-    const onHash = () => setActiveTab(getHashTab());
+    const onHash = () => {
+      const { tab, param } = parseHash();
+      setActiveTab(tab);
+      if (param) setPreselectCaseId(param);
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -424,7 +443,11 @@ export default function App() {
             <CompareTab onInvestigate={(addr) => navigateTo("investigate", addr)} />
           )}
           {activeTab === "cases" && (
-            <CasesTab onReopenTrace={handleReopenTrace} />
+            <CasesTab
+              onReopenTrace={handleReopenTrace}
+              preselectCaseId={preselectCaseId}
+              onCaseIdConsumed={() => setPreselectCaseId(null)}
+            />
           )}
         </main>
       </div>
