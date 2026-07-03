@@ -4,6 +4,9 @@ import ScoreCard from "./ScoreCard.jsx";
 import LabelButton from "./LabelButton.jsx";
 import { SearchIcon } from "./Icons.jsx";
 import { fetchServerState, pushServerState } from "./graph/stateSync.js";
+// NEW: InvestigateIntelPanel — shared node-intelligence panel, embedded here
+// and fed by the Phase-6 investigation_summary.json.
+import InvestigateIntelPanel from "./InvestigateIntelPanel.jsx";
 
 const CHAINS = ["ethereum", "arbitrum", "polygon", "base", "optimism", "bsc", "avalanche"];
 
@@ -428,6 +431,19 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
 
         {streamDone && jobId && (
           <ScoreCard lines={lines} jobId={jobId} streamDone={streamDone} onPriority={handlePriority} />
+        )}
+
+        {/* NEW: InvestigateIntelPanel — embedded node intelligence, one
+            surface instead of bouncing to the Trace tab to see entity intel.
+            "Trace forward/backward/both" actually launch the job (see
+            onTrace below), not just prefill the address. */}
+        {streamDone && jobId && streamStatus !== "cancelled" && (
+          <InvestigateIntelPanel
+            jobId={jobId}
+            streamDone={streamDone}
+            address={address}
+            onTraceLaunch={(addr, dir) => onTrace?.(addr, dir)}
+          />
         )}
 
         {streamDone && files.length > 0 && (

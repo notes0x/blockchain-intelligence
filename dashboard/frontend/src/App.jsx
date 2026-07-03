@@ -48,6 +48,10 @@ export default function App() {
 
   const [prefilledAddress, setPrefilledAddress]     = useState("");
   const [prefilledTab, setPrefilledTab]             = useState(null);
+  // NEW: InvestigateIntelPanel — direction to auto-launch on arrival, or
+  // null for the existing prefill-only behavior (e.g. Monitor/Triage/Signals
+  // "Investigate" links, or the Investigate tab's own "Trace this address").
+  const [prefilledAutoTrace, setPrefilledAutoTrace] = useState(null);
   const [investigateJob, setInvestigateJob]         = useState(null);
   const [traceJob, setTraceJob]                     = useState(null);
   const [caseTraceJob, setCaseTraceJob]             = useState(null);
@@ -100,15 +104,20 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
-  const navigateTo = useCallback((tab, address = "") => {
+  // NEW: InvestigateIntelPanel — optional third arg actually kicks off a
+  // trace job on arrival (see TraceTab's autoTraceDirection prop) instead of
+  // just filling the address field for the analyst to click "Run Trace".
+  const navigateTo = useCallback((tab, address = "", autoTraceDirection = null) => {
     setPrefilledAddress(address);
     setPrefilledTab(tab);
+    setPrefilledAutoTrace(autoTraceDirection);
     setActiveTab(tab);
   }, []);
 
   const consumePrefill = useCallback(() => {
     setPrefilledAddress("");
     setPrefilledTab(null);
+    setPrefilledAutoTrace(null);
   }, []);
 
   const handleReopenTrace = useCallback((payload) => {
@@ -385,7 +394,7 @@ export default function App() {
               onJobStart={setInvestigateJob}
               prefillAddress={prefilledTab === "investigate" ? prefilledAddress : ""}
               onConsumed={consumePrefill}
-              onTrace={(addr) => navigateTo("trace", addr)}
+              onTrace={(addr, dir) => navigateTo("trace", addr, dir)}
               lines={investigateLines}
               onLinesUpdate={setInvestigateLines}
               onLabelAddress={(address) => setLabelModalAddress(address)}
@@ -396,6 +405,7 @@ export default function App() {
               job={traceJob}
               onJobStart={setTraceJob}
               prefillAddress={prefilledTab === "trace" ? prefilledAddress : ""}
+              autoTraceDirection={prefilledTab === "trace" ? prefilledAutoTrace : null}
               onConsumed={consumePrefill}
               onInvestigate={(addr) => navigateTo("investigate", addr)}
               caseSnapshot={caseTraceJob}

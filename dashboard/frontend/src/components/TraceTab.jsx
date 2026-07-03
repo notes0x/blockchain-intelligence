@@ -105,7 +105,7 @@ function TerminalIcon() {
 
 // job prop = { jobId, address, chain, direction, depth, minEth, minUsd } | null — lifted from App.jsx.
 // Lazy initialisers read it once on mount; subsequent prop changes are ignored by useState.
-export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, onInvestigate, caseSnapshot = null, onCaseSnapshotConsumed }) {
+export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDirection = null, onConsumed, onInvestigate, caseSnapshot = null, onCaseSnapshotConsumed }) {
   const [address, setAddress] = useState(() => job?.address ?? "");
   const [chain, setChain] = useState(() => job?.chain ?? "ethereum");
   const [direction, setDirection] = useState(() => job?.direction ?? "forward");
@@ -335,9 +335,18 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
   useEffect(() => {
     if (prefillAddress) {
       setAddress(prefillAddress);
+      // NEW: InvestigateIntelPanel — actually launch the trace (not just
+      // fill the address field) when the caller requested it, e.g. "Trace
+      // forward/backward/both" from the embedded intel panel in the
+      // Investigate view. Fresh (non-merge) launch, same as clicking
+      // "Run Trace" — mirrors handleTraceFrom's fresh-launch shape.
+      if (autoTraceDirection) {
+        setDirection(autoTraceDirection);
+        runTrace(prefillAddress, autoTraceDirection, false);
+      }
       onConsumed?.();
     }
-  }, [prefillAddress]);
+  }, [prefillAddress, autoTraceDirection]);
 
   async function runTrace(addr, dir, merge = false) {
     if (!addr) { setError("Enter an address."); return; }
