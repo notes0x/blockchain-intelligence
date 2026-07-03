@@ -1046,6 +1046,30 @@ def api_generate_report():
     except Exception as e:
         app.logger.warning(f"[report] failed to persist report for {short}: {e}")
 
+    # NEW: ReportHashManifest — record the content hash independently of the
+    # HTML (which embeds it), so the seal is verifiable chain-of-custody rather
+    # than self-referential: an edit to a retained report can be detected by
+    # comparing its embedded hash against this append-only manifest / sidecar.
+    # Best-effort and isolated from report generation — a failure here never
+    # breaks the response.
+    try:
+        REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        manifest_line = json.dumps({
+            "file": filename,
+            "hash": content_hash,
+            "generated_at": generated_at,
+            "seed": seed.lower(),
+            "chain": chain,
+            "direction": direction,
+        }, sort_keys=True)
+        with (REPORTS_DIR / "manifest.jsonl").open("a", encoding="utf-8") as mf:
+            mf.write(manifest_line + "\n")
+        (REPORTS_DIR / f"{filename}.sha256").write_text(
+            content_hash + "\n", encoding="utf-8")
+        app.logger.info(f"[report] generated {filename} sha256={content_hash}")
+    except Exception as e:
+        app.logger.warning(f"[report] failed to record hash manifest for {short}: {e}")
+
     resp = Response(html_doc, mimetype="text/html")
     resp.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
     resp.headers["X-Report-Hash"] = content_hash
