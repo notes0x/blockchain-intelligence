@@ -1,4 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+// NEW: NodeTxAnnotations — notes + tags on this transaction, persisted as a
+// Phase-10 note case artifact (ref_id = tx_hash). Purely additive.
+import AnnotationEditor from "./AnnotationEditor.jsx";
 
 // ── Helpers ─────────────────────────────────────────────────────────
 // formatEdgeAmount mirrors the helper in TraceGraph.jsx (kept local so the
@@ -340,7 +343,18 @@ export default function EdgeInvestigationPanel({ from, to, seed, direction, onCl
                             <CopyAddr value={e.to} />
                             <button style={btn(false)} onClick={(ev) => { ev.stopPropagation(); onInvestigate?.(e.to); }}>Investigate</button>
                           </div>
-                          <div><span style={{ color: C.textS }}>block: </span>{e.block || "—"}</div>
+                          <div style={{ marginBottom: "8px" }}><span style={{ color: C.textS }}>block: </span>{e.block || "—"}</div>
+                          {/* NEW: NodeTxAnnotations — notes + tags on this
+                              specific transaction, saved into a case file
+                              (Phase-10 note artifact, ref_id = tx_hash). */}
+                          {e.tx_hash && (
+                            <div style={{ borderTop: `1px solid ${C.borderD}`, paddingTop: "8px", marginTop: "4px" }}
+                              onClick={(ev) => ev.stopPropagation()}>
+                              <div style={{ fontSize: "9px", color: C.textS, letterSpacing: "0.06em",
+                                textTransform: "uppercase", marginBottom: "6px" }}>Annotations</div>
+                              <AnnotationEditor refId={e.tx_hash} targetType="transaction" />
+                            </div>
+                          )}
                         </td>
                       </tr>
                     )}

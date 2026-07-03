@@ -2324,7 +2324,13 @@ def _validate_artifact_payload(artifact_type: str, payload, raw_ref_id):
 
     Each type stores something meaningful into (ref_id, payload):
       - note:           free-text; payload.text required (non-empty).
-                         ref_id not required (stays whatever was sent, cleaned).
+                         ref_id not required (stays whatever was sent, cleaned)
+                         — a plain case-level note has none; a NEW: NodeTx
+                         Annotations note has ref_id = the annotated address
+                         or tx_hash. payload.tags, if present, must be a list
+                         of strings (a non-string entry -> 400). payload.
+                         target_type, if present, must be "node" or
+                         "transaction".
       - address_label:  ref_id = the labelled address, validated as a 0x
                          address and stored lowercase; payload.label required
                          (non-empty) — a self-contained snapshot
@@ -2344,6 +2350,15 @@ def _validate_artifact_payload(artifact_type: str, payload, raw_ref_id):
     if artifact_type == "note":
         if not str(payload.get("text") or "").strip():
             return ref_id, "payload.text is required for a note artifact"
+        # NEW: NodeTxAnnotations — optional tags + target_type for a
+        # per-node/tx note (a plain case-level note simply omits both).
+        tags = payload.get("tags")
+        if tags is not None:
+            if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+                return ref_id, "payload.tags must be a list of strings"
+        target_type = payload.get("target_type")
+        if target_type is not None and target_type not in ("node", "transaction"):
+            return ref_id, "payload.target_type must be 'node' or 'transaction'"
         return ref_id, None
 
     if artifact_type == "address_label":
@@ -2429,8 +2444,12 @@ def api_cases_artifacts_create(case_id: int):
 
 @app.get("/api/cases/<int:case_id>/artifacts")
 def api_cases_artifacts_list(case_id: int):
-    """List a case's artifacts, newest first. Optional ?artifact_type= filter.
-    404 if the case does not exist."""
+    """List a case's artifacts, newest first. Optional ?artifact_type= and
+    ?ref_id= filters (composable). 404 if the case does not exist.
+
+    NEW: NodeTxAnnotations — ?ref_id= lets the node/tx annotation panels ask
+    "what's already recorded for this exact address/tx_hash in this case?"
+    without pulling every artifact and filtering client-side."""
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
 
@@ -2439,22 +2458,26 @@ def api_cases_artifacts_list(case_id: int):
         return jsonify({
             "error": f"artifact_type must be one of: {', '.join(CASE_ARTIFACT_TYPES)}"
         }), 400
+    ref_id = (request.args.get("ref_id") or "").strip()
 
     try:
         if not _case_exists(case_id):
             return jsonify({"error": f"case {case_id} not found"}), 404
+
+        where = ["case_id = %s"]
+        params = [case_id]
         if artifact_type:
-            rows = l2_db.fetch_all(
-                "SELECT * FROM case_artifacts WHERE case_id = %s AND artifact_type = %s"
-                " ORDER BY created_at DESC, id DESC",
-                (case_id, artifact_type),
-            )
-        else:
-            rows = l2_db.fetch_all(
-                "SELECT * FROM case_artifacts WHERE case_id = %s"
-                " ORDER BY created_at DESC, id DESC",
-                (case_id,),
-            )
+            where.append("artifact_type = %s")
+            params.append(artifact_type)
+        if ref_id:
+            where.append("ref_id = %s")
+            params.append(ref_id)
+
+        rows = l2_db.fetch_all(
+            f"SELECT * FROM case_artifacts WHERE {' AND '.join(where)}"
+            " ORDER BY created_at DESC, id DESC",
+            tuple(params),
+        )
     except Exception as e:
         app.logger.error(f"[api_cases_artifacts_list] case {case_id}: {e}")
         return jsonify({"error": f"Database error: {e}"}), 500

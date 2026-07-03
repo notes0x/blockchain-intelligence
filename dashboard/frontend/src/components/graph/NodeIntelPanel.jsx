@@ -1,5 +1,9 @@
 import { useState, useEffect, Fragment } from "react";
 import { formatExposurePct, formatExposureAmount } from "./exposureEngine.js";
+// NEW: NodeTxAnnotations — notes + tags on this address, persisted as a
+// Phase-10 note case artifact (ref_id = address). Purely additive: a new
+// Section below, nothing existing changes.
+import AnnotationEditor from "./AnnotationEditor.jsx";
 
 /**
  * NodeIntelPanel — the shared, presentational node-intelligence panel.
@@ -463,6 +467,12 @@ export default function NodeIntelPanel({
             );
           })
         )}
+      </Section>
+
+      {/* NEW: NodeTxAnnotations — notes + tags on this address, saved into a
+          case file (Phase-10 note artifact, ref_id = address). */}
+      <Section title="Annotations">
+        <AnnotationEditor refId={address} targetType="node" />
       </Section>
 
       {/* ACTIONS */}

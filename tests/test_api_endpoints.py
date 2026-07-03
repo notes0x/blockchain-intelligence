@@ -1210,6 +1210,81 @@ class TestCaseArtifactsEndpoint:
         assert resp.status_code == 400
         assert "payload" in resp.get_json()["error"]
 
+    # ── NEW: NodeTxAnnotations — note with ref_id + tags + target_type ──
+
+    def test_node_annotation_creates_successfully(self, client, monkeypatch):
+        row = self._artifact_row(
+            artifact_type="note", ref_id=self.ADDR.lower(),
+            payload={"text": "Known mixer deposit wallet", "tags": ["mixer", "high-risk"], "target_type": "node"},
+        )
+        _patch_l2_insert(monkeypatch, fetch_one=row)
+        resp = self._post(client, {
+            "artifact_type": "note", "ref_id": self.ADDR,
+            "payload": {"text": "Known mixer deposit wallet", "tags": ["mixer", "high-risk"], "target_type": "node"},
+        })
+        assert resp.status_code == 201
+        data = resp.get_json()
+        assert data["ref_id"] == self.ADDR.lower()
+        assert data["payload"]["tags"] == ["mixer", "high-risk"]
+        assert data["payload"]["target_type"] == "node"
+
+    def test_transaction_annotation_creates_successfully(self, client, monkeypatch):
+        row = self._artifact_row(
+            artifact_type="note", ref_id="0xtxhash001",
+            payload={"text": "Large withdrawal right before the hack", "tags": ["timing"], "target_type": "transaction"},
+        )
+        _patch_l2_insert(monkeypatch, fetch_one=row)
+        resp = self._post(client, {
+            "artifact_type": "note", "ref_id": "0xtxhash001",
+            "payload": {"text": "Large withdrawal right before the hack", "tags": ["timing"], "target_type": "transaction"},
+        })
+        assert resp.status_code == 201
+        data = resp.get_json()
+        assert data["ref_id"] == "0xtxhash001"
+        assert data["payload"]["target_type"] == "transaction"
+
+    def test_note_non_string_tag_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {
+            "artifact_type": "note",
+            "payload": {"text": "note", "tags": ["mixer", 42]},
+        })
+        assert resp.status_code == 400
+        assert "tags" in resp.get_json()["error"]
+
+    def test_note_tags_not_a_list_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {
+            "artifact_type": "note",
+            "payload": {"text": "note", "tags": "mixer"},
+        })
+        assert resp.status_code == 400
+        assert "tags" in resp.get_json()["error"]
+
+    def test_note_empty_tags_list_ok(self, client, monkeypatch):
+        row = self._artifact_row(artifact_type="note", payload={"text": "note", "tags": []})
+        _patch_l2_insert(monkeypatch, fetch_one=row)
+        resp = self._post(client, {"artifact_type": "note", "payload": {"text": "note", "tags": []}})
+        assert resp.status_code == 201
+
+    def test_note_invalid_target_type_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {
+            "artifact_type": "note",
+            "payload": {"text": "note", "target_type": "wallet"},
+        })
+        assert resp.status_code == 400
+        assert "target_type" in resp.get_json()["error"]
+
+    def test_note_without_tags_or_target_type_still_works(self, client, monkeypatch):
+        # Plain case-level note (existing CasesTab "Add note" affordance) —
+        # tags/target_type are optional, must keep working exactly as before.
+        row = self._artifact_row(artifact_type="note", ref_id=None, payload={"text": "plain case note"})
+        _patch_l2_insert(monkeypatch, fetch_one=row)
+        resp = self._post(client, {"artifact_type": "note", "payload": {"text": "plain case note"}})
+        assert resp.status_code == 201
+        assert "tags" not in resp.get_json()["payload"]
+
     # ── address_label ───────────────────────────────────────────────
 
     def test_address_label_creates_successfully(self, client, monkeypatch):
@@ -1331,3 +1406,40 @@ class TestCaseArtifactsEndpoint:
         _patch_l2(monkeypatch, fetch_one={"exists": True}, fetch_all=[])
         resp = client.get(f"/api/cases/{self.CASE_ID}/artifacts?artifact_type=bogus")
         assert resp.status_code == 400
+
+    # ── NEW: NodeTxAnnotations — ?ref_id= filter ──────────────────────
+
+    def test_list_ref_id_filter_returns_only_matching(self, client, monkeypatch):
+        matching = self._artifact_row(id=7, artifact_type="note", ref_id=self.ADDR.lower(),
+                                       payload={"text": "annotated", "target_type": "node"})
+        # fetch_all is mocked to return only the "matching" row — the real
+        # filtering happens in Postgres; this exercises the endpoint's
+        # response shape and confirms the query is actually parameterized
+        # with ref_id (asserted separately below).
+        _patch_l2(monkeypatch, fetch_one={"exists": True}, fetch_all=[matching])
+        resp = client.get(f"/api/cases/{self.CASE_ID}/artifacts?ref_id={self.ADDR.lower()}")
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["count"] == 1
+        assert data["artifacts"][0]["ref_id"] == self.ADDR.lower()
+
+    def test_list_ref_id_filter_builds_correct_query(self, client, monkeypatch):
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: {"exists": True})
+        fetch_all = MagicMock(return_value=[])
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
+        resp = client.get(f"/api/cases/{self.CASE_ID}/artifacts?ref_id=0xsig001&artifact_type=note")
+        assert resp.status_code == 200
+        sql, params = fetch_all.call_args[0]
+        assert "ref_id = %s" in sql
+        assert "artifact_type = %s" in sql
+        assert params == (self.CASE_ID, "note", "0xsig001")
+
+    def test_list_no_ref_id_filter_omits_it_from_query(self, client, monkeypatch):
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: {"exists": True})
+        fetch_all = MagicMock(return_value=[])
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
+        resp = client.get(f"/api/cases/{self.CASE_ID}/artifacts")
+        assert resp.status_code == 200
+        sql, params = fetch_all.call_args[0]
+        assert "ref_id" not in sql
+        assert params == (self.CASE_ID,)
