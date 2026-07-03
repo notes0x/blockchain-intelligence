@@ -15,6 +15,7 @@ __pycache__/
 *.pyo
 logs/
 _cache/
+reports/
 venv/
 
 # Live runtime state — machine-local, rewritten continuously by chain_monitor

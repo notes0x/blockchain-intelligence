@@ -1209,6 +1209,8 @@ export default function TraceTab({ job, onJobStart, prefillAddress, onConsumed, 
                       nodes={traceNodes}
                       seedAddress={graphSeed || address.trim()}
                       direction={direction}
+                      chain={chain}
+                      depth={depth}
                       onNodeClick={(addr) => onInvestigate?.(addr)}
                       onTrace={handleTraceFrom}
                       labels={labels}

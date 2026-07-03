@@ -247,6 +247,123 @@ class TestInvestigateEnrichUsd:
         assert "--enrich-usd" not in captured["cmd"]
 
 
+class TestReportGeneration:
+    """POST /api/report — sealed, timestamped HTML investigation report."""
+
+    SEED = "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911"
+
+    def _payload(self, **overrides):
+        payload = {
+            "seed": self.SEED,
+            "chain": "ethereum",
+            "direction": "forward",
+            "depth": 2,
+            "graph_png": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
+            "edges": [
+                {"from": self.SEED, "to": "0xaaa", "token": "ETH",
+                 "weight": 1.5, "usd_value": 3000.0,
+                 "tx_hash": "0xdeadbeef", "block_time": "2026-01-01T00:00:00+00:00"},
+                {"from": "0xaaa", "to": "0xbbb", "token": "ETH",
+                 "weight": 0.75, "usd_value": 1500.0,
+                 "tx_hash": "0xcafebabe", "block_time": "2026-01-02T00:00:00+00:00"},
+            ],
+            "exposure": {
+                "valueMode": "usd",
+                "outbound": {
+                    "total": 4500.0,
+                    "direct": {
+                        "sanctioned": {"pct": 10.0, "amount": 450.0},
+                        "mixer": {"pct": 0.0, "amount": 0.0},
+                        "high_risk": {"pct": 0.0, "amount": 0.0},
+                        "aggregate": {"pct": 10.0, "amount": 450.0},
+                    },
+                    "indirect": {
+                        "sanctioned": {"pct": 0.0, "amount": 0.0},
+                        "mixer": {"pct": 0.0, "amount": 0.0},
+                        "high_risk": {"pct": 0.0, "amount": 0.0},
+                        "aggregate": {"pct": 0.0, "amount": 0.0},
+                    },
+                },
+                "inbound": {
+                    "total": 0.0,
+                    "direct": {
+                        "sanctioned": {"pct": 0.0, "amount": 0.0},
+                        "mixer": {"pct": 0.0, "amount": 0.0},
+                        "high_risk": {"pct": 0.0, "amount": 0.0},
+                        "aggregate": {"pct": 0.0, "amount": 0.0},
+                    },
+                    "indirect": {
+                        "sanctioned": {"pct": 0.0, "amount": 0.0},
+                        "mixer": {"pct": 0.0, "amount": 0.0},
+                        "high_risk": {"pct": 0.0, "amount": 0.0},
+                        "aggregate": {"pct": 0.0, "amount": 0.0},
+                    },
+                },
+            },
+            "notes": "Case #42 — suspected layering via intermediary 0xaaa.",
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_report_contains_all_sections(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "REPORTS_DIR", tmp_path)
+        resp = client.post("/api/report", json=self._payload())
+        assert resp.status_code == 200
+        html_doc = resp.get_data(as_text=True)
+
+        assert self.SEED in html_doc                     # header
+        assert "Investigation Report" in html_doc
+        assert "<img class=\"graph\"" in html_doc         # embedded image tag
+        assert "Exposure summary" in html_doc
+        assert "10.0%" in html_doc                        # exposure figure surfaced
+        assert "0xdeadbeef" in html_doc and "0xcafebabe" in html_doc  # tx table
+        assert "<table class=\"txtable\"" in html_doc
+        assert "suspected layering" in html_doc           # notes
+        assert "SHA-256" in html_doc
+
+        # Persisted to REPORTS_DIR (patched to tmp_path) as a retained exhibit.
+        persisted = list(tmp_path.glob("report_*.html"))
+        assert len(persisted) == 1
+        assert persisted[0].read_text(encoding="utf-8") == html_doc
+
+    def test_identical_input_yields_identical_hash(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "REPORTS_DIR", tmp_path)
+        payload = self._payload()
+        r1 = client.post("/api/report", json=payload)
+        r2 = client.post("/api/report", json=payload)
+        assert r1.headers["X-Report-Hash"] == r2.headers["X-Report-Hash"]
+        # Same hash must appear in both generated documents too.
+        assert r1.headers["X-Report-Hash"] in r1.get_data(as_text=True)
+        assert r2.headers["X-Report-Hash"] in r2.get_data(as_text=True)
+
+    def test_different_edges_yield_different_hash(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "REPORTS_DIR", tmp_path)
+        r1 = client.post("/api/report", json=self._payload())
+        r2 = client.post("/api/report", json=self._payload(notes="different case notes"))
+        assert r1.headers["X-Report-Hash"] != r2.headers["X-Report-Hash"]
+
+    def test_missing_exposure_and_notes_still_generates(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "REPORTS_DIR", tmp_path)
+        payload = self._payload()
+        del payload["exposure"]
+        del payload["notes"]
+        resp = client.post("/api/report", json=payload)
+        assert resp.status_code == 200
+        html_doc = resp.get_data(as_text=True)
+        assert "No exposure data provided." in html_doc
+        assert "No notes provided." in html_doc
+
+    def test_missing_seed_400_json(self, client):
+        resp = client.post("/api/report", json={"edges": []})
+        assert resp.status_code == 400
+        assert resp.is_json
+
+    def test_missing_edges_400_json(self, client):
+        resp = client.post("/api/report", json={"seed": self.SEED})
+        assert resp.status_code == 400
+        assert resp.is_json
+
+
 class TestErrorsAreJsonNotHtml:
     def test_unknown_trace_job_404_json(self, client):
         resp = client.get("/api/trace/result/no-such-job")

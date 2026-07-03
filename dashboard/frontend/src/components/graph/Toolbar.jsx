@@ -72,6 +72,15 @@ const TimelineIcon = () => (
   </svg>
 );
 
+// NEW: ReportGeneration — a sealed document icon (page + wax-seal dot).
+const ReportIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+    <path d="M4 1.75h5.5L12.5 5v9.25a0.5 0.5 0 0 1-0.5 0.5H4a0.5 0.5 0 0 1-0.5-0.5V2.25a0.5 0.5 0 0 1 0.5-0.5z" />
+    <path d="M9.5 1.75V5h3" strokeLinecap="round" />
+    <circle cx="8" cy="10.4" r="1.7" fill="currentColor" stroke="none" opacity="0.5" />
+  </svg>
+);
+
 // NEW: EntityClustering — "collapse known entities" tool. Three small dots
 // pulled into one — visually reads as "group these".
 const ClusterIcon = () => (
@@ -143,6 +152,7 @@ export default function Toolbar({
   timelineActive, onToggleTimeline,    // NEW: Phase 7 — timeline
   // NEW: EntityClustering — "collapse known entities" toggle
   collapseAllActive, onToggleCollapseAll, hasClusters,
+  onGenerateReport,                    // NEW: ReportGeneration
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -196,6 +206,8 @@ export default function Toolbar({
       )}
       <Divider />
       <Tool label="SCREENSHOT (PNG)" onClick={onScreenshot}><CameraIcon /></Tool>
+      {/* NEW: ReportGeneration — sealed, timestamped HTML exhibit */}
+      <Tool label="GENERATE REPORT" onClick={onGenerateReport}><ReportIcon /></Tool>
       <Divider />
       <Tool label="ADD IMAGE" onClick={onAddImage}><ImageIcon /></Tool>
       <Tool label="ADD NOTE LABEL" onClick={onAddLabel}><PlusTagIcon /></Tool>

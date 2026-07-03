@@ -12,6 +12,8 @@ Never imports from or modifies the existing toolkit scripts.
 #             poll without manual intervention.
 
 import csv
+import hashlib
+import html
 import json
 import os
 import re as _re
@@ -787,6 +789,267 @@ def get_trace_edges():
         "last_block_time":  last_block_time,
         "edges":            out_edges,
     })
+
+
+# ── NEW: ReportGeneration — sealed, timestamped investigation report ──────────
+# Design decision (stated here per the task): the report is assembled by a
+# dedicated backend route, not the CLI's --export-pdf (which only covers the
+# single-wallet investigation path, not the trace graph). HTML over PDF for
+# the MVP — no heavy PDF deps, and an analyst can print-to-PDF from the
+# browser. The D3 trace graph can't render server-side, so the frontend
+# rasterises the current graph to a PNG data URL (exportGraphPng.js) and
+# posts it here alongside the edge list. Exposure is accepted as a
+# client-computed summary (exposureEngine.js) rather than recomputed in
+# Python, so the report can never diverge from the same taint-attribution
+# algorithm the analyst is looking at on screen.
+#
+# Filesystem-only (no DB dependency) — works under L2_AVAILABLE=false.
+REPORTS_DIR = PROJECT_DIR / "reports"
+
+
+def _canonical_json(payload: dict) -> str:
+    """Deterministic JSON encoding used for the tamper-evidence hash — sorted
+    keys, no incidental whitespace, so identical input always serializes
+    identically regardless of dict construction order."""
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _report_content_hash(payload: dict) -> str:
+    return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
+
+
+def _esc(v) -> str:
+    """HTML-escape any value for safe interpolation into the report (the
+    report embeds analyst-controlled free text and posted edge data, so every
+    interpolated value must be escaped to keep the exhibit inert)."""
+    return html.escape("" if v is None else str(v), quote=True)
+
+
+def _report_fmt_pct(v) -> str:
+    try:
+        return f"{max(0.0, float(v)):.1f}%"
+    except (TypeError, ValueError):
+        return "0.0%"
+
+
+def _report_fmt_amount(v, mode) -> str:
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        v = 0.0
+    if v <= 0:
+        return "—"
+    return f"${v:,.2f}" if mode == "usd" else f"{v:,.4f} ETH"
+
+
+def _report_exposure_html(exposure) -> str:
+    if not isinstance(exposure, dict) or not exposure:
+        return '<p class="none">No exposure data provided.</p>'
+
+    mode = exposure.get("valueMode", "eth")
+
+    def bucket_cells(bucket):
+        bucket = bucket if isinstance(bucket, dict) else {}
+        cells = []
+        for cat in ("sanctioned", "mixer", "high_risk", "aggregate"):
+            c = bucket.get(cat) if isinstance(bucket.get(cat), dict) else {}
+            cells.append(
+                f"<td>{_esc(_report_fmt_pct(c.get('pct')))} "
+                f"({_esc(_report_fmt_amount(c.get('amount'), mode))})</td>"
+            )
+        return "".join(cells)
+
+    rows = []
+    for flow_label, flow_key in (("Outbound", "outbound"), ("Inbound", "inbound")):
+        flow = exposure.get(flow_key) if isinstance(exposure.get(flow_key), dict) else {}
+        for kind_label, kind_key in (("Direct", "direct"), ("Indirect", "indirect")):
+            rows.append(
+                f"<tr><td>{_esc(flow_label)}</td><td>{_esc(kind_label)}</td>"
+                f"{bucket_cells(flow.get(kind_key))}</tr>"
+            )
+
+    return (
+        '<table class="exposure"><thead><tr>'
+        "<th>Flow</th><th>Type</th><th>Sanctioned</th><th>Mixer</th>"
+        "<th>High risk</th><th>Aggregate</th>"
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+        f'<p class="value-mode">Value basis: {_esc(mode.upper())}</p>'
+    )
+
+
+def _report_tx_table_html(edges) -> str:
+    edges = edges if isinstance(edges, list) else []
+    if not edges:
+        return (
+            '<table class="txtable"><thead><tr>'
+            "<th>From</th><th>To</th><th>Token</th><th>Value</th>"
+            "<th>USD value</th><th>Tx hash</th><th>Block time</th>"
+            '</tr></thead><tbody><tr><td colspan="7" class="none">'
+            "No transactions.</td></tr></tbody></table>"
+        )
+    rows = []
+    for e in edges:
+        e = e if isinstance(e, dict) else {}
+        token = e.get("token") or "ETH"
+        # NEW: accept either `weight` (the field name used throughout the
+        # trace CSV/graph) or `value`, so the route isn't coupled to one
+        # caller's naming.
+        value = e.get("weight", e.get("value", ""))
+        usd = e.get("usd_value")
+        usd_disp = usd if usd not in (None, "") else "—"
+        rows.append(
+            "<tr>"
+            f"<td>{_esc(e.get('from', ''))}</td>"
+            f"<td>{_esc(e.get('to', ''))}</td>"
+            f"<td>{_esc(token)}</td>"
+            f"<td>{_esc(value)}</td>"
+            f"<td>{_esc(usd_disp)}</td>"
+            f"<td>{_esc(e.get('tx_hash', ''))}</td>"
+            f"<td>{_esc(e.get('block_time', ''))}</td>"
+            "</tr>"
+        )
+    return (
+        '<table class="txtable"><thead><tr>'
+        "<th>From</th><th>To</th><th>Token</th><th>Value</th>"
+        "<th>USD value</th><th>Tx hash</th><th>Block time</th>"
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+    )
+
+
+_REPORT_CSS = """
+  body { background:#0b0e16; color:#e2e8f0; font-family:'DejaVu Sans Mono',monospace;
+         font-size:13px; margin:0; padding:24px 32px 48px; }
+  h1 { font-size:18px; letter-spacing:0.04em; margin:0 0 4px; }
+  h2 { font-size:12px; letter-spacing:0.12em; text-transform:uppercase; color:#94a3b8;
+       border-bottom:1px solid #2a3142; padding-bottom:6px; margin:28px 0 12px; }
+  .section { margin-bottom:8px; }
+  table { border-collapse:collapse; width:100%; margin-bottom:8px; }
+  th, td { border:1px solid #2a3142; padding:5px 8px; text-align:left; font-size:12px;
+           word-break:break-all; }
+  th { background:#131722; color:#94a3b8; font-weight:600; }
+  tr:nth-child(even) td { background:#0f1420; }
+  .meta th { width:200px; background:transparent; color:#64748b; }
+  .none { color:#64748b; font-style:italic; }
+  .graph { max-width:100%; border:1px solid #2a3142; background:#060a14; }
+  .notes { white-space:pre-wrap; background:#131722; border:1px solid #2a3142;
+           border-radius:3px; padding:10px 12px; }
+  .hash code { display:block; word-break:break-all; background:#131722;
+               border:1px solid #2a3142; border-radius:3px; padding:10px 12px;
+               color:#e8b833; }
+  .value-mode { color:#64748b; font-size:11px; }
+"""
+
+
+def _build_report_html(ctx: dict) -> str:
+    depth = ctx.get("depth")
+    depth_disp = depth if depth not in (None, "") else "—"
+    graph_png = ctx.get("graph_png") or ""
+    graph_section = (
+        f'<img class="graph" src="{_esc(graph_png)}" alt="Fund flow graph" />'
+        if graph_png else '<p class="none">No graph image provided.</p>'
+    )
+    notes = (ctx.get("notes") or "").strip()
+    notes_section = (
+        f'<pre class="notes">{_esc(notes)}</pre>' if notes
+        else '<p class="none">No notes provided.</p>'
+    )
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Investigation Report — {_esc(ctx.get('seed', ''))}</title>
+<style>{_REPORT_CSS}</style>
+</head>
+<body>
+  <div class="section">
+    <h1>Investigation Report</h1>
+    <table class="meta">
+      <tr><th>Seed address</th><td>{_esc(ctx.get('seed', ''))}</td></tr>
+      <tr><th>Chain</th><td>{_esc(ctx.get('chain', ''))}</td></tr>
+      <tr><th>Direction / depth</th><td>{_esc(ctx.get('direction', ''))} / {_esc(depth_disp)}</td></tr>
+      <tr><th>Generated (UTC)</th><td>{_esc(ctx.get('generated_at', ''))}</td></tr>
+    </table>
+  </div>
+
+  <h2>Graph</h2>
+  <div class="section">{graph_section}</div>
+
+  <h2>Exposure summary (within this trace)</h2>
+  <div class="section">{_report_exposure_html(ctx.get('exposure'))}</div>
+
+  <h2>Transactions</h2>
+  <div class="section">{_report_tx_table_html(ctx.get('edges'))}</div>
+
+  <h2>Analyst / case notes</h2>
+  <div class="section">{notes_section}</div>
+
+  <h2>Tamper-evidence</h2>
+  <div class="section hash">
+    <p>SHA-256 of the canonical report content (excludes this generation timestamp):</p>
+    <code>{_esc(ctx.get('content_hash', ''))}</code>
+  </div>
+</body>
+</html>
+"""
+
+
+@app.post("/api/report")
+def api_generate_report():
+    """Assemble a sealed, timestamped HTML investigation report from a posted
+    trace context and persist it to reports/. Fail-safe: missing exposure or
+    notes still generates a report, with those sections marked "none"."""
+    data = request.get_json(silent=True) or {}
+
+    seed = str(data.get("seed") or "").strip()
+    if not is_valid_eth_address(seed):
+        return jsonify({"error": "seed must be a valid 0x address"}), 400
+
+    edges = data.get("edges")
+    if not isinstance(edges, list):
+        return jsonify({"error": "edges must be a list"}), 400
+
+    chain = str(data.get("chain") or "ethereum")
+    direction = str(data.get("direction") or "forward")
+    depth = data.get("depth")
+    graph_png = data.get("graph_png") if isinstance(data.get("graph_png"), str) else ""
+    exposure = data.get("exposure") if isinstance(data.get("exposure"), dict) else None
+    notes = str(data.get("notes") or "").strip()
+
+    # Hashed payload excludes only the generation timestamp — everything else
+    # that shapes the report content is included, so identical input always
+    # yields an identical hash.
+    hash_payload = {
+        "seed": seed.lower(), "chain": chain, "direction": direction,
+        "depth": depth, "graph_png": graph_png, "edges": edges,
+        "exposure": exposure, "notes": notes,
+    }
+    content_hash = _report_content_hash(hash_payload)
+
+    now = datetime.now(timezone.utc)
+    generated_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    html_doc = _build_report_html({
+        **hash_payload,
+        "generated_at": generated_at,
+        "content_hash": content_hash,
+    })
+
+    short = f"{seed[:8]}...{seed[-4:]}" if len(seed) > 12 else seed
+    ts_compact = now.strftime("%Y%m%dT%H%M%S") + f"{now.microsecond:06d}Z"
+    filename = f"report_{short}_{ts_compact}.html"
+
+    try:
+        REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        (REPORTS_DIR / filename).write_text(html_doc, encoding="utf-8")
+    except Exception as e:
+        app.logger.warning(f"[report] failed to persist report for {short}: {e}")
+
+    resp = Response(html_doc, mimetype="text/html")
+    resp.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    resp.headers["X-Report-Hash"] = content_hash
+    resp.headers["X-Report-Path"] = f"reports/{filename}"
+    return resp
 
 
 # ── NEW: Phase C — evidence images (durable, shared, server-side) ──────────────

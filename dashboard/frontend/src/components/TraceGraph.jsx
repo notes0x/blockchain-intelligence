@@ -20,6 +20,9 @@ import { buildTimelineData, applyTimeline, clearTimeline } from "./graph/useTime
 // NEW: EntityClustering — frontend-only node grouping (entity label, fallback
 // category); no L2 DB dependency, works under L2_AVAILABLE=false.
 import { computeClusters, buildCollapsedGraph } from "./graph/entityClustering.js";
+// NEW: ReportGeneration — same exposure algorithm the node panel already
+// renders, reused so the report can never diverge from what's on screen.
+import { computeNodeExposure } from "./graph/exposureEngine.js";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -335,7 +338,7 @@ function CustomLabel({ id, label, setLabels, zoomScale = 1 }) {
   );
 }
 
-export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels, onInvestigate, imagesRestore = null, onImagesChange }) {
+export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels, onInvestigate, imagesRestore = null, onImagesChange, chain, depth }) {
   // Safety aliases — guard against callers that don't pass these props yet
   const _labels    = labels    ?? {};
   const _setLabels = setLabels ?? (() => {});
@@ -1750,6 +1753,12 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   const exportPng = () =>
     exportGraphPng({ graphApiRef, zoomK, zoomXY, labels: _labels, images, seedAddress });
 
+  // NEW: ReportGeneration — opens the notes modal; the PNG capture and POST
+  // happen inside ReportModal.generate() so the "Generating…" state can
+  // cover the async round trip.
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const openReportModal = () => setReportModalOpen(true);
+
   // NEW: Phase C — pin/unpin a node (lock it out of force rebalancing).
   const togglePin = (id) => {
     const api = graphApiRef.current; if (!api) return;
@@ -1882,6 +1891,24 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         />
       )}
 
+      {/* NEW: ReportGeneration — sealed HTML exhibit for this trace */}
+      {reportModalOpen && (
+        <ReportModal
+          seedAddress={seedAddress}
+          chain={chain}
+          direction={direction}
+          depth={depth}
+          edges={edges}
+          nodes={nodes}
+          graphApiRef={graphApiRef}
+          zoomK={zoomK}
+          zoomXY={zoomXY}
+          labels={_labels}
+          images={images}
+          onClose={() => setReportModalOpen(false)}
+        />
+      )}
+
       {/* ── Full-screen overlay ──────────────────────────────────── */}
       {expanded && (
         <div className="fixed inset-0 z-50 flex flex-col" style={{ background: "#060a14" }}>
@@ -1910,6 +1937,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
               highlightMode={highlightMode} onHighlight={handleHighlight}
               timelineActive={timelineActive} onToggleTimeline={handleToggleTimeline}
               collapseAllActive={collapseAllActive} onToggleCollapseAll={toggleCollapseAll} hasClusters={clusters.size > 0}
+              onGenerateReport={openReportModal}
             />
             <Minimap
               key={`mini-x-${graphNonce}`}
@@ -2008,6 +2036,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
             highlightMode={highlightMode} onHighlight={handleHighlight}
             timelineActive={timelineActive} onToggleTimeline={handleToggleTimeline}
             collapseAllActive={collapseAllActive} onToggleCollapseAll={toggleCollapseAll} hasClusters={clusters.size > 0}
+            onGenerateReport={openReportModal}
           />
           <Minimap
             key={`mini-n-${graphNonce}`}
@@ -2259,6 +2288,153 @@ function GraphLabelForm({ address, onClose }) {
           }}
         >
           {saved ? "✓ Saved" : saving ? "Saving…" : "Save"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * NEW: ReportGeneration — "Generate report" modal. Rasterises the current
+ * graph to a PNG (reusing exportGraphPng in capture-only mode, no download),
+ * computes the same exposure summary the node panel shows, and posts both
+ * plus the edge list and free-text notes to /api/report. The response body
+ * IS the sealed HTML exhibit — it's downloaded client-side via a Blob so no
+ * second round trip is needed; the server has already persisted its own copy
+ * under reports/ for retention.
+ */
+function ReportModal({ seedAddress, chain, direction, depth, edges, nodes, graphApiRef, zoomK, zoomXY, labels, images, onClose }) {
+  const [notes, setNotes]         = useState("");
+  const [generating, setGenerating] = useState(false);
+  const [error, setError]         = useState(null);
+  const [done, setDone]           = useState(false);
+  const textareaRef = useRef(null);
+
+  useEffect(() => { setTimeout(() => textareaRef.current?.focus(), 50); }, []);
+
+  async function generate() {
+    setGenerating(true);
+    setError(null);
+    try {
+      const graphPng = await exportGraphPng({
+        graphApiRef, zoomK, zoomXY, labels, images, seedAddress, download: false,
+      });
+      const exposure = computeNodeExposure(edges, nodes, seedAddress);
+
+      const resp = await fetch("/api/report", {
+        method:  "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          seed: seedAddress, chain, direction, depth,
+          graph_png: graphPng, edges, exposure, notes,
+        }),
+      });
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => ({}));
+        throw new Error(body.error || `report generation failed (${resp.status})`);
+      }
+      const htmlDoc = await resp.text();
+      const disposition = resp.headers.get("Content-Disposition") || "";
+      const match = disposition.match(/filename="?([^"]+)"?/);
+      const filename = match ? match[1] : `report_${(seedAddress || "trace").slice(0, 10)}.html`;
+
+      const blob = new Blob([htmlDoc], { type: "text/html" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = filename; a.click();
+      URL.revokeObjectURL(url);
+
+      setDone(true);
+      setTimeout(onClose, 900);
+    } catch (e) {
+      setError(e.message || "Failed to generate report");
+    }
+    setGenerating(false);
+  }
+
+  return (
+    <div
+      style={{
+        position:     "fixed",
+        top:          "50%",
+        left:         "50%",
+        transform:    "translate(-50%, -50%)",
+        zIndex:       20000,
+        background:   "var(--bg-elevated, #131722)",
+        border:       "1px solid var(--border-normal, #2A3142)",
+        borderRadius: "4px",
+        boxShadow:    "0 12px 40px rgba(0,0,0,0.7)",
+        padding:      "20px",
+        minWidth:     "380px",
+        fontFamily:   "monospace",
+      }}
+    >
+      <div style={{ fontSize: "11px", color: "#94A3B8", marginBottom: "12px" }}>
+        GENERATE REPORT
+        <span style={{ display: "block", color: "#F59E0B", fontSize: "10px", marginTop: "2px" }}>
+          {seedAddress} · {direction}{depth != null ? ` · depth ${depth}` : ""}
+        </span>
+      </div>
+
+      <textarea
+        ref={textareaRef}
+        value={notes}
+        onChange={e => setNotes(e.target.value)}
+        onKeyDown={e => { if (e.key === "Escape") onClose(); }}
+        placeholder="Case / analyst notes (optional)"
+        rows={6}
+        style={{
+          width:        "100%",
+          background:   "#0D1117",
+          border:       "1px solid #2A3142",
+          color:        "#E2E8F0",
+          fontFamily:   "monospace",
+          fontSize:     "12px",
+          borderRadius: "3px",
+          padding:      "7px 10px",
+          outline:      "none",
+          boxSizing:    "border-box",
+          marginBottom: "10px",
+          resize:       "vertical",
+        }}
+        onFocus={e => { e.target.style.borderColor = "#3B82F6"; }}
+        onBlur={e  => { e.target.style.borderColor = "#2A3142"; }}
+      />
+
+      {error && (
+        <div style={{ fontSize: "11px", color: "#F87171", marginBottom: "10px" }}>
+          {error}
+        </div>
+      )}
+
+      <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
+        <button
+          onClick={onClose}
+          disabled={generating}
+          style={{
+            fontFamily: "monospace", fontSize: "11px",
+            padding: "5px 14px", borderRadius: "3px",
+            background: "transparent", border: "1px solid #334155",
+            color: "#94A3B8", cursor: generating ? "not-allowed" : "pointer",
+          }}
+        >
+          Cancel
+        </button>
+        <button
+          onClick={generate}
+          disabled={generating}
+          style={{
+            fontFamily:  "monospace", fontSize: "11px", fontWeight: 700,
+            padding:     "5px 14px", borderRadius: "3px",
+            background:  done ? "#166534" : (generating ? "#1E2433" : "#3B82F6"),
+            border:      "none",
+            color:       done ? "#22C55E" : (generating ? "#475569" : "#fff"),
+            cursor:      generating ? "not-allowed" : "pointer",
+            transition:  "all 0.15s",
+            minWidth:    "150px",
+          }}
+        >
+          {done ? "✓ Downloaded" : generating ? "Generating…" : "Generate & download"}
         </button>
       </div>
     </div>
