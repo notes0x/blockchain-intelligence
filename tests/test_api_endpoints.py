@@ -342,6 +342,40 @@ class TestReportGeneration:
         r2 = client.post("/api/report", json=self._payload(notes="different case notes"))
         assert r1.headers["X-Report-Hash"] != r2.headers["X-Report-Hash"]
 
+    def test_hash_recorded_in_manifest_and_sidecar(self, client, monkeypatch, tmp_path):
+        # Independent record of the content hash, so the seal is verifiable
+        # chain-of-custody rather than only self-referential inside the HTML.
+        monkeypatch.setattr(app_module, "REPORTS_DIR", tmp_path)
+        resp = client.post("/api/report", json=self._payload())
+        assert resp.status_code == 200
+        content_hash = resp.headers["X-Report-Hash"]
+        filename = resp.headers["X-Report-Path"].split("/", 1)[1]
+
+        manifest = tmp_path / "manifest.jsonl"
+        assert manifest.exists()
+        lines = manifest.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 1
+        entry = json.loads(lines[0])
+        assert entry["file"] == filename
+        assert entry["hash"] == content_hash          # matches the header/embedded hash
+        assert entry["seed"] == self.SEED.lower()
+
+        sidecar = tmp_path / f"{filename}.sha256"
+        assert sidecar.exists()
+        assert sidecar.read_text(encoding="utf-8").strip() == content_hash
+
+    def test_manifest_is_append_only(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "REPORTS_DIR", tmp_path)
+        manifest = tmp_path / "manifest.jsonl"
+
+        client.post("/api/report", json=self._payload())
+        first_line = manifest.read_text(encoding="utf-8").splitlines()[0]
+
+        client.post("/api/report", json=self._payload(notes="second case"))
+        lines = manifest.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 2                         # appended, not rewritten
+        assert lines[0] == first_line                  # original entry untouched
+
     def test_missing_exposure_and_notes_still_generates(self, client, monkeypatch, tmp_path):
         monkeypatch.setattr(app_module, "REPORTS_DIR", tmp_path)
         payload = self._payload()
