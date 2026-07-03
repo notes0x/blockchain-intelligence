@@ -1627,3 +1627,186 @@ class TestAddressCasesEndpoint:
         assert resp.status_code == 200
         assert resp.get_json() == {"cases": []}
         fetch_all.assert_not_called()
+
+
+class TestCaseTimelineEndpoint:
+    """GET /api/cases/<id>/timeline — chronological case activity, distinct
+    from the trace graph's transaction scrubber."""
+
+    CASE_ID = 5
+
+    def _case_row(self, **overrides):
+        row = {
+            "title": "Investigation Alpha",
+            "seed_address": "0xseedaddress0000000000000000000000000000",
+            "created_at": datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc),
+            "updated_at": datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc),  # same as created -> no case_updated event
+        }
+        row.update(overrides)
+        return row
+
+    def _artifact_row(self, artifact_type="note", ref_id=None, payload=None, created_at=None):
+        return {
+            "artifact_type": artifact_type,
+            "ref_id": ref_id,
+            "payload": payload or {},
+            "created_at": created_at or datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc),
+        }
+
+    def _get(self, client):
+        return client.get(f"/api/cases/{self.CASE_ID}/timeline")
+
+    # ── ordering + shape ──────────────────────────────────────────────
+
+    def test_case_with_no_artifacts_returns_just_case_opened(self, client, monkeypatch):
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._case_row())
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: [])
+        data = self._get(client).get_json()
+        assert data["case_id"] == self.CASE_ID
+        assert len(data["events"]) == 1
+        assert data["events"][0]["type"] == "case_opened"
+        assert "Investigation Alpha" in data["events"][0]["summary"]
+        assert data["events"][0]["title"] == "Investigation Alpha"
+        assert data["events"][0]["seed_address"] == self._case_row()["seed_address"]
+
+    def test_case_with_several_artifacts_ordered_chronologically(self, client, monkeypatch):
+        artifacts = [
+            self._artifact_row("note", payload={"text": "third"}, created_at=datetime(2026, 1, 3, tzinfo=timezone.utc)),
+            self._artifact_row("address_label", ref_id="0xabc", payload={"label": "Binance"}, created_at=datetime(2026, 1, 2, tzinfo=timezone.utc)),
+            self._artifact_row("trace_snapshot", payload={"address": "0xseedaddress0000000000000000000000000000", "direction": "forward"}, created_at=datetime(2026, 1, 4, tzinfo=timezone.utc)),
+        ]
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._case_row())
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: artifacts)
+        data = self._get(client).get_json()
+        types = [(e["type"], e.get("artifact_type")) for e in data["events"]]
+        # case_opened (Jan 1) -> label (Jan 2) -> note (Jan 3) -> trace_snapshot (Jan 4)
+        assert types == [
+            ("case_opened", None),
+            ("artifact_added", "address_label"),
+            ("artifact_added", "note"),
+            ("artifact_added", "trace_snapshot"),
+        ]
+        # timestamps strictly increasing
+        timestamps = [e["timestamp"] for e in data["events"]]
+        assert timestamps == sorted(timestamps)
+
+    def test_artifact_events_include_type_ref_id_and_summary(self, client, monkeypatch):
+        artifacts = [self._artifact_row("note", ref_id=None, payload={"text": "Suspicious pattern"})]
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._case_row())
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: artifacts)
+        ev = self._get(client).get_json()["events"][1]
+        assert ev["type"] == "artifact_added"
+        assert ev["artifact_type"] == "note"
+        assert "ref_id" in ev
+        assert "Suspicious pattern" in ev["summary"]
+
+    # ── per-type summary derivation ───────────────────────────────────
+
+    def test_note_summary_truncates_long_text(self, client, monkeypatch):
+        long_text = "x" * 200
+        artifacts = [self._artifact_row("note", payload={"text": long_text})]
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._case_row())
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: artifacts)
+        summary = self._get(client).get_json()["events"][1]["summary"]
+        assert summary.startswith("Note: " + "x" * 80)
+        assert summary.endswith("…")
+
+    def test_note_summary_handles_empty_text(self, client, monkeypatch):
+        artifacts = [self._artifact_row("note", payload={"text": ""})]
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._case_row())
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: artifacts)
+        summary = self._get(client).get_json()["events"][1]["summary"]
+        assert summary == "Note added"
+
+    def test_address_label_summary_uses_label(self, client, monkeypatch):
+        artifacts = [self._artifact_row("address_label", ref_id="0xabc", payload={"label": "Coinbase Hot Wallet"})]
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._case_row())
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: artifacts)
+        summary = self._get(client).get_json()["events"][1]["summary"]
+        assert summary == "Label added: Coinbase Hot Wallet"
+
+    def test_signal_summary_prefers_pattern_type_falls_back_to_ref_id(self, client, monkeypatch):
+        with_pattern = [self._artifact_row("signal", ref_id="0xsig1", payload={"pattern_type": "cex_withdrawal_hold"})]
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._case_row())
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: with_pattern)
+        summary = self._get(client).get_json()["events"][1]["summary"]
+        assert summary == "Signal attached: cex_withdrawal_hold"
+
+        no_pattern = [self._artifact_row("signal", ref_id="0xsig1", payload={})]
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: no_pattern)
+        summary2 = self._get(client).get_json()["events"][1]["summary"]
+        assert summary2 == "Signal attached: 0xsig1"
+
+    def test_trace_snapshot_summary_includes_abbreviated_address_and_direction(self, client, monkeypatch):
+        artifacts = [self._artifact_row("trace_snapshot", payload={"address": "0x1234567890abcdef1234567890abcdef12345678", "direction": "backward"})]
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._case_row())
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: artifacts)
+        summary = self._get(client).get_json()["events"][1]["summary"]
+        assert summary.startswith("Trace snapshot saved:")
+        assert "(backward)" in summary
+        assert "0x1234567890abcdef1234567890abcdef12345678" not in summary  # abbreviated, not the full address
+
+    # ── case_updated marker (not a fake status-change log) ────────────
+
+    def test_case_updated_event_included_when_later_than_created(self, client, monkeypatch):
+        row = self._case_row(updated_at=datetime(2026, 1, 5, tzinfo=timezone.utc))
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: row)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: [])
+        data = self._get(client).get_json()
+        assert [e["type"] for e in data["events"]] == ["case_opened", "case_updated"]
+
+    def test_case_updated_event_omitted_when_same_as_created(self, client, monkeypatch):
+        # default fixture: updated_at == created_at (never edited)
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._case_row())
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: [])
+        data = self._get(client).get_json()
+        # No case_updated marker, and no per-field status/priority change
+        # events of any kind — there's no audit table to source those from,
+        # so this route must not fabricate them.
+        assert [e["type"] for e in data["events"]] == ["case_opened"]
+
+    # ── unknown case / errors / DB gating ─────────────────────────────
+
+    def test_unknown_case_404(self, client, monkeypatch):
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: None)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: [])
+        resp = self._get(client)
+        assert resp.status_code == 404
+        assert "error" in resp.get_json()
+
+    def test_db_error_returns_clean_not_500(self, client, monkeypatch):
+        def boom(sql, params=None):
+            raise RuntimeError("connection refused")
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", boom)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", boom)
+        resp = self._get(client)
+        assert resp.status_code == 200
+        assert resp.get_json() == {"case_id": self.CASE_ID, "events": []}
+
+    def test_l2_unavailable_returns_clean_empty_without_querying(self, client, monkeypatch):
+        monkeypatch.setattr(app_module, "L2_AVAILABLE", False)
+        fetch_one = MagicMock(return_value=self._case_row())
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", fetch_one)
+        resp = self._get(client)
+        assert resp.status_code == 200
+        assert resp.get_json() == {"case_id": self.CASE_ID, "events": []}
+        fetch_one.assert_not_called()
+
+    # ── SQL is parameterized ──────────────────────────────────────────
+
+    def test_query_is_parameterized(self, client, monkeypatch):
+        fetch_one = MagicMock(return_value=self._case_row())
+        fetch_all = MagicMock(return_value=[])
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", fetch_one)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
+        self._get(client)
+
+        sql1, params1 = fetch_one.call_args[0]
+        assert "WHERE id = %s" in sql1
+        assert params1 == (self.CASE_ID,)
+        assert str(self.CASE_ID) not in sql1
+
+        sql2, params2 = fetch_all.call_args[0]
+        assert "WHERE  case_id = %s" in sql2
+        assert params2 == (self.CASE_ID,)
+        assert str(self.CASE_ID) not in sql2

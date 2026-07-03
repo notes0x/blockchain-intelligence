@@ -133,6 +133,81 @@ function SignalArtifact({ art }) {
   );
 }
 
+// NEW: CaseTimeline — extends ARTIFACT_TAG with the event kinds a timeline
+// entry can be that aren't a plain artifact card: trace_snapshot (has its
+// own dedicated card renderer above, not ArtifactCardHeader, but still
+// needs a tag here), case_opened, and case_updated.
+const TIMELINE_TAG = {
+  ...ARTIFACT_TAG,
+  trace_snapshot: { icon: "🔗", label: "TRACE SNAPSHOT", color: "#22C55E" },
+  case_opened:    { icon: "📂", label: "CASE OPENED",    color: "var(--accent-amber)" },
+  case_updated:   { icon: "✎",  label: "CASE UPDATED",   color: "var(--text-secondary)" },
+};
+
+function timelineTagFor(event) {
+  const key = event.type === "artifact_added" ? event.artifact_type : event.type;
+  return TIMELINE_TAG[key] || { icon: "•", label: (key || "").replace(/_/g, " ").toUpperCase(), color: "var(--text-secondary)" };
+}
+
+// NEW: CaseTimeline — vertical, chronological "what happened, when" for one
+// case (GET /api/cases/<id>/timeline). Deliberately does NOT show
+// status/priority change history — there's no audit table to source that
+// from, so this only ever reflects case_opened, artifact activity, and a
+// single "case details last updated" marker, exactly what the backend sends.
+function CaseTimeline({ caseId }) {
+  const [events, setEvents] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    if (!caseId) { setEvents([]); setLoaded(true); return; }
+    let cancelled = false;
+    setLoaded(false);
+    fetch(`/api/cases/${caseId}/timeline`)
+      .then((r) => (r.ok ? r.json() : { events: [] }))
+      .then((d) => { if (!cancelled) setEvents(d.events || []); })
+      .catch(() => { if (!cancelled) setEvents([]); })
+      .finally(() => { if (!cancelled) setLoaded(true); });
+    return () => { cancelled = true; };
+  }, [caseId]);
+
+  if (!loaded) {
+    return <div style={{ ...M, fontSize: "0.63rem", color: "var(--text-dim)" }}>Loading activity…</div>;
+  }
+  if (events.length === 0) {
+    return <div style={{ ...M, fontSize: "0.63rem", color: "var(--text-dim)" }}>No activity recorded.</div>;
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column" }}>
+      {events.map((ev, i) => {
+        const tag = timelineTagFor(ev);
+        const isLast = i === events.length - 1;
+        return (
+          <div key={i} style={{ display: "flex", gap: "10px" }}>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: "14px", flexShrink: 0 }}>
+              <span style={{ width: "8px", height: "8px", borderRadius: "50%", background: tag.color, flexShrink: 0, marginTop: "4px" }} />
+              {!isLast && <span style={{ flex: 1, width: "1px", background: "var(--border-dim)", minHeight: "16px" }} />}
+            </div>
+            <div style={{ paddingBottom: "12px", flex: 1, minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <span style={{ ...M, fontSize: "0.58rem", fontWeight: 700, letterSpacing: "0.05em", color: tag.color }}>
+                  {tag.icon} {tag.label}
+                </span>
+                <span style={{ ...M, fontSize: "0.56rem", color: "var(--text-dim)" }}>
+                  {ev.timestamp ? new Date(ev.timestamp).toLocaleString() : ""}
+                </span>
+              </div>
+              <div style={{ ...M, fontSize: "0.65rem", color: "var(--text-primary)", marginTop: "3px" }}>
+                {ev.summary}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function CasesTab({ onReopenTrace, preselectCaseId = null, onCaseIdConsumed }) {
   const { activeCaseId, setActiveCase, clearActiveCase } = useActiveCase();
   const [cases, setCases]             = useState([]);
@@ -510,6 +585,19 @@ export default function CasesTab({ onReopenTrace, preselectCaseId = null, onCase
                   </div>
                 );
               })}
+            </div>
+
+            {/* NEW: CaseTimeline — chronological "what happened, when" for
+                this case. Explicitly labeled "Case Activity" (not just
+                "Timeline") so it's never confused with the trace graph's
+                transaction scrubber, which is a different tool entirely
+                (that one scrubs through on-chain tx times within a loaded
+                trace; this one is the investigation's own paper trail). */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              <span style={{ ...M, fontSize: "0.60rem", color: "var(--text-dim)", letterSpacing: "0.08em" }}>
+                CASE ACTIVITY
+              </span>
+              <CaseTimeline caseId={caseDetail.id} />
             </div>
 
           </div>

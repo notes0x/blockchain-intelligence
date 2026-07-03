@@ -2581,6 +2581,123 @@ def api_address_cases(address):
     return jsonify({"cases": cases})
 
 
+# NEW: CaseTimeline — one short summary per artifact type, derived from its
+# payload (mirrors _validate_artifact_payload's per-type shapes from Phase
+# 10/12: note.text, address_label.label, signal payload/ref_id, trace_snapshot
+# payload.address).
+def _artifact_event_summary(artifact_type: str, ref_id, payload: dict) -> str:
+    payload = payload or {}
+    if artifact_type == "note":
+        text = str(payload.get("text") or "").strip()
+        if not text:
+            return "Note added"
+        return f"Note: {text[:80]}{'…' if len(text) > 80 else ''}"
+    if artifact_type == "address_label":
+        label = str(payload.get("label") or "").strip()
+        return f"Label added: {label}" if label else "Label added"
+    if artifact_type == "signal":
+        pattern = str(payload.get("pattern_type") or "").strip()
+        if pattern:
+            return f"Signal attached: {pattern}"
+        return f"Signal attached: {ref_id}" if ref_id else "Signal attached"
+    if artifact_type == "trace_snapshot":
+        addr = str(payload.get("address") or "").strip()
+        direction = str(payload.get("direction") or "").strip()
+        if not addr:
+            return "Trace snapshot saved"
+        abbrev = f"{addr[:6]}…{addr[-4:]}" if len(addr) > 12 else addr
+        return f"Trace snapshot saved: {abbrev}" + (f" ({direction})" if direction else "")
+    return f"{(artifact_type or 'artifact').replace('_', ' ').title()} added"
+
+
+@app.get("/api/cases/<int:case_id>/timeline")
+def api_cases_timeline(case_id: int):
+    """Chronological (oldest -> newest) record of what happened in this
+    case — 'what happened, when', distinct from the trace graph's
+    transaction scrubber.
+
+    Sources, exactly: cases.created_at (one case_opened event), one
+    artifact_added event per case_artifacts row (created_at + a short
+    summary derived from its payload — see _artifact_event_summary), and an
+    optional case_updated marker from cases.updated_at — shown only when
+    it's genuinely later than created_at, since updated_at is bumped ONLY
+    by PATCH /api/cases/<id> (title/description/seed_address/status/
+    priority/notes), never by artifact creation, so it's a real "case
+    fields were edited" signal distinct from artifact activity.
+
+    NEW: CaseTimeline — there is no case-audit table, so per-field
+    status/priority CHANGE history isn't reconstructable (e.g. "status went
+    open -> awaiting_action -> closed" with timestamps for each transition).
+    This deliberately does not fake one; case_updated is a single "last
+    edited" marker, not a change log.
+
+    Parameterized SQL only (fixed WHERE fragments, %s values). DB-gated:
+    L2_AVAILABLE=false or any query failure -> clean empty (never 500) — a
+    genuinely unknown case (DB reachable, query succeeds, no matching row)
+    is the one case that 404s, consistent with GET /api/cases/<id>."""
+    if not L2_AVAILABLE:
+        return jsonify({"case_id": case_id, "events": []})
+
+    try:
+        case_row = l2_db.fetch_one(
+            "SELECT title, seed_address, created_at, updated_at FROM cases WHERE id = %s",
+            (case_id,),
+        )
+        if case_row is None:
+            return jsonify({"error": f"case {case_id} not found"}), 404
+
+        artifact_rows = l2_db.fetch_all(
+            "SELECT artifact_type, ref_id, payload, created_at"
+            " FROM   case_artifacts"
+            " WHERE  case_id = %s"
+            " ORDER  BY created_at ASC, id ASC",
+            (case_id,),
+        )
+    except Exception as e:
+        app.logger.warning(f"[cases/timeline] case {case_id}: {e}")
+        return jsonify({"case_id": case_id, "events": []})
+
+    created_at = case_row.get("created_at")
+    events = [(created_at, {
+        "type":         "case_opened",
+        "summary":      f"Case opened: {case_row.get('title') or 'Untitled case'}",
+        "title":        case_row.get("title"),
+        "seed_address": case_row.get("seed_address"),
+    })]
+
+    for r in (artifact_rows or []):
+        payload = r.get("payload")
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except Exception:
+                payload = {}
+        events.append((r.get("created_at"), {
+            "type":          "artifact_added",
+            "artifact_type": r.get("artifact_type"),
+            "ref_id":        r.get("ref_id"),
+            "summary":       _artifact_event_summary(r.get("artifact_type"), r.get("ref_id"), payload),
+        }))
+
+    updated_at = case_row.get("updated_at")
+    if updated_at and created_at and updated_at > created_at:
+        events.append((updated_at, {
+            "type":    "case_updated",
+            "summary": "Case details last updated",
+        }))
+
+    # Oldest -> newest ("steps taken"); a missing timestamp sorts first
+    # (defensive — every source column is NOT NULL in practice).
+    events.sort(key=lambda pair: pair[0] or datetime.min.replace(tzinfo=timezone.utc))
+
+    out_events = []
+    for ts, ev in events:
+        ev["timestamp"] = ts.isoformat() if ts else None
+        out_events.append(ev)
+
+    return jsonify({"case_id": case_id, "events": out_events})
+
+
 @app.patch("/api/cases/<int:case_id>")
 def api_cases_update(case_id: int):
     """Update any of: title, description, seed_address, status, priority,
