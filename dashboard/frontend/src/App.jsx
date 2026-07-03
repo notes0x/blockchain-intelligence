@@ -6,8 +6,10 @@ import SignalsTab     from "./components/SignalsTab.jsx";
 import InvestigateTab from "./components/InvestigateTab.jsx";
 import TraceTab       from "./components/TraceTab.jsx";
 import CasesTab       from "./components/CasesTab.jsx";
+// NEW: WalletCompare — side-by-side address intelligence comparison
+import CompareTab     from "./components/CompareTab.jsx";
 import LabelModal     from "./components/LabelModal.jsx";
-import { TerminalIcon, MonitorIcon, ChecklistIcon, SignalIcon, SearchIcon, NetworkIcon, FolderIcon } from "./components/Icons.jsx";
+import { TerminalIcon, MonitorIcon, ChecklistIcon, SignalIcon, SearchIcon, NetworkIcon, FolderIcon, CompareIcon } from "./components/Icons.jsx";
 
 const TABS = [
   { id: "control",     label: "Control",     Icon: TerminalIcon },
@@ -16,6 +18,7 @@ const TABS = [
   { id: "signals",     label: "Signals",     Icon: SignalIcon },
   { id: "investigate", label: "Investigate", Icon: SearchIcon },
   { id: "trace",       label: "Trace",       Icon: NetworkIcon },
+  { id: "compare",     label: "Compare",     Icon: CompareIcon },
   { id: "cases",       label: "Cases",       Icon: FolderIcon },
 ];
 
@@ -411,6 +414,9 @@ export default function App() {
               caseSnapshot={caseTraceJob}
               onCaseSnapshotConsumed={() => setCaseTraceJob(null)}
             />
+          )}
+          {activeTab === "compare" && (
+            <CompareTab onInvestigate={(addr) => navigateTo("investigate", addr)} />
           )}
           {activeTab === "cases" && (
             <CasesTab onReopenTrace={handleReopenTrace} />

@@ -258,3 +258,14 @@ export function FolderIcon({ size = 12 }) {
     </svg>
   );
 }
+
+// NEW: WalletCompare — two side-by-side panels with a divider, reads as "compare".
+export function CompareIcon({ size = 12 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <rect x="0.75" y="1.5" width="4.5" height="9" rx="0.5" />
+      <rect x="6.75" y="1.5" width="4.5" height="9" rx="0.5" />
+      <path d="M6 1.5v9" strokeDasharray="1 1" />
+    </svg>
+  );
+}
