@@ -48,6 +48,89 @@ function StatCell({ label, val }) {
   );
 }
 
+// NEW: CaseArtifacts — a small header row shared by every artifact card:
+// a colored, distinguishing type tag on the left, timestamp on the right.
+const ARTIFACT_TAG = {
+  note:          { icon: "📝", label: "NOTE",          color: "#00BCD4" },
+  address_label: { icon: "🏷",  label: "ADDRESS LABEL", color: "#60A5FA" },
+  signal:        { icon: "⚡",  label: "SIGNAL",        color: "#F97316" },
+};
+
+function ArtifactCardHeader({ artifactType, createdAt, right }) {
+  const tag = ARTIFACT_TAG[artifactType];
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
+      <span style={{ ...M, fontSize: "0.60rem", color: tag?.color ?? "var(--text-secondary)",
+        fontWeight: 700, letterSpacing: "0.06em" }}>
+        {tag ? `${tag.icon} ${tag.label}` : artifactType}
+      </span>
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+        {right}
+        <span style={{ ...M, fontSize: "0.58rem", color: "var(--text-dim)" }}>
+          {createdAt ? new Date(createdAt).toLocaleString() : ""}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+const artifactCardStyle = {
+  background: "var(--bg-elevated)", border: "1px solid var(--border-dim)",
+  borderRadius: "2px", padding: "10px 12px",
+  display: "flex", flexDirection: "column", gap: "8px",
+};
+
+// NEW: CaseArtifacts — free-text note attached directly to the case.
+function NoteArtifact({ art }) {
+  const p = art.payload || {};
+  return (
+    <div style={artifactCardStyle}>
+      <ArtifactCardHeader artifactType="note" createdAt={art.created_at} />
+      <div style={{ ...M, fontSize: "0.65rem", color: "var(--text-primary)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
+        {p.text || "—"}
+      </div>
+    </div>
+  );
+}
+
+// NEW: CaseArtifacts — a self-contained snapshot of an address label
+// (ref_id = the labelled address; payload = label/category/confidence at
+// the time it was attached, independent of the live DB row).
+function AddressLabelArtifact({ art }) {
+  const p = art.payload || {};
+  const confPct = typeof p.confidence === "number" ? Math.round(p.confidence * 100) : null;
+  return (
+    <div style={artifactCardStyle}>
+      <ArtifactCardHeader artifactType="address_label" createdAt={art.created_at} />
+      {art.ref_id && <CopyAddress address={art.ref_id} showFull />}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "14px", alignItems: "center" }}>
+        <StatCell label="LABEL" val={p.label || "—"} />
+        {p.category && <StatCell label="CATEGORY" val={p.category} />}
+        {confPct != null && <StatCell label="CONFIDENCE" val={`${confPct}%`} />}
+      </div>
+    </div>
+  );
+}
+
+// NEW: CaseArtifacts — a self-contained snapshot of a signal (ref_id = the
+// signal reference, e.g. tx_hash or numeric id; payload = the signal's
+// fields at attach time, so the case stays intact if the live signal changes).
+function SignalArtifact({ art }) {
+  const p = art.payload || {};
+  return (
+    <div style={artifactCardStyle}>
+      <ArtifactCardHeader artifactType="signal" createdAt={art.created_at} />
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "14px" }}>
+        {p.pattern_type && <StatCell label="PATTERN" val={p.pattern_type} />}
+        {p.score != null && <StatCell label="SCORE" val={p.score} />}
+        {p.amount != null && <StatCell label="AMOUNT" val={`${p.amount} ETH`} />}
+        {p.severity && <StatCell label="SEVERITY" val={p.severity} />}
+        {art.ref_id && <StatCell label="REF" val={abbrevAddr(art.ref_id)} />}
+      </div>
+    </div>
+  );
+}
+
 export default function CasesTab({ onReopenTrace }) {
   const [cases, setCases]             = useState([]);
   const [listLoading, setListLoading] = useState(true);
@@ -63,6 +146,10 @@ export default function CasesTab({ onReopenTrace }) {
   const [notesDraft, setNotesDraft]   = useState("");
   const [notesSaved, setNotesSaved]   = useState(false);
   const notesOrigRef = useRef("");
+  // NEW: CaseArtifacts — inline "attach a note" affordance
+  const [newNoteText, setNewNoteText] = useState("");
+  const [addingNote, setAddingNote]   = useState(false);
+  const [addNoteError, setAddNoteError] = useState(null);
 
   function fetchCases() {
     setListLoading(true);
@@ -77,6 +164,7 @@ export default function CasesTab({ onReopenTrace }) {
   function selectCase(id) {
     setSelectedId(id); setDetailLoading(true);
     setCaseDetail(null); setArtifacts([]); setEditingTitle(false); setNotesSaved(false);
+    setNewNoteText(""); setAddNoteError(null); // NEW: CaseArtifacts — reset the note composer per case
     Promise.all([
       fetch(`/api/cases/${id}`).then(r => r.json()),
       fetch(`/api/cases/${id}/artifacts`).then(r => r.json()),
@@ -123,6 +211,31 @@ export default function CasesTab({ onReopenTrace }) {
     notesOrigRef.current = notesDraft;
     setNotesSaved(true);
     setTimeout(() => setNotesSaved(false), 1500);
+  }
+
+  // NEW: CaseArtifacts — attach a `note` artifact (distinct from the single
+  // free-text `notes` field on the case itself: this is a timestamped,
+  // append-only entry in the artifact timeline, same as a signal/label/
+  // trace snapshot would be).
+  async function addNoteArtifact() {
+    const text = newNoteText.trim();
+    if (!text || !selectedId) return;
+    setAddingNote(true);
+    setAddNoteError(null);
+    try {
+      const r = await fetch(`/api/cases/${selectedId}/artifacts`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ artifact_type: "note", payload: { text } }),
+      });
+      const created = await r.json();
+      if (!r.ok) { setAddNoteError(created.error || "Failed to add note"); return; }
+      setArtifacts(prev => [created, ...prev]);
+      setNewNoteText("");
+    } catch {
+      setAddNoteError("Failed to add note");
+    } finally {
+      setAddingNote(false);
+    }
   }
 
   function saveTitle() {
@@ -292,6 +405,32 @@ export default function CasesTab({ onReopenTrace }) {
               <span style={{ ...M, fontSize: "0.60rem", color: "var(--text-dim)", letterSpacing: "0.08em" }}>
                 ARTIFACTS ({artifacts.length})
               </span>
+
+              {/* NEW: CaseArtifacts — inline "attach a note" affordance. A
+                  `note` artifact (timestamped, appended to the timeline
+                  below) is distinct from the single free-text `notes` field
+                  on the case above. Signal/label "add to case" from their
+                  own surfaces (a signal row, a node's label) is a
+                  recommended extension, not implemented this phase — see
+                  report. */}
+              <div style={{ display: "flex", gap: "6px" }}>
+                <input value={newNoteText} onChange={e => setNewNoteText(e.target.value)}
+                  onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); addNoteArtifact(); } }}
+                  placeholder="Add a note to this case…" disabled={addingNote}
+                  style={{ ...M, fontSize: "0.63rem", flex: 1, background: "var(--bg-elevated)",
+                    border: "1px solid var(--border-normal)", borderRadius: "2px",
+                    padding: "6px 8px", color: "var(--text-primary)", outline: "none" }} />
+                <button onClick={addNoteArtifact} disabled={addingNote || !newNoteText.trim()}
+                  style={{ ...amberBtn, fontSize: "0.60rem", letterSpacing: "0.06em",
+                    padding: "4px 10px", whiteSpace: "nowrap", flexShrink: 0,
+                    opacity: (addingNote || !newNoteText.trim()) ? 0.5 : 1 }}>
+                  {addingNote ? "…" : "＋ NOTE"}
+                </button>
+              </div>
+              {addNoteError && (
+                <div style={{ ...M, fontSize: "0.60rem", color: "var(--accent-red, #e53935)" }}>{addNoteError}</div>
+              )}
+
               {artifacts.length === 0 ? (
                 <div style={{ ...M, fontSize: "0.63rem", color: "var(--text-dim)", padding: "4px 0" }}>No artifacts yet.</div>
               ) : artifacts.map((art, i) => {
@@ -321,6 +460,11 @@ export default function CasesTab({ onReopenTrace }) {
                     </div>
                   </div>
                 );
+                // NEW: CaseArtifacts — note / address_label / signal, clearly
+                // distinguished by ArtifactCardHeader's colored type tag.
+                if (art.artifact_type === "note") return <NoteArtifact key={art.id ?? i} art={art} />;
+                if (art.artifact_type === "address_label") return <AddressLabelArtifact key={art.id ?? i} art={art} />;
+                if (art.artifact_type === "signal") return <SignalArtifact key={art.id ?? i} art={art} />;
                 return (
                   <div key={art.id ?? i} style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-dim)",
                     borderRadius: "2px", padding: "8px 12px", ...M, fontSize: "0.63rem", color: "var(--text-dim)" }}>

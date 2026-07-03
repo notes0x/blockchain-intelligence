@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
@@ -47,6 +48,34 @@ def _patch_l2(monkeypatch, fetch_all=None, fetch_one=None,
     ex = MagicMock(return_value=execute_result)
     monkeypatch.setattr(app_module.l2_db, "execute", ex)
     return ex
+
+
+def _patch_l2_insert(monkeypatch, fetch_one=None, fetch_all=None, new_id=101):
+    """Stub l2_db for endpoints that INSERT ... RETURNING id via
+    get_connection()/cursor()/commit() (POST /api/cases,
+    POST /api/cases/<id>/artifacts) and ALSO call fetch_one/fetch_all
+    directly (existence checks, the re-fetch of the row just inserted).
+    Mirrors conftest.py's make_mock_db shape for get_connection."""
+    monkeypatch.setattr(app_module.l2_db, "fetch_all",
+                        lambda sql, params=None: fetch_all or [])
+    monkeypatch.setattr(app_module.l2_db, "fetch_one",
+                        lambda sql, params=None: fetch_one)
+
+    cur = MagicMock()
+    cur.__enter__ = MagicMock(return_value=cur)
+    cur.__exit__ = MagicMock(return_value=False)
+    cur.fetchone.return_value = (new_id,)
+
+    conn = MagicMock()
+    conn.cursor.return_value = cur
+    conn.commit = MagicMock()
+
+    @contextmanager
+    def fake_get_connection():
+        yield conn
+
+    monkeypatch.setattr(app_module.l2_db, "get_connection", fake_get_connection)
+    return cur, conn
 
 
 def _signal_row(**overrides):
@@ -1115,3 +1144,190 @@ class TestInvestigateResultEndpoint:
         resp = client.get(f"/api/investigate/result/{self.JOB_ID}")
         assert resp.status_code == 404
         assert resp.is_json
+
+
+class TestCaseArtifactsEndpoint:
+    """POST/GET /api/cases/<id>/artifacts — trace_snapshot, signal,
+    address_label, note. The phase-1 gate that rejected everything except
+    trace_snapshot is gone; each type now has its own validation
+    (see _validate_artifact_payload in dashboard/app.py)."""
+
+    CASE_ID = 5
+    ADDR = "0xABCDEF1234567890abcdef1234567890ABCDEF12"
+
+    def _artifact_row(self, **overrides):
+        row = {
+            "id": 101, "case_id": self.CASE_ID, "artifact_type": "note",
+            "ref_id": None, "payload": {"text": "hello"},
+            "created_at": datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc),
+        }
+        row.update(overrides)
+        return row
+
+    def _post(self, client, body):
+        return client.post(f"/api/cases/{self.CASE_ID}/artifacts", json=body)
+
+    # ── case not found / unknown type ────────────────────────────────
+
+    def test_case_not_found_404(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one=None)
+        resp = self._post(client, {"artifact_type": "note", "payload": {"text": "hi"}})
+        assert resp.status_code == 404
+
+    def test_unknown_artifact_type_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {"artifact_type": "bogus", "payload": {}})
+        assert resp.status_code == 400
+        assert "artifact_type" in resp.get_json()["error"]
+
+    # ── note ────────────────────────────────────────────────────────
+
+    def test_note_creates_successfully(self, client, monkeypatch):
+        row = self._artifact_row(artifact_type="note", ref_id=None,
+                                  payload={"text": "Suspicious pattern noticed"})
+        _patch_l2_insert(monkeypatch, fetch_one=row)
+        resp = self._post(client, {"artifact_type": "note",
+                                    "payload": {"text": "Suspicious pattern noticed"}})
+        assert resp.status_code == 201
+        data = resp.get_json()
+        assert data["artifact_type"] == "note"
+        assert data["payload"]["text"] == "Suspicious pattern noticed"
+
+    def test_note_missing_text_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {"artifact_type": "note", "payload": {}})
+        assert resp.status_code == 400
+        assert "text" in resp.get_json()["error"]
+
+    def test_note_blank_text_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {"artifact_type": "note", "payload": {"text": "   "}})
+        assert resp.status_code == 400
+
+    def test_note_missing_payload_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {"artifact_type": "note"})
+        assert resp.status_code == 400
+        assert "payload" in resp.get_json()["error"]
+
+    # ── address_label ───────────────────────────────────────────────
+
+    def test_address_label_creates_successfully(self, client, monkeypatch):
+        row = self._artifact_row(
+            artifact_type="address_label", ref_id=self.ADDR.lower(),
+            payload={"label": "Binance Hot Wallet", "category": "exchange", "confidence": 0.9},
+        )
+        _patch_l2_insert(monkeypatch, fetch_one=row)
+        resp = self._post(client, {
+            "artifact_type": "address_label", "ref_id": self.ADDR,
+            "payload": {"label": "Binance Hot Wallet", "category": "exchange", "confidence": 0.9},
+        })
+        assert resp.status_code == 201
+        data = resp.get_json()
+        assert data["ref_id"] == self.ADDR.lower()  # normalized lowercase
+        assert data["payload"]["label"] == "Binance Hot Wallet"
+
+    def test_address_label_invalid_ref_id_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {
+            "artifact_type": "address_label", "ref_id": "not-an-address",
+            "payload": {"label": "Binance"},
+        })
+        assert resp.status_code == 400
+        assert "ref_id" in resp.get_json()["error"]
+
+    def test_address_label_missing_ref_id_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {"artifact_type": "address_label", "payload": {"label": "Binance"}})
+        assert resp.status_code == 400
+
+    def test_address_label_missing_label_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {"artifact_type": "address_label", "ref_id": self.ADDR, "payload": {}})
+        assert resp.status_code == 400
+        assert "label" in resp.get_json()["error"]
+
+    def test_address_label_bad_confidence_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {
+            "artifact_type": "address_label", "ref_id": self.ADDR,
+            "payload": {"label": "Binance", "confidence": 1.5},
+        })
+        assert resp.status_code == 400
+        assert "confidence" in resp.get_json()["error"]
+
+    # ── signal ──────────────────────────────────────────────────────
+
+    def test_signal_creates_successfully(self, client, monkeypatch):
+        row = self._artifact_row(artifact_type="signal", ref_id="0xsig001",
+                                  payload={"pattern_type": "cex_withdrawal_hold", "score": 85})
+        _patch_l2_insert(monkeypatch, fetch_one=row)
+        resp = self._post(client, {
+            "artifact_type": "signal", "ref_id": "0xsig001",
+            "payload": {"pattern_type": "cex_withdrawal_hold", "score": 85},
+        })
+        assert resp.status_code == 201
+        data = resp.get_json()
+        assert data["ref_id"] == "0xsig001"
+        assert data["payload"]["score"] == 85
+
+    def test_signal_missing_ref_id_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {"artifact_type": "signal", "payload": {"score": 85}})
+        assert resp.status_code == 400
+        assert "ref_id" in resp.get_json()["error"]
+
+    def test_signal_empty_payload_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {"artifact_type": "signal", "ref_id": "0xsig001", "payload": {}})
+        assert resp.status_code == 400
+        assert "payload" in resp.get_json()["error"]
+
+    # ── trace_snapshot (regression — must still work unchanged) ──────
+
+    def test_trace_snapshot_still_works(self, client, monkeypatch):
+        row = self._artifact_row(artifact_type="trace_snapshot", ref_id=None,
+                                  payload={"address": self.ADDR, "direction": "forward", "depth": 2})
+        _patch_l2_insert(monkeypatch, fetch_one=row)
+        resp = self._post(client, {
+            "artifact_type": "trace_snapshot",
+            "payload": {"address": self.ADDR, "direction": "forward", "depth": 2},
+        })
+        assert resp.status_code == 201
+        assert resp.get_json()["artifact_type"] == "trace_snapshot"
+
+    def test_trace_snapshot_missing_address_400(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        resp = self._post(client, {"artifact_type": "trace_snapshot", "payload": {"direction": "forward"}})
+        assert resp.status_code == 400
+        assert "address" in resp.get_json()["error"]
+
+    # ── list endpoint: mixed types + filter ───────────────────────────
+
+    def test_list_returns_mixed_types(self, client, monkeypatch):
+        rows = [
+            self._artifact_row(id=1, artifact_type="trace_snapshot", payload={"address": self.ADDR}),
+            self._artifact_row(id=2, artifact_type="note", payload={"text": "hi"}),
+            self._artifact_row(id=3, artifact_type="signal", ref_id="0xsig", payload={"score": 90}),
+        ]
+        _patch_l2(monkeypatch, fetch_one={"exists": True}, fetch_all=rows)
+        resp = client.get(f"/api/cases/{self.CASE_ID}/artifacts")
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["count"] == 3
+        types = {a["artifact_type"] for a in data["artifacts"]}
+        assert types == {"trace_snapshot", "note", "signal"}
+
+    def test_list_filter_by_artifact_type(self, client, monkeypatch):
+        rows = [self._artifact_row(id=2, artifact_type="note", payload={"text": "hi"})]
+        _patch_l2(monkeypatch, fetch_one={"exists": True}, fetch_all=rows)
+        resp = client.get(f"/api/cases/{self.CASE_ID}/artifacts?artifact_type=note")
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["count"] == 1
+        assert data["artifacts"][0]["artifact_type"] == "note"
+
+    def test_list_unknown_filter_type_400(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one={"exists": True}, fetch_all=[])
+        resp = client.get(f"/api/cases/{self.CASE_ID}/artifacts?artifact_type=bogus")
+        assert resp.status_code == 400

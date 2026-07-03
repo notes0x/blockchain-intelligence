@@ -2288,11 +2288,10 @@ def api_cases_get(case_id: int):
     return jsonify(dict(row))
 
 
-# Artifact types the phase 1 CHECK constraint allows. THIS phase only accepts
-# trace_snapshot on write; the others are rejected (400) until phase 4 lifts
-# the restriction — see api_cases_artifacts_create.
+# Artifact types the CHECK constraint allows (db/cases_schema.sql:39). Each
+# type has its own validation shape in _validate_artifact_payload — see
+# api_cases_artifacts_create.
 CASE_ARTIFACT_TYPES = ("trace_snapshot", "signal", "address_label", "note")
-_ARTIFACT_TYPES_THIS_PHASE = ("trace_snapshot",)
 
 
 def _case_exists(case_id: int) -> bool:
@@ -2311,9 +2310,75 @@ def _normalize_artifact_row(row: dict) -> dict:
     return out
 
 
+def _clean_ref_id(raw_ref_id):
+    if raw_ref_id is None:
+        return None
+    cleaned = str(raw_ref_id).strip()
+    return cleaned or None
+
+
+def _validate_artifact_payload(artifact_type: str, payload, raw_ref_id):
+    """Per-type validation for POST /api/cases/<id>/artifacts. Returns
+    (cleaned_ref_id, error_message_or_None) — on error the route responds
+    400 with that message; the caller never inserts on error.
+
+    Each type stores something meaningful into (ref_id, payload):
+      - note:           free-text; payload.text required (non-empty).
+                         ref_id not required (stays whatever was sent, cleaned).
+      - address_label:  ref_id = the labelled address, validated as a 0x
+                         address and stored lowercase; payload.label required
+                         (non-empty) — a self-contained snapshot
+                         (label/category/confidence), independent of whatever
+                         the live addresses/address_labels rows say later.
+      - signal:         ref_id = the signal reference (e.g. tx_hash or numeric
+                         id), required; payload must be a non-empty object —
+                         a full snapshot so the case stays self-contained even
+                         if the live signal changes.
+      - trace_snapshot: unchanged — payload.address required.
+    """
+    ref_id = _clean_ref_id(raw_ref_id)
+
+    if not isinstance(payload, dict):
+        return ref_id, "payload is required and must be an object"
+
+    if artifact_type == "note":
+        if not str(payload.get("text") or "").strip():
+            return ref_id, "payload.text is required for a note artifact"
+        return ref_id, None
+
+    if artifact_type == "address_label":
+        addr = (ref_id or "").lower()
+        if not is_valid_eth_address(addr):
+            return ref_id, "ref_id must be a valid 0x address for an address_label artifact"
+        if not str(payload.get("label") or "").strip():
+            return ref_id, "payload.label is required for an address_label artifact"
+        confidence = payload.get("confidence")
+        if confidence is not None:
+            try:
+                confidence = float(confidence)
+            except (TypeError, ValueError):
+                return ref_id, "payload.confidence must be a number between 0.0 and 1.0"
+            if not (0.0 <= confidence <= 1.0):
+                return ref_id, "payload.confidence must be between 0.0 and 1.0"
+        return addr, None
+
+    if artifact_type == "signal":
+        if not ref_id:
+            return ref_id, "ref_id is required for a signal artifact (e.g. tx_hash or signal id)"
+        if not payload:
+            return ref_id, "payload must be a non-empty snapshot of the signal"
+        return ref_id, None
+
+    # trace_snapshot — unchanged behavior
+    if not str(payload.get("address") or "").strip():
+        return ref_id, "payload.address is required"
+    return ref_id, None
+
+
 @app.post("/api/cases/<int:case_id>/artifacts")
 def api_cases_artifacts_create(case_id: int):
-    """Attach an artifact to a case. Phase 2: trace_snapshot only."""
+    """Attach an artifact to a case — trace_snapshot, signal, address_label,
+    or note, each with its own validation (see _validate_artifact_payload)."""
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
 
@@ -2332,18 +2397,11 @@ def api_cases_artifacts_create(case_id: int):
         return jsonify({
             "error": f"artifact_type must be one of: {', '.join(CASE_ARTIFACT_TYPES)}"
         }), 400
-    if artifact_type not in _ARTIFACT_TYPES_THIS_PHASE:
-        return jsonify({"error": "only trace_snapshot supported in this phase"}), 400
 
     payload = data.get("payload")
-    if not isinstance(payload, dict):
-        return jsonify({"error": "payload is required and must be an object"}), 400
-    if not str(payload.get("address") or "").strip():
-        return jsonify({"error": "payload.address is required"}), 400
-
-    ref_id = data.get("ref_id")
-    if ref_id is not None:
-        ref_id = str(ref_id).strip() or None
+    ref_id, err = _validate_artifact_payload(artifact_type, payload, data.get("ref_id"))
+    if err:
+        return jsonify({"error": err}), 400
 
     # ── DB write ────────────────────────────────────────────────────
     # INSERT ... RETURNING needs an explicit commit (l2_db.fetch_one does not
