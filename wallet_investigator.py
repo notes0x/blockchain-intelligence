@@ -2952,6 +2952,163 @@ def _parse_cli_enrich_usd(argv: list) -> bool:  # NEW: Feature3(USD trace)
     return "--enrich-usd" in argv
 
 
+# ── NEW: StructuredReport ────────────────────────────────────────────────
+# investigation_summary.json — a JSON-safe summary of an investigate() report,
+# written to the output dir alongside the CSVs. This is the data source for
+# the dashboard's ScoreCard (dashboard reads the file; it never imports this
+# module). Pure/testable: build_investigation_summary() takes an
+# already-computed report dict and does no I/O or network calls.
+
+def _json_safe(value):  # NEW: StructuredReport
+    """Recursively convert pandas/numpy values to JSON-serializable natives.
+    NaN/NaT become None so json.dumps never raises on them."""
+    if value is None:
+        return None
+    if isinstance(value, (pd.Timestamp, datetime)):
+        try:
+            return value.isoformat()
+        except Exception:
+            return str(value)
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.floating):
+        f = float(value)
+        return None if f != f else f  # NaN != NaN
+    if isinstance(value, np.bool_):
+        return bool(value)
+    if isinstance(value, float):
+        return None if value != value else value  # NaN != NaN
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+def _top_counterparties(cps, amount_col: str, count_col: str, n: int = 5) -> list[dict]:  # NEW: StructuredReport
+    """Top-N counterparties by `amount_col`, mirroring print_report()'s
+    'Top 5 Funders/Recipients' tables."""
+    if not isinstance(cps, pd.DataFrame) or cps.empty or amount_col not in cps.columns:
+        return []
+    rows = cps[cps[amount_col] > 0].sort_values(amount_col, ascending=False).head(n)
+    out = []
+    for _, r in rows.iterrows():
+        out.append({
+            "address": r.get("address"),
+            "label":   r.get("address_label") or r.get("address"),
+            "eth":     float(r.get(amount_col, 0.0)),
+            "txs":     int(r.get(count_col, 0)) if pd.notna(r.get(count_col)) else 0,
+        })
+    return out
+
+
+def build_investigation_summary(report: dict, chain_cfg: dict,  # NEW: StructuredReport
+                                sanctioned: "bool | None" = None) -> dict:
+    """
+    Pure, JSON-safe summary of an investigate() report — everything the
+    dashboard ScoreCard needs, keyed by meaning rather than scraped from a
+    print() format. No side effects, no network calls.
+    """
+    ident = report.get("identity", {}) or {}
+    vol   = report.get("volume", {}) or {}
+    bs    = report.get("balance_sheet", {}) or {}
+    flags = report.get("risk_flags", []) or []
+    cps   = report.get("counterparties", pd.DataFrame())
+    G     = report.get("graph")
+
+    summary = {
+        "schema_version": 1,
+        "address":        report.get("address"),
+        "chain":          report.get("chain"),
+        "native_token":   chain_cfg.get("native_token", "ETH"),
+        "generated_at":   datetime.now(timezone.utc).isoformat(),
+        "identity": {
+            "balance_eth": ident.get("balance_eth"),
+            "nonce":       ident.get("nonce"),
+            "is_contract": ident.get("is_contract"),
+            "label":       ident.get("label"),
+            "ens":         ident.get("ens"),
+            "category":    ident.get("category"),
+            "is_cex":      ident.get("is_cex"),
+            "is_mixer":    ident.get("is_mixer"),
+        },
+        "activity": {
+            "first_seen":  vol.get("first_seen"),
+            "last_seen":   vol.get("last_seen"),
+            "active_days": vol.get("active_days"),
+        },
+        "volume": {
+            "eth_in":            vol.get("eth_in"),
+            "eth_out":           vol.get("eth_out"),
+            "internal_eth_in":   vol.get("internal_eth_in"),
+            "internal_eth_out":  vol.get("internal_eth_out"),
+            "total_tx_fees_eth": vol.get("total_tx_fees_eth"),
+            "unique_tokens":     vol.get("unique_tokens"),
+            "eth_in_usd":        vol.get("eth_in_usd"),
+            "eth_out_usd":       vol.get("eth_out_usd"),
+        },
+        "balance_sheet": dict(bs),
+        "counterparties": {
+            "total_unique":  int(len(cps)) if isinstance(cps, pd.DataFrame) else 0,
+            "bidirectional": (
+                int(cps["is_bidirectional"].sum())
+                if isinstance(cps, pd.DataFrame) and not cps.empty and "is_bidirectional" in cps.columns
+                else 0
+            ),
+            "funders":    _top_counterparties(cps, "eth_received", "recv_count"),
+            "recipients": _top_counterparties(cps, "eth_sent", "sent_count"),
+        },
+        "risk_flags": [
+            {"rule": f.get("rule"), "severity": f.get("severity"), "evidence": f.get("evidence")}
+            for f in flags
+        ],
+        "sanctioned": sanctioned,
+        "graph": {
+            "nodes": G.number_of_nodes() if G is not None else 0,
+            "edges": G.number_of_edges() if G is not None else 0,
+        },
+    }
+    return _json_safe(summary)
+
+
+def _compute_sanctioned_flag(report: dict) -> "bool | None":  # NEW: StructuredReport
+    """Mirrors print_report()'s SANCTIONS SCREENING section: True if the
+    target address or any counterparty is an OFAC SDN match, False if the
+    screening ran clean, None if the sanctions list itself is unavailable."""
+    try:
+        sc   = SanctionsChecker()
+        addr = report.get("address", "")
+        if sc.is_sanctioned(addr).get("hit"):
+            return True
+        cps = report.get("counterparties", pd.DataFrame())
+        if isinstance(cps, pd.DataFrame) and not cps.empty and "address" in cps.columns:
+            for cp_addr in cps["address"].dropna().unique():
+                if sc.is_sanctioned(str(cp_addr)).get("hit"):
+                    return True
+        return False
+    except Exception:
+        return None
+
+
+def write_investigation_summary(report: dict, chain_cfg: dict, out_dir: str,  # NEW: StructuredReport
+                                sanctioned: "bool | None" = None) -> "str | None":
+    """Serialize build_investigation_summary() to
+    <out_dir>/investigation_summary.json. Fail-safe: any error is logged as
+    a warning and returns None — the investigation itself has already
+    completed by the time this runs, so a serialization failure never blocks
+    the CLI or the CSV exports."""
+    try:
+        summary = build_investigation_summary(report, chain_cfg, sanctioned=sanctioned)
+        os.makedirs(out_dir, exist_ok=True)
+        path = os.path.join(out_dir, "investigation_summary.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2)
+        return path
+    except Exception as e:
+        print(f"  [!!] Structured summary write failed: {e} — ScoreCard will fall back to terminal parsing")
+        return None
+
+
 if __name__ == "__main__":
     TARGET = sys.argv[1] if len(sys.argv) > 1 else "0xc7A253fD3C61CF69d043e6184c107dF4E29475B5"
     CHAIN  = sys.argv[2] if len(sys.argv) > 2 else "ethereum"
@@ -2977,3 +3134,12 @@ if __name__ == "__main__":
         bridge_path = os.path.join(out_dir, f"bridge_events_{short}.csv")
         bridge_df.to_csv(bridge_path, index=False)
         print(f"[+] Bridge events saved: {bridge_path}")
+
+    # NEW: StructuredReport — JSON summary for the dashboard's ScoreCard,
+    # replacing terminal-output regex scraping. Fail-safe: a serialization
+    # error only logs a warning (inside write_investigation_summary) and
+    # never blocks the CLI, which has already completed by this point.
+    sanctioned    = _compute_sanctioned_flag(report)  # NEW: StructuredReport
+    summary_path  = write_investigation_summary(report, inv.chain_cfg, out_dir, sanctioned=sanctioned)  # NEW: StructuredReport
+    if summary_path:  # NEW: StructuredReport
+        print(f"[+] Saved: {summary_path}")  # NEW: StructuredReport

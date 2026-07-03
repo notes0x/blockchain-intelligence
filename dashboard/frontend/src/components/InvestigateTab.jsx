@@ -426,8 +426,8 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
           />
         )}
 
-        {streamDone && lines.length > 0 && (
-          <ScoreCard lines={lines} jobId={jobId} onPriority={handlePriority} />
+        {streamDone && jobId && (
+          <ScoreCard lines={lines} jobId={jobId} streamDone={streamDone} onPriority={handlePriority} />
         )}
 
         {streamDone && files.length > 0 && (

@@ -1,9 +1,17 @@
 /**
- * ScoreCard — parses wallet_investigator.py terminal output lines into
- * structured sections (identity, volume, balance sheet, risk flags).
- * All parsing is regex-based on the known print_report() format.
+ * ScoreCard — renders identity/volume/balance-sheet/risk-flag sections for
+ * a completed investigation.
+ *
+ * NEW: StructuredReport — the primary data source is the structured
+ * investigation_summary.json artifact (fetched from
+ * /api/investigate/result/<jobId> once the job completes), not the
+ * terminal stream. The regex-based parseLines() below only runs as a
+ * last-resort fallback when that artifact is missing (older run, or the
+ * Layer-1 write failed) — it no longer drives the primary render path, so
+ * a print() format change in wallet_investigator.py can't silently break
+ * this card anymore.
  */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ShieldCheckIcon, ShieldSlashIcon } from "./Icons.jsx";
 
 function priorityFromFlags(flags) {
@@ -119,6 +127,100 @@ function parseLines(lines) {
   return result;
 }
 
+// NEW: StructuredReport — formatting helpers for investigation_summary.json,
+// mirroring wallet_investigator.py's print_report() value formats.
+function fmtEth(v, decimals = 5) {
+  return (v === null || v === undefined || Number.isNaN(v)) ? null : Number(v).toFixed(decimals);
+}
+function withUsd(ethStr, usdVal) {
+  if (ethStr === null) return null;
+  if (usdVal === null || usdVal === undefined) return ethStr;
+  return `${ethStr}  (~$${Number(usdVal).toLocaleString(undefined, { maximumFractionDigits: 0 })} USD)`;
+}
+function fmtDate(iso) {
+  if (!iso) return null;
+  try {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+  } catch { return iso; }
+}
+
+// NEW: StructuredReport — builds the same shape parseLines() produces, but
+// from typed JSON fields instead of scraped/regex-matched print() text.
+function fromSummaryJson(summary) {
+  const token = summary.native_token || "ETH";
+  const ident = summary.identity || {};
+  const act   = summary.activity  || {};
+  const vol   = summary.volume    || {};
+  const bs    = summary.balance_sheet || {};
+  const cps   = summary.counterparties || {};
+  const graph = summary.graph || {};
+
+  const flags = (summary.risk_flags || []).map((f) => ({
+    severity: (f.severity || "low").toLowerCase(),
+    rule:     f.rule || "",
+    evidence: f.evidence || "",
+  }));
+
+  const bsField = (key) => {
+    const ethStr = fmtEth(bs[key]);
+    if (ethStr === null) return undefined;
+    return `${withUsd(ethStr, bs[`${key}_usd`])} ${token}`;
+  };
+
+  const result = {
+    address:   summary.address || "",
+    chain:     summary.chain || "",
+    generated: fmtDate(summary.generated_at) || "",
+    identity: {
+      "Balance":     ident.balance_eth !== undefined && ident.balance_eth !== null ? `${fmtEth(ident.balance_eth, 8)} ${token}` : undefined,
+      "Nonce":       ident.nonce !== undefined && ident.nonce !== null ? ident.nonce.toLocaleString() : undefined,
+      "Is Contract": ident.is_contract !== undefined && ident.is_contract !== null ? String(ident.is_contract) : undefined,
+      "Known Label": ident.label || "Unknown",
+      "ENS Name":    ident.ens || "None",
+      "Category":    ident.category || "Unknown",
+    },
+    activity: {
+      "First seen":  fmtDate(act.first_seen) || "—",
+      "Last seen":   fmtDate(act.last_seen) || "—",
+      "Active days": act.active_days !== undefined && act.active_days !== null ? act.active_days.toLocaleString() : "—",
+    },
+    volume: {
+      [`${token} In`]:            withUsd(fmtEth(vol.eth_in), vol.eth_in_usd),
+      [`${token} Out`]:           withUsd(fmtEth(vol.eth_out), vol.eth_out_usd),
+      [`Internal ${token} In`]:   fmtEth(vol.internal_eth_in),
+      [`Internal ${token} Out`]:  fmtEth(vol.internal_eth_out),
+      "Total Fees Paid":          vol.total_tx_fees_eth !== undefined && vol.total_tx_fees_eth !== null ? `${fmtEth(vol.total_tx_fees_eth, 6)} ${token}` : undefined,
+      "Unique Tokens":            vol.unique_tokens !== undefined && vol.unique_tokens !== null ? String(vol.unique_tokens) : undefined,
+    },
+    balance: {
+      "Total Received":      bsField("total_received"),
+      "── To Known CEX":     bsField("to_known_cex"),
+      "── To Known DeFi":    bsField("to_known_defi"),
+      "── To Known Bridge":  bsField("to_known_bridge"),
+      "── To Known Mixer":   bsField("to_known_mixer"),
+      "── To Unknown Addrs": bsField("to_unknown"),
+      "── Fees Paid":        bsField("fees_paid"),
+      "── Current Balance":  bsField("current_balance"),
+      "Unaccounted":         bsField("unaccounted"),
+      "Accounted For":       bs.accounted_pct !== undefined && bs.accounted_pct !== null ? `${Number(bs.accounted_pct).toFixed(1)}%` : undefined,
+    },
+    flags,
+    counterparties: {
+      funders:    (cps.funders    || []).map((f) => ({ label: f.label || f.address, eth: fmtEth(f.eth) ?? "0.00000", txs: f.txs })),
+      recipients: (cps.recipients || []).map((r) => ({ label: r.label || r.address, eth: fmtEth(r.eth) ?? "0.00000", txs: r.txs })),
+    },
+    sanctioned: summary.sanctioned === undefined ? null : summary.sanctioned,
+    graphInfo: {
+      "Nodes": graph.nodes !== undefined ? String(graph.nodes) : undefined,
+      "Edges": graph.edges !== undefined ? String(graph.edges) : undefined,
+    },
+  };
+
+  result.priority = priorityFromFlags(flags);
+  return result;
+}
+
 function Card({ title, children, className = "" }) {
   return (
     <div className={`bg-navy-800 border border-navy-600 rounded-lg p-4 ${className}`}>
@@ -138,20 +240,57 @@ function KV({ label, value, mono = true, className = "" }) {
   );
 }
 
-export default function ScoreCard({ lines, jobId, onPriority }) {
-  if (!lines || lines.length === 0) return null;
-  const data = parseLines(lines);
+export default function ScoreCard({ lines, jobId, streamDone, onPriority }) {
+  // NEW: StructuredReport — structured JSON fetched once the job completes.
+  const [summary, setSummary] = useState(null);
+  const [summaryTried, setSummaryTried] = useState(false);
+
+  // A new investigation (new jobId) invalidates any previously fetched summary.
+  useEffect(() => {
+    setSummary(null);
+    setSummaryTried(false);
+  }, [jobId]);
+
+  useEffect(() => {
+    if (!streamDone || !jobId) return;
+    let cancelled = false;
+    fetch(`/api/investigate/result/${jobId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => { if (!cancelled) setSummary(json); })
+      .catch(() => { if (!cancelled) setSummary(null); })
+      .finally(() => { if (!cancelled) setSummaryTried(true); });
+    return () => { cancelled = true; };
+  }, [jobId, streamDone]);
+
+  // JSON is primary; the regex parse of the live terminal stream is only a
+  // last-resort fallback (keeps the card populated while streaming, and
+  // covers older runs / a failed Layer-1 summary write).
+  const jsonData  = summary ? fromSummaryJson(summary) : null;
+  const regexData = (!jsonData && lines && lines.length > 0) ? parseLines(lines) : null;
+  const data = jsonData || regexData;
 
   const hasContent =
-    data.address || Object.keys(data.identity).length > 0 || data.flags.length > 0;
-  if (!hasContent) return null;
+    !!data && (data.address || Object.keys(data.identity).length > 0 || data.flags.length > 0);
 
   // Notify parent of computed priority so history entries can be updated
   useEffect(() => {
-    if (data.priority && onPriority) {
+    if (data?.priority && onPriority) {
       onPriority(data.priority);
     }
-  }, [data.priority]);
+  }, [data?.priority]);
+
+  if (!hasContent) {
+    // Job finished, we tried the structured fetch, and there's nothing to
+    // show from either source — a clear state instead of silently nothing.
+    if (streamDone && summaryTried) {
+      return (
+        <div className="mt-4 rounded-lg border border-navy-600 bg-navy-800 px-4 py-3 text-xs text-slate-400">
+          Investigation summary unavailable.
+        </div>
+      );
+    }
+    return null;
+  }
 
   const priCls = priorityColor(data.priority);
 

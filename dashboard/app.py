@@ -1243,6 +1243,29 @@ def api_investigate_files(job_id: str):
     return jsonify({"files": files})
 
 
+@app.get("/api/investigate/result/<job_id>")
+def api_investigate_result(job_id: str):
+    """Return the structured investigation_summary.json for a completed
+    investigation (written by wallet_investigator.py's CLI entry point).
+    Mirrors /api/trace/result: locate the job's output dir and read the
+    artifact file — never imports wallet_investigator. 404s cleanly if the
+    job is unknown or the artifact wasn't produced (older run, or the
+    Layer-1 write failed and print_report()-only output is all there is)."""
+    if job_id not in jobs:
+        return jsonify({"error": "job not found"}), 404
+    job = jobs[job_id]
+    address = job.get("address", "")
+    short = f"{address[:8]}...{address[-4:]}" if len(address) > 12 else address
+    summary_path = PROJECT_DIR / short / "investigation_summary.json"
+    if not summary_path.exists():
+        return jsonify({"error": "summary not available"}), 404
+    try:
+        return jsonify(json.loads(summary_path.read_text(encoding="utf-8")))
+    except Exception as e:
+        app.logger.warning(f"[investigate/result] failed to read {summary_path}: {e}")
+        return jsonify({"error": "summary not available"}), 404
+
+
 @app.post("/api/investigate/cancel/<job_id>")
 def api_investigate_cancel(job_id: str):
     status = _cancel_job(job_id)

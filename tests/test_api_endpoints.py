@@ -967,3 +967,58 @@ class TestStateEndpoint:
         resp = client.put("/api/state/..%2f..%2fescaped", json={"value": {"x": 1}})
         assert resp.status_code in (400, 404, 405)
         assert not outside.exists()
+
+
+class TestInvestigateResultEndpoint:
+    """GET /api/investigate/result/<job_id> — structured ScoreCard data,
+    read from the investigation_summary.json artifact (StructuredReport)."""
+
+    ADDR = "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911"
+    JOB_ID = "job-summary-1"
+    SHORT = f"{ADDR[:8]}...{ADDR[-4:]}"
+
+    def _seed_job(self, monkeypatch):
+        monkeypatch.setitem(app_module.jobs, self.JOB_ID, {"address": self.ADDR})
+
+    def test_unknown_job_404_json(self, client):
+        resp = client.get("/api/investigate/result/no-such-job")
+        assert resp.status_code == 404
+        assert resp.is_json
+        assert "error" in resp.get_json()
+
+    def test_known_job_no_artifact_yet_404_json(self, client, monkeypatch, tmp_path):
+        self._seed_job(monkeypatch)
+        monkeypatch.setattr(app_module, "PROJECT_DIR", tmp_path)
+        resp = client.get(f"/api/investigate/result/{self.JOB_ID}")
+        assert resp.status_code == 404
+        assert resp.is_json
+        assert "error" in resp.get_json()
+
+    def test_returns_summary_json_when_present(self, client, monkeypatch, tmp_path):
+        self._seed_job(monkeypatch)
+        monkeypatch.setattr(app_module, "PROJECT_DIR", tmp_path)
+        out_dir = tmp_path / self.SHORT
+        out_dir.mkdir(parents=True)
+        summary = {
+            "schema_version": 1, "address": self.ADDR, "chain": "ethereum",
+            "native_token": "ETH", "identity": {"balance_eth": 1.5},
+            "risk_flags": [{"rule": "LOW_NONCE", "severity": "medium", "evidence": "x"}],
+            "sanctioned": False,
+        }
+        (out_dir / "investigation_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+
+        resp = client.get(f"/api/investigate/result/{self.JOB_ID}")
+        assert resp.status_code == 200
+        assert resp.is_json
+        assert resp.get_json() == summary
+
+    def test_corrupt_artifact_404_json_not_500(self, client, monkeypatch, tmp_path):
+        self._seed_job(monkeypatch)
+        monkeypatch.setattr(app_module, "PROJECT_DIR", tmp_path)
+        out_dir = tmp_path / self.SHORT
+        out_dir.mkdir(parents=True)
+        (out_dir / "investigation_summary.json").write_text("{not valid json", encoding="utf-8")
+
+        resp = client.get(f"/api/investigate/result/{self.JOB_ID}")
+        assert resp.status_code == 404
+        assert resp.is_json
