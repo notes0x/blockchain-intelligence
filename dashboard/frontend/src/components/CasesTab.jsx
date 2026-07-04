@@ -563,7 +563,7 @@ export default function CasesTab({ onReopenTrace, preselectCaseId = null, onCase
                           {art.created_at ? new Date(art.created_at).toLocaleString() : ""}
                         </span>
                       </div>
-                      <button onClick={() => onReopenTrace(p)}
+                      <button onClick={() => onReopenTrace(p, art.id, selectedId)}
                         style={{ ...amberBtn, fontSize: "0.60rem", letterSpacing: "0.06em", padding: "4px 8px", whiteSpace: "nowrap", flexShrink: 0 }}>
                         ↩ REOPEN IN TRACE
                       </button>

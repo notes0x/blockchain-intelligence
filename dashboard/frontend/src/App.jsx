@@ -144,8 +144,10 @@ export default function App() {
     setPrefilledAutoTrace(null);
   }, []);
 
-  const handleReopenTrace = useCallback((payload) => {
-    setCaseTraceJob(payload);
+  const handleReopenTrace = useCallback((payload, artifactId = null, caseId = null) => {
+    // Carry the source snapshot's artifact id + case id so a later save can fold
+    // a layout-only change back into THIS snapshot instead of duplicating it.
+    setCaseTraceJob(payload ? { ...payload, __artifactId: artifactId, __caseId: caseId } : payload);
     setActiveTab("trace");
   }, []);
 

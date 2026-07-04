@@ -2654,6 +2654,45 @@ def api_cases_artifacts_create(case_id: int):
     return jsonify(_normalize_artifact_row(row)), 201
 
 
+@app.put("/api/cases/<int:case_id>/artifacts/<int:artifact_id>")
+def api_cases_artifact_update(case_id: int, artifact_id: int):
+    """Update a trace_snapshot artifact's payload in place — used to fold a
+    layout-only change (node positions) into the SAME snapshot instead of
+    appending a duplicate. Only trace_snapshot payloads are updatable; a
+    substantive change (new edge/node, re-trace, label, image) still POSTs a
+    new snapshot via the create endpoint above."""
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+
+    data = request.get_json(silent=True) or {}
+    payload = data.get("payload")
+    if not isinstance(payload, dict):
+        return jsonify({"error": "payload must be an object"}), 400
+
+    try:
+        row = l2_db.fetch_one(
+            "SELECT artifact_type FROM case_artifacts WHERE id = %s AND case_id = %s",
+            (artifact_id, case_id),
+        )
+        if not row:
+            return jsonify({"error": "artifact not found"}), 404
+        if row["artifact_type"] != "trace_snapshot":
+            return jsonify({"error": "only trace_snapshot artifacts can be updated"}), 400
+        with l2_db.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE case_artifacts SET payload = %s WHERE id = %s AND case_id = %s",
+                    (json.dumps(payload), artifact_id, case_id),
+                )
+            conn.commit()
+        updated = l2_db.fetch_one("SELECT * FROM case_artifacts WHERE id = %s", (artifact_id,))
+    except Exception as e:
+        app.logger.error(f"[api_cases_artifact_update] case {case_id} art {artifact_id}: {e}")
+        return jsonify({"error": f"Database error: {e}"}), 500
+
+    return jsonify(_normalize_artifact_row(updated))
+
+
 @app.get("/api/cases/<int:case_id>/artifacts")
 def api_cases_artifacts_list(case_id: int):
     """List a case's artifacts, newest first. Optional ?artifact_type= and

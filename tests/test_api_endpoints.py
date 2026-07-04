@@ -2033,3 +2033,42 @@ class TestCaseTimelineEndpoint:
         assert "WHERE  case_id = %s" in sql2
         assert params2 == (self.CASE_ID,)
         assert str(self.CASE_ID) not in sql2
+
+
+class TestCaseArtifactUpdateEndpoint:
+    """PUT /api/cases/<id>/artifacts/<artifact_id> — in-place update of a
+    trace_snapshot's payload (fold a layout-only change into the same snapshot
+    rather than appending a duplicate)."""
+
+    def _snap(self, **over):
+        row = {"id": 5, "case_id": 1, "artifact_type": "trace_snapshot",
+               "ref_id": None, "payload": {"address": "0xabc"}}
+        row.update(over)
+        return row
+
+    def test_update_trace_snapshot_in_place(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one=self._snap())
+        resp = client.put("/api/cases/1/artifacts/5",
+                          json={"payload": {"address": "0xabc",
+                                            "nodes": [{"id": "0xabc", "x": 1, "y": 2}]}})
+        assert resp.status_code == 200
+        assert resp.get_json()["id"] == 5
+
+    def test_update_404_when_artifact_missing(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one=None)
+        resp = client.put("/api/cases/1/artifacts/999", json={"payload": {"x": 1}})
+        assert resp.status_code == 404
+
+    def test_update_rejects_non_trace_snapshot(self, client, monkeypatch):
+        _patch_l2_insert(monkeypatch, fetch_one={"artifact_type": "note"})
+        resp = client.put("/api/cases/1/artifacts/5", json={"payload": {"x": 1}})
+        assert resp.status_code == 400
+
+    def test_update_rejects_non_object_payload(self, client):
+        resp = client.put("/api/cases/1/artifacts/5", json={"payload": "not-an-object"})
+        assert resp.status_code == 400
+
+    def test_update_503_when_l2_down(self, client, monkeypatch):
+        monkeypatch.setattr(app_module, "L2_AVAILABLE", False)
+        resp = client.put("/api/cases/1/artifacts/5", json={"payload": {"x": 1}})
+        assert resp.status_code == 503

@@ -4,6 +4,7 @@ import CopyAddress from "./CopyAddress.jsx";
 import { NetworkIcon, ChevronDownIcon, ChevronUpIcon } from "./Icons.jsx";
 import { fetchServerState, pushServerState } from "./graph/stateSync.js";
 import { resolveDefaultCase } from "./graph/resolveDefaultCase.js";
+import { contentSignature } from "./graph/snapshotSignature.js";
 // NEW: ActiveCase — Save to Case defaults its target to the active case.
 import { useActiveCase } from "../ActiveCaseContext.jsx";
 
@@ -139,6 +140,11 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
   const [logLines, setLogLines] = useState([]);
   const [view, setView] = useState("graph"); // "graph" | "logs"
   const [restoredFrom, setRestoredFrom] = useState(null); // { address, completedAt } or null
+  // NEW: SnapshotInPlaceUpdate — {caseId, artifactId, sig} of the snapshot the
+  // current graph was reopened from (or last saved as). A save whose content
+  // signature matches this updates that snapshot in place (layout-only) instead
+  // of appending a duplicate.
+  const openedSnapshotRef = useRef(null);
 
   // NEW: SaveToCase — inline "Save to Case" panel. An explicit, additional
   // action that bundles the displayed trace + canvas labels into one
@@ -357,6 +363,13 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
       } catch (persistErr) {
         console.error("[TraceTab] Failed to persist reopened case as last trace:", persistErr);
       }
+      // NEW: SnapshotInPlaceUpdate — remember which snapshot this is, so a later
+      // save that only moved nodes updates it in place rather than duplicating.
+      openedSnapshotRef.current = {
+        caseId:     caseSnapshot.__caseId ?? null,
+        artifactId: caseSnapshot.__artifactId ?? null,
+        sig:        contentSignature(caseSnapshot),
+      };
       onCaseSnapshotConsumed?.();
     } catch (e) {
       console.error("[TraceTab] Failed to restore trace from case snapshot:", e);
@@ -517,6 +530,16 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
     } catch {}
     if (!completedAt) completedAt = new Date().toISOString();
 
+    // Merge the CURRENT node positions: TraceGraph writes drag positions into
+    // blockchain_last_trace (not into traceNodes), so pull them from there — the
+    // same source persistLastTrace uses — so a layout change is actually captured.
+    const posMap = new Map();
+    try {
+      JSON.parse(localStorage.getItem("blockchain_last_trace") || "null")?.nodes?.forEach(n => {
+        if (n && n.x !== undefined) posMap.set(n.id, [n.x, n.y]);
+      });
+    } catch {}
+
     const payload = {
       address: seed,
       direction,
@@ -525,12 +548,15 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
       minUsd: minUsd === "" ? "" : (parseFloat(minUsd) || ""), // NEW: Feature3(USD trace)
       chain,
       edges,
-      nodes: traceNodes,
+      nodes: traceNodes.map(n => { const p = posMap.get(n.id); return p ? { ...n, x: p[0], y: p[1] } : n; }),
       lines: logLines,
       completedAt,
       labels,
       images: imagesRef.current || {},   // NEW: SnapshotImages — freeze the on-canvas evidence images into this snapshot
     };
+    // NEW: SnapshotInPlaceUpdate — signature ignores node layout, so a pure drag
+    // yields the same value as the reopened snapshot (-> update in place).
+    const currentSig = contentSignature(payload);
 
     setSaving(true);
     try {
@@ -551,13 +577,36 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
         setSaveError("Select a case, or choose “+ New case”."); setSaving(false); return;
       }
 
-      const ar = await fetch(`/api/cases/${caseId}/artifacts`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ artifact_type: "trace_snapshot", payload }),
-      });
-      const ad = await ar.json();
-      if (!ar.ok) throw new Error(ad.error || "Failed to save snapshot");
+      // NEW: SnapshotInPlaceUpdate — if the content is unchanged from the
+      // snapshot we reopened (only node positions moved) AND we're saving to the
+      // same case, UPDATE that snapshot in place. Otherwise (substantive change,
+      // or a different/new case) append a new snapshot as before.
+      const opened = openedSnapshotRef.current;
+      const layoutOnly = !!opened && opened.artifactId != null
+        && String(opened.caseId) === String(caseId)
+        && opened.sig === currentSig;
+
+      if (layoutOnly) {
+        const ur = await fetch(`/api/cases/${caseId}/artifacts/${opened.artifactId}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ payload }),
+        });
+        const ud = await ur.json();
+        if (!ur.ok) throw new Error(ud.error || "Failed to update snapshot");
+        // sig is unchanged; keep openedSnapshotRef pointing at this snapshot.
+      } else {
+        const ar = await fetch(`/api/cases/${caseId}/artifacts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ artifact_type: "trace_snapshot", payload }),
+        });
+        const ad = await ar.json();
+        if (!ar.ok) throw new Error(ad.error || "Failed to save snapshot");
+        // This snapshot is now the working one — future layout-only saves to
+        // this case update it instead of creating another duplicate.
+        openedSnapshotRef.current = { caseId, artifactId: ad.id, sig: currentSig };
+      }
 
       // Success: collapse the panel and flash confirmation (mirrors `copied`).
       setSaving(false);
