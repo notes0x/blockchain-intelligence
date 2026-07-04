@@ -2,7 +2,9 @@
 
 Python toolkit for on-chain wallet investigation, multi-hop fund tracing, and automated exchange flow monitoring across EVM chains.
 
-Built for professional blockchain intelligence analysis, this system combines deep-dive forensic tools with an automated discovery platform.
+Built for professional blockchain intelligence analysis, this system combines deep-dive forensic tools, an automated discovery platform, and an interactive **web dashboard** for graph analysis, exposure scoring, and case management.
+
+> **494 Python tests · 83 frontend tests · all green.** See [`REFERENCE.md`](REFERENCE.md) for the full command reference and the v6 feature list.
 
 ---
 
@@ -42,6 +44,31 @@ An automated pipeline for discovering and reporting significant market movements
 
 ---
 
+## Web Dashboard
+
+A Flask API + React/D3 frontend (`dashboard/`) that surfaces the whole toolkit — investigation, tracing, monitoring, triage, and case management — in the browser.
+
+```bash
+cd dashboard && python app.py          # serves at http://localhost:5000
+# after any frontend (.jsx/.css) change:
+cd dashboard/frontend && npx vite build
+```
+
+**Tabs:** Monitor · Triage · Signals · Investigate · Trace · Compare · Cases · Control
+
+### Investigation Experience (v6)
+
+- **USD / stablecoin denomination** — trace and filter in dollars (`min_usd`); `$` values on edges and node inflow/outflow; ERC-20/stablecoin transfers become first-class graph edges.
+- **Interactive fund-flow graph** — D3 force graph with **entity clustering** (collapse an exchange's many wallets into one super-node), **shortest-path highlighting** between two addresses, a temporal scrubber, and per-node / per-transaction annotations.
+- **Indirect exposure engine** — direct/indirect % exposure to **sanctioned / mixer / high-risk** categories, per address.
+- **Sealed reports** — one-click timestamped HTML report (graph + exposure + transaction table + notes) with a SHA-256 integrity hash and an append-only chain-of-custody manifest.
+- **Case files** — attach trace snapshots, notes, address labels, and signals; an **active-case** header context; **connected-investigation** lookups ("this address also appears in case #12"); and a **case activity timeline**.
+- **Side-by-side compare** of two wallets/entities with a field-level difference view.
+- **Entity intelligence panel** — label, category, risk score, **confidence**, **aliases**, sanctioned status, and exposure, from a structured API (no terminal-scraping).
+- **Durable state** — investigate history, node positions, cluster state, and cases persist server-side (survive a browser cache clear).
+
+---
+
 ## Supported Chains
 
 | Chain     | Status     | Notes                            |
@@ -66,11 +93,14 @@ cp .env.example .env
 # Edit .env and add your API keys
 ```
 
-### Database Initialization (for Layer 2)
+### Database Initialization (for Layer 2 + the dashboard's case features)
 ```bash
 psql -h localhost -U postgres -d onchain_intel -f db/schema.sql
+psql -h localhost -U postgres -d onchain_intel -f db/cases_schema.sql
 psql -h localhost -U postgres -d onchain_intel -f db/seeds/known_exchanges.sql
 ```
+> The dashboard works without a database (Layer 2 routes degrade gracefully),
+> but case management, entity intelligence, and signals require it.
 
 ---
 
@@ -100,11 +130,12 @@ AVALANCHE_RPC_URL=https://api.avax.network/ext/bc/C/rpc
 
 ### Layer 1: Manual Forensics
 ```bash
-# Profile a wallet
-python wallet_investigator.py 0xADDRESS [chain]
+# Profile a wallet (add --enrich-usd for USD values + a structured JSON summary)
+python wallet_investigator.py 0xADDRESS [chain] [--enrich-usd]
 
-# Trace funds (backward/forward)
-python multi_hop_tracer.py 0xADDRESS backward 3 0.001 [chain]
+# Trace funds (backward/forward). Optional 6th arg = USD threshold:
+# when set, edges are priced in USD and stablecoins/ERC-20s are traced too.
+python multi_hop_tracer.py 0xADDRESS backward 3 0.001 [chain] [min_usd]
 ```
 
 ### Layer 2: Automated Monitoring
@@ -119,6 +150,14 @@ python main.py schedule-run --interval 30
 python draft_queue.py show
 python draft_queue.py review --id <SIGNAL_ID>
 ```
+
+### Web Dashboard
+```bash
+cd dashboard && python app.py          # http://localhost:5000
+```
+Investigate an address, run a trace, collapse entity clusters, read exposure %,
+highlight the path between two wallets, and save everything into a case — all in
+the browser. See [`REFERENCE.md`](REFERENCE.md) for the full feature and API reference.
 
 ---
 
@@ -155,3 +194,22 @@ Layer 2 automatically expands this database by querying Arkham and Etherscan dur
 *   **Synchronous**: No `async/await` for investigation traceability.
 *   **Human-in-the-Loop**: All automated alerts must pass through `draft_queue.py`.
 *   **Permanent History**: No record deletion; mark inactive to preserve forensic audit trails.
+
+---
+
+## Testing
+
+```bash
+python -m pytest tests/ -q                    # 494 backend tests (~6s, no live services)
+cd dashboard/frontend && npm test             # 83 frontend tests (Node's built-in runner)
+```
+
+## Documentation
+
+- **[`REFERENCE.md`](REFERENCE.md)** — complete CLI, parameter, output-file, and dashboard-API reference (start here).
+- **[`database_reference_guide.md`](database_reference_guide.md)** — schema overview and ready-to-use SQL for triage/investigation.
+- **`blockchain_intelligence_reference_v6.docx`** — full operational manual (setup, tmux, command reference, and the v6 investigation-experience upgrades).
+
+## License
+
+See [`LICENSE`](LICENSE).
