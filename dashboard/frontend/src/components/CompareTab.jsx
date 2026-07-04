@@ -2,7 +2,8 @@ import { useState } from "react";
 import NodeIntelPanel from "./graph/NodeIntelPanel.jsx";
 import { normalizeTraceIntel, normalizeSummaryIntel } from "./graph/nodeIntelNormalize.js";
 import { compareIntel } from "./graph/intelCompare.js";
-import { fetchServerState } from "./graph/stateSync.js";
+import { fetchInvestigationSummary } from "./graph/investigateResult.js";
+import { nodeIntelHasData } from "./graph/compareHasData.js";
 
 /**
  * CompareTab — "show two addresses' intelligence side by side, with
@@ -15,21 +16,25 @@ import { fetchServerState } from "./graph/stateSync.js";
  * existing variants ("drawer" in the trace graph, "inline" in Investigate)
  * needs to know anything about comparison mode.
  *
- * NEW: WalletCompare — data source per address (stated here, first commit):
- * prefer an existing investigation summary — investigate history is now
- * server-backed (InvestigateTab.jsx's HISTORY_STATE_KEY), so look up the
- * most recent completed job for this address there and fetch
- * /api/investigate/result/<job_id> — it's richer (USD volume, top
- * counterparties) than the fallback. If no history entry exists for the
- * address, or that fetch fails, fall back to /api/node/intelligence/<address>
- * (the same source the in-graph NodeInvestigationPanel uses), with empty
- * edges/nodes since there is no loaded trace graph here — exposure/degree/
- * tx-count simply read "—", exactly like normalizeTraceIntel already
- * degrades them elsewhere. No new backend route: both endpoints already exist.
+ * NEW: WalletCompare — data source per address: prefer an existing
+ * investigation summary, fetched by address via fetchInvestigationSummary()
+ * (reads investigation_summary.json straight off disk — independent of the
+ * ephemeral in-memory `jobs` dict, so this works after a server restart,
+ * unlike the old job_id-through-history lookup this replaced) — it's richer
+ * (USD volume, top counterparties) than the fallback. If no summary exists
+ * for the address, or that fetch fails, fall back to
+ * /api/node/intelligence/<address> (the same source the in-graph
+ * NodeInvestigationPanel uses), with empty edges/nodes since there is no
+ * loaded trace graph here — exposure/degree/tx-count simply read "—",
+ * exactly like normalizeTraceIntel already degrades them elsewhere.
+ *
+ * hasData distinguishes "we looked and found nothing" (never investigated,
+ * never labeled, no DB row at all) from "we found real data that happens to
+ * be empty in some fields" — only the former gets the empty-state message
+ * below instead of a hollow NodeIntelPanel full of Unknown/n/a/0%.
  */
 
 const M = { fontFamily: "var(--font-mono)" };
-const HISTORY_STATE_KEY = "investigate_history"; // matches InvestigateTab.jsx
 
 function isValidAddress(addr) {
   return /^0x[0-9a-fA-F]{40}$/.test((addr || "").trim());
@@ -38,26 +43,25 @@ function isValidAddress(addr) {
 async function fetchAddressIntel(rawAddress) {
   const addr = rawAddress.trim();
 
-  try {
-    const history = await fetchServerState(HISTORY_STATE_KEY);
-    const match = (Array.isArray(history) ? history : [])
-      .filter((h) => h?.status === "done" && (h.address || "").toLowerCase() === addr.toLowerCase())
-      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0];
-    if (match?.jobId) {
-      const r = await fetch(`/api/investigate/result/${match.jobId}`);
-      if (r.ok) {
-        const summary = await r.json();
-        return { norm: normalizeSummaryIntel(summary), source: "investigation summary" };
-      }
-    }
-  } catch { /* fall through to node/intelligence */ }
+  const summary = await fetchInvestigationSummary({ address: addr });
+  if (summary) {
+    return { norm: normalizeSummaryIntel(summary), source: "investigation summary", hasData: true };
+  }
 
   try {
     const r = await fetch(`/api/node/intelligence/${addr}`);
     const apiData = r.ok ? await r.json() : null;
-    return { norm: normalizeTraceIntel({ address: addr, apiData, edges: [], nodes: [] }), source: "node intelligence" };
+    return {
+      norm: normalizeTraceIntel({ address: addr, apiData, edges: [], nodes: [] }),
+      source: "node intelligence",
+      hasData: nodeIntelHasData(apiData),
+    };
   } catch {
-    return { norm: normalizeTraceIntel({ address: addr, apiData: null, edges: [], nodes: [] }), source: "node intelligence" };
+    return {
+      norm: normalizeTraceIntel({ address: addr, apiData: null, edges: [], nodes: [] }),
+      source: "node intelligence",
+      hasData: false,
+    };
   }
 }
 
@@ -126,6 +130,29 @@ function MatchCell({ result, fmt, mismatchIsUrgent = false }) {
 
 function abbrevAddr(a) {
   return !a || a.length < 12 ? a : `${a.slice(0, 6)}···${a.slice(-4)}`;
+}
+
+// NEW: CompareEmptyState — shown per-side when neither data source (an
+// investigation summary or a DB node-intelligence row) has anything for
+// this address, instead of a NodeIntelPanel full of Unknown/n/a/0% that
+// reads as "we checked and it's clean" rather than "we never checked".
+function EmptyIntelSide({ address, onInvestigate }) {
+  return (
+    <div style={{ ...M, fontSize: "0.68rem", color: "var(--text-dim)",
+      border: "1px dashed var(--border-normal)", borderRadius: "2px",
+      padding: "22px 16px", textAlign: "center", display: "flex",
+      flexDirection: "column", gap: "10px", alignItems: "center" }}>
+      <span>No intelligence yet — investigate this address first.</span>
+      {onInvestigate && (
+        <button onClick={() => onInvestigate(address)}
+          style={{ ...M, fontSize: "0.62rem", letterSpacing: "0.06em", fontWeight: 700,
+            color: "#000", background: "var(--accent-amber)", border: "none",
+            borderRadius: "2px", padding: "6px 14px", cursor: "pointer" }}>
+          🔍 Investigate {abbrevAddr(address)}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function CounterpartiesCell({ result }) {
@@ -204,7 +231,12 @@ export default function CompareTab({ onInvestigate }) {
     setError(null);
     try {
       const [ra, rb] = await Promise.all([fetchAddressIntel(a), fetchAddressIntel(b)]);
-      setResult({ addrA: a, addrB: b, intelA: ra.norm, intelB: rb.norm, sourceA: ra.source, sourceB: rb.source });
+      setResult({
+        addrA: a, addrB: b,
+        intelA: ra.norm, intelB: rb.norm,
+        sourceA: ra.source, sourceB: rb.source,
+        hasDataA: ra.hasData, hasDataB: rb.hasData,
+      });
     } catch {
       setError("Failed to fetch one or both addresses.");
     } finally {
@@ -256,23 +288,31 @@ export default function CompareTab({ onInvestigate }) {
               <span style={{ ...M, fontSize: "0.58rem", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
                 via {result.sourceA}
               </span>
-              <NodeIntelPanel
-                variant="inline"
-                intel={result.intelA}
-                address={result.addrA}
-                actions={onInvestigate ? [{ key: "investigate", label: "🔍 Investigate", onClick: () => onInvestigate(result.addrA) }] : []}
-              />
+              {result.hasDataA ? (
+                <NodeIntelPanel
+                  variant="inline"
+                  intel={result.intelA}
+                  address={result.addrA}
+                  actions={onInvestigate ? [{ key: "investigate", label: "🔍 Investigate", onClick: () => onInvestigate(result.addrA) }] : []}
+                />
+              ) : (
+                <EmptyIntelSide address={result.addrA} onInvestigate={onInvestigate} />
+              )}
             </div>
             <div style={{ flex: 1, minWidth: "340px", display: "flex", flexDirection: "column", gap: "6px" }}>
               <span style={{ ...M, fontSize: "0.58rem", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
                 via {result.sourceB}
               </span>
-              <NodeIntelPanel
-                variant="inline"
-                intel={result.intelB}
-                address={result.addrB}
-                actions={onInvestigate ? [{ key: "investigate", label: "🔍 Investigate", onClick: () => onInvestigate(result.addrB) }] : []}
-              />
+              {result.hasDataB ? (
+                <NodeIntelPanel
+                  variant="inline"
+                  intel={result.intelB}
+                  address={result.addrB}
+                  actions={onInvestigate ? [{ key: "investigate", label: "🔍 Investigate", onClick: () => onInvestigate(result.addrB) }] : []}
+                />
+              ) : (
+                <EmptyIntelSide address={result.addrB} onInvestigate={onInvestigate} />
+              )}
             </div>
           </div>
         </div>

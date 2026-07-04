@@ -261,6 +261,11 @@ export default function CasesTab({ onReopenTrace, preselectCaseId = null, onCase
       setNotesDraft(det.notes ?? "");
       notesOrigRef.current = det.notes ?? "";
       setArtifacts(arts.artifacts ?? []);
+      // NEW: ActiveCase — opening a case is a stronger, more common signal
+      // of "this is what I'm working on" than the separate pin toggle; the
+      // analyst expects the header to reflect whatever case they just
+      // opened, not require a second explicit "set active" click.
+      setActiveCase(id, det.title ?? null);
     }).catch(() => {}).finally(() => setDetailLoading(false));
   }
 

@@ -161,6 +161,30 @@ class TestSignalsEndpoint:
         assert resp.is_json
         assert "error" in resp.get_json()
 
+    def test_l2_unavailable_returns_200_empty_envelope_not_503(self, client, monkeypatch):
+        # L2 down is an expected, common condition (dev machine with no
+        # Postgres, DB restart mid-session, etc.), not a client error. This
+        # endpoint is polled automatically on every page load (header
+        # PENDING SIGNALS widget) — a 503 here made the browser log a
+        # console error on every DB-down session, since Chrome logs
+        # "Failed to load resource" for any fetch() to a non-2xx status
+        # regardless of how the caller handles the response.
+        monkeypatch.setattr(app_module, "L2_AVAILABLE", False)
+        fetch_all = MagicMock(return_value=[_signal_row()])
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
+        resp = client.get("/api/signals?status=pending&min_score=65")
+        assert resp.status_code == 200
+        assert resp.get_json() == {"results": [], "total_count": 0, "limit": 200, "offset": 0}
+        fetch_all.assert_not_called()
+
+    def test_l2_unavailable_preserves_requested_limit_and_offset(self, client, monkeypatch):
+        monkeypatch.setattr(app_module, "L2_AVAILABLE", False)
+        resp = client.get("/api/signals?limit=10&offset=20")
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["limit"] == 10
+        assert data["offset"] == 20
+
 
 class TestSystemStatusEndpoint:
     def test_returns_200_with_correct_structure(self, client, monkeypatch):
@@ -1235,6 +1259,122 @@ class TestInvestigateResultEndpoint:
         resp = client.get(f"/api/investigate/result/{self.JOB_ID}")
         assert resp.status_code == 404
         assert resp.is_json
+
+
+class TestInvestigateResultByAddressEndpoint:
+    """GET /api/investigate/result/by-address/<address> — regression coverage
+    for the restart-survival fix: api_investigate_result() (job_id-keyed)
+    depends on the in-memory `jobs` dict, which is empty after a server
+    restart, so a job_id from the durable investigate history 404s even
+    though investigation_summary.json is still on disk. This route reads
+    the artifact straight off disk, independent of `jobs` entirely."""
+
+    ADDR = "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911"
+    SHORT = f"{ADDR[:8]}...{ADDR[-4:]}"
+
+    def test_invalid_address_400_json(self, client):
+        resp = client.get("/api/investigate/result/by-address/not-an-address")
+        assert resp.status_code == 400
+        assert resp.is_json
+
+    def test_no_summary_on_disk_returns_200_null_not_404(self, client, monkeypatch, tmp_path):
+        # Never-investigated is the *expected* common case here (CompareTab
+        # calls this for arbitrary addresses) — must not come back as an
+        # HTTP error, or the browser logs a console error for every miss.
+        monkeypatch.setattr(app_module, "PROJECT_DIR", tmp_path)
+        resp = client.get(f"/api/investigate/result/by-address/{self.ADDR}")
+        assert resp.status_code == 200
+        assert resp.is_json
+        assert resp.get_json() is None
+
+    def test_returns_summary_with_no_jobs_dict_entry_at_all(self, client, monkeypatch, tmp_path):
+        # The key regression case: simulate a server restart by asserting
+        # this address has no entry anywhere in `jobs` (it's empty by
+        # default in the fixture) and the summary is still found by address.
+        assert self.ADDR not in app_module.jobs
+        monkeypatch.setattr(app_module, "PROJECT_DIR", tmp_path)
+        out_dir = tmp_path / self.SHORT
+        out_dir.mkdir(parents=True)
+        summary = {
+            "schema_version": 1, "address": self.ADDR, "chain": "ethereum",
+            "native_token": "ETH", "identity": {"balance_eth": 1.5},
+            "risk_flags": [], "sanctioned": False,
+        }
+        (out_dir / "investigation_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+
+        resp = client.get(f"/api/investigate/result/by-address/{self.ADDR}")
+        assert resp.status_code == 200
+        assert resp.is_json
+        assert resp.get_json() == summary
+
+    def test_corrupt_artifact_returns_200_null_not_error(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "PROJECT_DIR", tmp_path)
+        out_dir = tmp_path / self.SHORT
+        out_dir.mkdir(parents=True)
+        (out_dir / "investigation_summary.json").write_text("{not valid json", encoding="utf-8")
+
+        resp = client.get(f"/api/investigate/result/by-address/{self.ADDR}")
+        assert resp.status_code == 200
+        assert resp.get_json() is None
+
+
+class TestActiveCaseStateEndpoint:
+    """GET /api/state/active_case — must never surface as an HTTP 404, even
+    though it uses the same on-disk mechanism as the generic /api/state/<key>
+    route. "No active case yet" is the expected startup state, not an error;
+    a real 404 makes the browser log a console error for a normal page load
+    that no frontend .catch() can suppress (it happens at the network layer).
+    This route intentionally shadows the generic <key> route for this one
+    path (Werkzeug prioritizes the static segment) without touching the
+    generic route's 404-for-unset contract used by every other state key."""
+
+    def test_unset_returns_200_null_not_404(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "STATE_DIR", tmp_path)
+        resp = client.get("/api/state/active_case")
+        assert resp.status_code == 200
+        assert resp.is_json
+        assert resp.get_json() == {"key": "active_case", "value": None}
+
+    def test_put_then_get_round_trips_200(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "STATE_DIR", tmp_path)
+        value = {"id": 3, "title": "Functional audit seed case"}
+        put_resp = client.put("/api/state/active_case", json={"value": value})
+        assert put_resp.status_code == 200
+
+        get_resp = client.get("/api/state/active_case")
+        assert get_resp.status_code == 200
+        assert get_resp.get_json() == {"key": "active_case", "value": value}
+
+    def test_other_state_keys_still_404_when_unset(self, client, monkeypatch, tmp_path):
+        # The active_case special-case must not leak into the generic route.
+        monkeypatch.setattr(app_module, "STATE_DIR", tmp_path)
+        resp = client.get("/api/state/last_trace")
+        assert resp.status_code == 404
+
+    def test_corrupt_active_case_file_returns_200_null_not_error(self, client, monkeypatch, tmp_path):
+        monkeypatch.setattr(app_module, "STATE_DIR", tmp_path)
+        tmp_path.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "active_case.json").write_text("{not valid json", encoding="utf-8")
+        resp = client.get("/api/state/active_case")
+        assert resp.status_code == 200
+        assert resp.get_json() == {"key": "active_case", "value": None}
+
+
+class TestCasesListEndpoint:
+    """GET /api/cases — list all cases, newest first."""
+
+    def test_l2_unavailable_returns_200_empty_not_503(self, client, monkeypatch):
+        # Same fix and rationale as /api/signals: the Cases tab fetches this
+        # on every visit, and a 503 for the expected "DB down" condition
+        # made the browser log a console error rather than showing the
+        # tab's existing clean "no cases yet" empty state.
+        monkeypatch.setattr(app_module, "L2_AVAILABLE", False)
+        fetch_all = MagicMock(return_value=[{"id": 1, "title": "should not appear"}])
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
+        resp = client.get("/api/cases")
+        assert resp.status_code == 200
+        assert resp.get_json() == {"count": 0, "cases": []}
+        fetch_all.assert_not_called()
 
 
 class TestCaseArtifactsEndpoint:

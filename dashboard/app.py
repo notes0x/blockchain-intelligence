@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -540,6 +541,40 @@ def api_trace_stream(job_id: str):
     )
 
 
+# NEW: TraceResultReachabilityFilter — direction-aware BFS reachability filter
+# for api_trace_result(). Replaces the old seed-adjacency filter, which kept
+# only edges directly touching the seed and silently dropped every hop-2+
+# edge of a multi-hop trace (a depth-2/3 trace request would render as if it
+# had only run depth 1). Forward traces walk from -> to starting at the
+# seed; backward traces walk to -> from. Any edge whose relevant endpoint is
+# not reachable from the seed in that direction is dropped (genuinely
+# disconnected/misdirected edges), preserving the original defense-in-depth
+# intent while keeping legitimate hop-2+ edges.
+def _filter_reachable_edges(edges: list, seed: str, direction: str) -> list:
+    adjacency = defaultdict(list)
+    for e in edges:
+        from_addr = str(e.get("from", "")).lower()
+        to_addr = str(e.get("to", "")).lower()
+        if direction == "forward":
+            adjacency[from_addr].append(to_addr)
+        else:  # backward
+            adjacency[to_addr].append(from_addr)
+
+    reachable = {seed}
+    queue = deque([seed])
+    while queue:
+        node = queue.popleft()
+        for neighbor in adjacency.get(node, []):
+            if neighbor not in reachable:
+                reachable.add(neighbor)
+                queue.append(neighbor)
+
+    if direction == "forward":
+        return [e for e in edges if str(e.get("from", "")).lower() in reachable]
+    else:  # backward
+        return [e for e in edges if str(e.get("to", "")).lower() in reachable]
+
+
 @app.get("/api/trace/result/<job_id>")
 def api_trace_result(job_id: str):
     if job_id not in jobs:
@@ -572,26 +607,11 @@ def api_trace_result(job_id: str):
     # FIX 4: Apply direction filter server-side for defense-in-depth.
     # The CSV is already filtered by multi_hop_tracer.py, but this ensures
     # no misdirected edges slip through due to file mismatches or corruption.
-    # Forward: keep only edges where seed=from (outflows from seed).
-    # Backward: keep only edges where seed=to (inflows toward seed).
     # Normalize seed to lowercase for consistent comparison.
     seed = address.lower()
     edges_before = len(edges)
 
-    if direction == "forward":
-        filtered_edges = []
-        for e in edges:
-            from_addr = str(e.get("from", "")).lower()
-            if from_addr == seed:
-                filtered_edges.append(e)
-        edges = filtered_edges
-    else:  # backward
-        filtered_edges = []
-        for e in edges:
-            to_addr = str(e.get("to", "")).lower()
-            if to_addr == seed:
-                filtered_edges.append(e)
-        edges = filtered_edges
+    edges = _filter_reachable_edges(edges, seed, direction)
 
     app.logger.info(f"[trace/result] Filtered {edges_before} → {len(edges)} edges for {direction} trace on {seed}")
 
@@ -1198,6 +1218,34 @@ def api_state_get(key: str):
     return jsonify({"key": key, "value": value})
 
 
+# NEW: ActiveCaseSilent404 — "no active case set yet" is the expected
+# startup state (not an error), but the generic /api/state/<key> GET below
+# returns a real HTTP 404 for any unset key, and browsers log a
+# "Failed to load resource: 404" console error for any fetch()/XHR that
+# completes with a non-2xx status — that happens at the network layer
+# before application JS ever sees the response, so no amount of .catch()
+# on the frontend can suppress it. This static route (Werkzeug matches
+# static path segments before the <key> variable one, regardless of
+# declaration order, so it takes priority over api_state_get for this one
+# path) answers 200 with a null value instead, so the console stays clean
+# on every normal page load. Every other /api/state/<key> keeps its
+# existing 404-for-unset contract — those callers rely on the 404 ->
+# "unreachable, keep using local" distinction (see stateSync.js), which
+# this route intentionally does not disturb.
+@app.get("/api/state/active_case")
+def api_state_get_active_case():
+    """Active case is expected to be unset most of the time — always 200."""
+    p = _state_path("active_case")
+    if not p.exists():
+        return jsonify({"key": "active_case", "value": None})
+    try:
+        value = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        app.logger.warning(f"[state] read failed for active_case: {e}")
+        return jsonify({"key": "active_case", "value": None})
+    return jsonify({"key": "active_case", "value": value})
+
+
 @app.put("/api/state/<key>")
 def api_state_put(key: str):
     """Persist an arbitrary JSON-serializable value under `key`, atomically."""
@@ -1266,6 +1314,42 @@ def api_investigate_result(job_id: str):
         return jsonify({"error": "summary not available"}), 404
 
 
+# NEW: DurableInvestigateResult — investigation_summary.json is written to
+# disk keyed by address (PROJECT_DIR/{short}/investigation_summary.json),
+# but api_investigate_result() above gates on the in-memory `jobs` dict,
+# which is empty after a server restart. That made a job_id from the
+# (durable, server-backed) investigate history 404 even though the summary
+# file was still on disk. This route reads the artifact directly by address,
+# with no `jobs` dependency, so a completed investigation's summary is
+# retrievable regardless of server restarts or job age. Frontend callers
+# (CompareTab, InvestigateIntelPanel, ScoreCard) try the job_id route first
+# (fresher for an in-flight run) and fall back to this one.
+#
+# Unlike the job_id route, "never investigated" is the *common* case here —
+# CompareTab calls this for arbitrary user-entered addresses on every
+# compare, most of which were never run through Investigate. A 404 for that
+# expected miss makes Chrome log a "Failed to load resource" console error
+# on every fetch() to a non-2xx status regardless of how the caller handles
+# the response (same class of issue as the active_case route above) — so,
+# same fix: answer 200 with a `null` body instead of 404.
+@app.get("/api/investigate/result/by-address/<address>")
+def api_investigate_result_by_address(address: str):
+    """Return the structured investigation_summary.json for the most recent
+    investigation of `address`, read directly from disk, or `null` (200) if
+    no investigation has ever produced a summary for this address."""
+    if not is_valid_eth_address(address):
+        return jsonify({"error": "invalid address format"}), 400
+    short = f"{address[:8]}...{address[-4:]}" if len(address) > 12 else address
+    summary_path = PROJECT_DIR / short / "investigation_summary.json"
+    if not summary_path.exists():
+        return jsonify(None)
+    try:
+        return jsonify(json.loads(summary_path.read_text(encoding="utf-8")))
+    except Exception as e:
+        app.logger.warning(f"[investigate/result/by-address] failed to read {summary_path}: {e}")
+        return jsonify(None)
+
+
 @app.post("/api/investigate/cancel/<job_id>")
 def api_investigate_cancel(job_id: str):
     status = _cancel_job(job_id)
@@ -1332,8 +1416,21 @@ def api_status():
 
 @app.get("/api/signals")
 def api_signals():
+    # NEW: DbDownGracefulSignals — L2 being down is an expected, common
+    # condition (dev machine with no Postgres, DB restart, etc.), not a
+    # client error. A 503 here made the browser log a console error for
+    # this endpoint's automatic page-load poll on every DB-down session —
+    # same class of issue as the active_case fix above. Every other
+    # DB-gated list endpoint (e.g. /api/address/<addr>/cases,
+    # /api/cases/<id>/timeline) already answers 200 with a clean empty
+    # result when L2_AVAILABLE is false; this brings /api/signals in line.
     if not L2_AVAILABLE:
-        return jsonify({"error": "Layer 2 not available"}), 503
+        try:
+            limit = int(request.args.get("limit", 200))
+            offset = int(request.args.get("offset", 0))
+        except (ValueError, TypeError):
+            limit, offset = 200, 0
+        return jsonify({"results": [], "total_count": 0, "limit": limit, "offset": offset})
     try:
         status_filter = request.args.get("status", "")
         min_score     = request.args.get("min_score", "")
@@ -2218,8 +2315,12 @@ _CASE_PATCHABLE = ("title", "description", "seed_address", "status", "priority",
 @app.get("/api/cases")
 def api_cases_list():
     """List all cases, newest first. Optional ?status= filter."""
+    # NEW: DbDownGracefulCases — same fix as /api/signals above: L2 down is
+    # expected/common, not a client error, and every other DB-gated list
+    # endpoint already degrades to a clean 200 empty result instead of a
+    # status code that triggers an automatic browser console error.
     if not L2_AVAILABLE:
-        return jsonify({"error": "Layer 2 not available"}), 503
+        return jsonify({"count": 0, "cases": []})
 
     status = (request.args.get("status") or "").strip()
     try:

@@ -13,6 +13,7 @@
  */
 import { useEffect, useState } from "react";
 import { ShieldCheckIcon, ShieldSlashIcon } from "./Icons.jsx";
+import { fetchInvestigationSummary } from "./graph/investigateResult.js";
 
 function priorityFromFlags(flags) {
   if (flags.some((f) => f.severity === "critical")) return "CRITICAL";
@@ -240,7 +241,7 @@ function KV({ label, value, mono = true, className = "" }) {
   );
 }
 
-export default function ScoreCard({ lines, jobId, streamDone, onPriority }) {
+export default function ScoreCard({ lines, jobId, streamDone, onPriority, address }) {
   // NEW: StructuredReport — structured JSON fetched once the job completes.
   const [summary, setSummary] = useState(null);
   const [summaryTried, setSummaryTried] = useState(false);
@@ -254,13 +255,11 @@ export default function ScoreCard({ lines, jobId, streamDone, onPriority }) {
   useEffect(() => {
     if (!streamDone || !jobId) return;
     let cancelled = false;
-    fetch(`/api/investigate/result/${jobId}`)
-      .then((r) => (r.ok ? r.json() : null))
+    fetchInvestigationSummary({ jobId, address })
       .then((json) => { if (!cancelled) setSummary(json); })
-      .catch(() => { if (!cancelled) setSummary(null); })
       .finally(() => { if (!cancelled) setSummaryTried(true); });
     return () => { cancelled = true; };
-  }, [jobId, streamDone]);
+  }, [jobId, streamDone, address]);
 
   // JSON is primary; the regex parse of the live terminal stream is only a
   // last-resort fallback (keeps the card populated while streaming, and

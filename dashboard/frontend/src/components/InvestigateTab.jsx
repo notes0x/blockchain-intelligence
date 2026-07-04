@@ -430,7 +430,7 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
         )}
 
         {streamDone && jobId && (
-          <ScoreCard lines={lines} jobId={jobId} streamDone={streamDone} onPriority={handlePriority} />
+          <ScoreCard lines={lines} jobId={jobId} streamDone={streamDone} onPriority={handlePriority} address={address} />
         )}
 
         {/* NEW: InvestigateIntelPanel — embedded node intelligence, one

@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import NodeIntelPanel from "./graph/NodeIntelPanel.jsx";
 import { normalizeSummaryIntel } from "./graph/nodeIntelNormalize.js";
+import { fetchInvestigationSummary } from "./graph/investigateResult.js";
 
 /**
  * InvestigateIntelPanel
@@ -39,13 +40,11 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, onTr
   useEffect(() => {
     if (!streamDone || !jobId) return;
     let cancelled = false;
-    fetch(`/api/investigate/result/${jobId}`)
-      .then((r) => (r.ok ? r.json() : null))
+    fetchInvestigationSummary({ jobId, address })
       .then((json) => { if (!cancelled) setSummary(json); })
-      .catch(() => { if (!cancelled) setSummary(null); })
       .finally(() => { if (!cancelled) setTried(true); });
     return () => { cancelled = true; };
-  }, [jobId, streamDone]);
+  }, [jobId, streamDone, address]);
 
   const intel = useMemo(() => (summary ? normalizeSummaryIntel(summary) : null), [summary]);
 
