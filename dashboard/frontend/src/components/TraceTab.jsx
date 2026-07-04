@@ -329,6 +329,34 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
         completedAt: caseSnapshot.completedAt,
         fromCase:    true,
       });
+      // NEW: CaseReloadPersist — the opened case is now the graph on screen, so
+      // persist it as the durable last-trace (localStorage + server), mirroring
+      // a completed trace. Without this, a page reload runs the mount-restore
+      // effect, which loads the PREVIOUS last_trace instead of the case you just
+      // opened (bug: open case A -> reload -> shows the older trace/case).
+      // localStorage is written synchronously here, so an immediate reload is
+      // covered even before the debounced server write flushes.
+      try {
+        const _seed = (caseSnapshot.address || "").toLowerCase();
+        if (_seed && caseSnapshot.labels) {
+          // applyRestoredTrace() reads labels from this address-keyed slot on reload.
+          localStorage.setItem(`trace_labels_${_seed}`, JSON.stringify(caseSnapshot.labels));
+        }
+        persistLastTrace({
+          address:     caseSnapshot.address,
+          direction:   caseSnapshot.direction,
+          depth:       caseSnapshot.depth,
+          minEth:      caseSnapshot.minEth,
+          minUsd:      caseSnapshot.minUsd ?? "",
+          chain:       caseSnapshot.chain,
+          edges:       caseSnapshot.edges || [],
+          nodes:       caseSnapshot.nodes || [],
+          lines:       caseSnapshot.lines || [],
+          completedAt: caseSnapshot.completedAt || new Date().toISOString(),
+        });
+      } catch (persistErr) {
+        console.error("[TraceTab] Failed to persist reopened case as last trace:", persistErr);
+      }
       onCaseSnapshotConsumed?.();
     } catch (e) {
       console.error("[TraceTab] Failed to restore trace from case snapshot:", e);
