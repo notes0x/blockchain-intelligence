@@ -741,11 +741,32 @@ def get_trace_edges():
         cached = entry
 
     # Match the unordered pair on lowercased endpoints.
-    matched = [
-        e for e in cached
-        if (e["from"] == from_addr and e["to"] == to_addr)
-        or (e["from"] == to_addr and e["to"] == from_addr)
-    ]
+    def _pair(e):
+        return (e["from"] == from_addr and e["to"] == to_addr) \
+            or (e["from"] == to_addr and e["to"] == from_addr)
+
+    matched = [e for e in cached if _pair(e)]
+
+    # NEW: EdgePanelCrossSeed — an edge created by expanding a node runs a
+    # SEPARATE trace with that node's own seed, so its transactions live in a
+    # different (seed, direction) cache than the original trace seed the edge
+    # panel always queries with. When the requested seed's cache has no rows for
+    # this pair, fall back to searching every cached trace (respecting the
+    # requested direction) so multi-hop / expanded edges still resolve their
+    # transaction detail. Deduplicated by tx_hash.
+    if not matched:
+        fallback_dirs = ("forward", "backward") if direction == "both" else (direction,)
+        seen = set()
+        for (_cseed, cdir), entry in _trace_edge_cache.items():
+            if cdir not in fallback_dirs:
+                continue
+            for e in entry:
+                if not _pair(e):
+                    continue
+                k = e.get("tx_hash") or f"{e.get('from')}|{e.get('to')}|{e.get('block_time')}|{e.get('amount_eth')}"
+                if k not in seen:
+                    seen.add(k)
+                    matched.append(e)
 
     # Pagination params.
     try:

@@ -703,6 +703,54 @@ class TestTraceEdgesEndpoint:
         assert data["edges"] == []
         assert data["total"] == 0
 
+    # ── cross-seed fallback: expanded / multi-hop edges resolve regardless
+    #    of which trace seed produced them ─────────────────────────────
+
+    # Original trace seed, an expanded hub node, and the hub's new hop.
+    _ORIG = "0x1111000000000000000000000000000000000001"
+    _HUB  = "0x2222000000000000000000000000000000000002"
+    _LEAF = "0x3333000000000000000000000000000000000003"
+
+    def test_expanded_edge_resolves_via_other_seeds_cache(self, client, monkeypatch):
+        # Repro of the bug: expanding a node runs a *separate* trace with that
+        # node's own seed, so HUB->LEAF lives in cache[(HUB,dir)] — but the edge
+        # panel always queries with the ORIGINAL trace seed. The pair must still
+        # resolve via a cross-seed fallback.
+        a_to_hub    = {**self._EDGE, "from": self._ORIG, "to": self._HUB,  "tx_hash": "0xhop1"}
+        hub_to_leaf = {**self._EDGE, "from": self._HUB,  "to": self._LEAF, "tx_hash": "0xhop2"}
+        monkeypatch.setattr(app_module, "_trace_edge_cache", {
+            (self._ORIG, "forward"): [a_to_hub],     # original seed cache exists → no 404
+            (self._HUB,  "forward"): [hub_to_leaf],  # expanded node's own cache
+        })
+        resp = client.get(self._qs(seed=self._ORIG, from_addr=self._HUB, to_addr=self._LEAF))
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["total"] == 1, "expanded-hop edge must resolve via cross-seed fallback"
+        assert data["edges"][0]["tx_hash"] == "0xhop2"
+
+    def test_cross_seed_fallback_respects_direction(self, client, monkeypatch):
+        # A backward-only cache entry must NOT satisfy a forward query.
+        monkeypatch.setattr(app_module, "_trace_edge_cache", {
+            (self._ORIG, "forward"):  [{**self._EDGE, "from": self._ORIG, "to": self._HUB}],
+            (self._HUB,  "backward"): [{**self._EDGE, "from": self._HUB, "to": self._LEAF,
+                                        "tx_hash": "0xbwd"}],
+        })
+        resp = client.get(self._qs(seed=self._ORIG, direction="forward",
+                                   from_addr=self._HUB, to_addr=self._LEAF))
+        assert resp.status_code == 200
+        assert resp.get_json()["total"] == 0
+
+    def test_cross_seed_fallback_dedupes_by_tx_hash(self, client, monkeypatch):
+        # Same tx surfaced by two traces must appear once.
+        dup = {**self._EDGE, "from": self._HUB, "to": self._LEAF, "tx_hash": "0xsame"}
+        monkeypatch.setattr(app_module, "_trace_edge_cache", {
+            (self._ORIG, "forward"): [{**self._EDGE, "from": self._ORIG, "to": self._HUB}],
+            (self._HUB,  "forward"): [dup],
+            (self._LEAF, "forward"): [dup],
+        })
+        resp = client.get(self._qs(seed=self._ORIG, from_addr=self._HUB, to_addr=self._LEAF))
+        assert resp.get_json()["total"] == 1
+
     # ── direction=both merges forward + backward ─────────────────────
 
     def test_direction_both_merges_forward_and_backward(self, client, monkeypatch):
