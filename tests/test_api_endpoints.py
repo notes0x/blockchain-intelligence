@@ -610,6 +610,13 @@ class TestTraceEdgesEndpoint:
         "token":       "ETH",
     }
 
+    @pytest.fixture(autouse=True)
+    def _default_no_historical_oracle(self, monkeypatch):
+        # Keep unit tests network-free: no historical price oracle unless a test
+        # substitutes one. USD then resolves to null, exactly as when the spot
+        # oracle is unset — no external calls.
+        monkeypatch.setattr(app_module, "_get_historical_oracle", lambda: None)
+
     def _qs(self, seed=None, direction="forward", from_addr=None, to_addr=None):
         s = seed or self.SEED
         f = from_addr or self.FROM_ADDR
@@ -750,6 +757,34 @@ class TestTraceEdgesEndpoint:
         })
         resp = client.get(self._qs(seed=self._ORIG, from_addr=self._HUB, to_addr=self._LEAF))
         assert resp.get_json()["total"] == 1
+
+    # ── historical USD: value at the time of each transaction ─────────
+
+    def test_amount_usd_priced_at_transaction_time_not_current(self, client, monkeypatch):
+        # USD must be the ETH price on the tx's DATE, not the current spot price.
+        class _Oracle:
+            def get_eth_price(self, _dt): return 1800.0   # historical price on the tx date
+        monkeypatch.setattr(app_module, "_get_historical_oracle", lambda: _Oracle())
+        monkeypatch.setattr(app_module, "_current_eth_price", lambda: 99999.0)  # must NOT be used
+        edge = {**self._EDGE, "amount_eth": 2.0, "token": "ETH",
+                "block_time": "2026-06-01T12:00:00"}
+        monkeypatch.setattr(app_module, "_trace_edge_cache", {(self.SEED, "forward"): [edge]})
+        data = client.get(self._qs()).get_json()
+        assert data["edges"][0]["amount_usd"] == 3600.0   # 2.0 * 1800 historical, not spot
+        assert data["total_usd"] == 3600.0
+
+    def test_stored_usd_value_is_preferred(self, client, monkeypatch):
+        # A usd_value the tracer already priced historically is used directly.
+        edge = {**self._EDGE, "amount_eth": 5.0, "token": "ETH", "usd_value": 12345.67}
+        monkeypatch.setattr(app_module, "_trace_edge_cache", {(self.SEED, "forward"): [edge]})
+        assert client.get(self._qs()).get_json()["edges"][0]["amount_usd"] == 12345.67
+
+    def test_unpriceable_tx_is_null_not_current_estimate(self, client, monkeypatch):
+        # No oracle + no stored usd_value -> null ("—"), never a current-price figure.
+        monkeypatch.setattr(app_module, "_current_eth_price", lambda: 99999.0)
+        edge = {**self._EDGE, "amount_eth": 2.0, "token": "ETH"}
+        monkeypatch.setattr(app_module, "_trace_edge_cache", {(self.SEED, "forward"): [edge]})
+        assert client.get(self._qs()).get_json()["edges"][0]["amount_usd"] is None
 
     # ── direction=both merges forward + backward ─────────────────────
 

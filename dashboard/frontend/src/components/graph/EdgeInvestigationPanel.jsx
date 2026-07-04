@@ -243,7 +243,7 @@ export default function EdgeInvestigationPanel({ from, to, seed, direction, onCl
           <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px", color: C.textP }}>
             <span><b style={{ color: C.cyan }}>{total}</b> transactions</span>
             <span>{formatEdgeAmount(data?.total_eth || 0, "ETH")}</span>
-            <span style={{ color: C.amber }}>{formatUsd(data?.total_usd)} est.</span>
+            <span style={{ color: C.amber }} title="Valued at the ETH price on each transaction's date">{formatUsd(data?.total_usd)} <span style={{ color: C.textS, fontWeight: 400 }}>at tx time</span></span>
             <span style={{ color: C.textS }}>{dateRange}</span>
           </div>
         )}

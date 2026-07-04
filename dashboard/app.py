@@ -638,6 +638,10 @@ def api_trace_result(job_id: str):
             "block":       blk,
             "is_internal": str(e.get("internal", "")).strip().lower() in ("true", "1"),
             "token":       e.get("token", "ETH") or "ETH",
+            # NEW: EdgePanelHistoricalUSD — carry the tracer's historical price
+            # (present when a trace was run with min_usd) so the edge panel can
+            # show the value at the time of the transaction, tokens included.
+            "usd_value":   e.get("usd_value"),
         }
 
     _trace_edge_cache[(seed, direction)] = [_to_cache_edge(e) for e in edges]
@@ -703,6 +707,51 @@ def _current_eth_price():
     except Exception as e:
         app.logger.warning(f"[trace/edges] price lookup failed: {e}")
         return None
+
+
+def _get_historical_oracle():
+    """Layer-1 PriceOracle for historical (at-transaction-time) USD pricing, or
+    None if unavailable. DefiLlama, daily granularity, cached to
+    _cache/prices_historical.json. Isolated in its own function so tests can
+    substitute a deterministic oracle (and so unit tests stay network-free)."""
+    try:
+        from wallet_investigator import PriceOracle  # already importable; free
+        return PriceOracle()
+    except Exception as e:
+        app.logger.warning(f"[trace/edges] historical price oracle unavailable: {e}")
+        return None
+
+
+def _historical_tx_usd(oracle, e):
+    """USD value of one trace edge at the TIME OF THE TRANSACTION (forensic
+    value), or None. Resolution order:
+      1. a usd_value the tracer already priced historically (min_usd runs);
+      2. ETH edges priced at the historical ETH price on the tx's own date;
+      3. None — shown as "—", never a misleading current-price figure.
+    Fail-safe: any error yields None."""
+    v = e.get("usd_value")
+    if v not in (None, ""):
+        try:
+            return round(float(v), 2)
+        except (TypeError, ValueError):
+            pass
+    if oracle is None:
+        return None
+    if (e.get("token") or "ETH") != "ETH":
+        return None  # non-ETH token: no contract in the edge cache to price it
+    bt = e.get("block_time")
+    if not bt:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(bt))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        price = oracle.get_eth_price(dt)
+        if price:
+            return round((e.get("amount_eth") or 0.0) * float(price), 2)
+    except Exception:
+        return None
+    return None
 
 
 @app.get("/api/trace/edges")
@@ -782,36 +831,43 @@ def get_trace_edges():
     sort = request.args.get("sort", "time_desc")
     key_fn, reverse = _EDGE_SORTERS.get(sort, _EDGE_SORTERS["time_desc"])
 
-    # Aggregates across ALL matching edges (before pagination).
+    # Per-transaction USD at the TIME OF EACH TRANSACTION (forensic value), not a
+    # current-price estimate. Each row is priced on its own date via the cached
+    # historical oracle; a shallow copy carries "_usd" so the shared edge cache
+    # is never mutated. `eth_price` (current spot) is still returned for reference.
     eth_price = _current_eth_price()
-    total = len(matched)
-    total_eth = round(sum(e.get("amount_eth") or 0.0 for e in matched), 6)
-    total_usd = round(total_eth * eth_price, 2) if eth_price else None
-    block_times = sorted(e["block_time"] for e in matched if e.get("block_time"))
+    _oracle = _get_historical_oracle()
+    rows = [{**e, "_usd": _historical_tx_usd(_oracle, e)} for e in matched]
+
+    total = len(rows)
+    total_eth = round(sum(r.get("amount_eth") or 0.0 for r in rows), 6)
+    _priced = [r["_usd"] for r in rows if r["_usd"] is not None]
+    total_usd = round(sum(_priced), 2) if _priced else None
+    block_times = sorted(r["block_time"] for r in rows if r.get("block_time"))
     first_block_time = block_times[0] if block_times else ""
     last_block_time = block_times[-1] if block_times else ""
 
     # Sort then paginate.
-    matched.sort(key=key_fn, reverse=reverse)
+    rows.sort(key=key_fn, reverse=reverse)
     pages = (total + per_page - 1) // per_page if total else 0
     start = (page - 1) * per_page
-    page_rows = matched[start:start + per_page]
+    page_rows = rows[start:start + per_page]
 
     out_edges = []
-    for e in page_rows:
-        amt = e.get("amount_eth") or 0.0
-        tx_hash = e.get("tx_hash") or ""
+    for r in page_rows:
+        amt = r.get("amount_eth") or 0.0
+        tx_hash = r.get("tx_hash") or ""
         out_edges.append({
             "tx_hash":      tx_hash,
-            "block_time":   e.get("block_time", ""),
+            "block_time":   r.get("block_time", ""),
             # block omitted: the trace CSV carries no block number (always 0), so
             # it was misleading. block_time is the accurate temporal field.
             "amount_eth":   amt,
-            "amount_usd":   round(amt * eth_price, 2) if eth_price else None,
-            "from":         e["from"],
-            "to":           e["to"],
-            "is_internal":  bool(e.get("is_internal", False)),
-            "token":        e.get("token", "ETH"),
+            "amount_usd":   r["_usd"],          # historical: value at tx time
+            "from":         r["from"],
+            "to":           r["to"],
+            "is_internal":  bool(r.get("is_internal", False)),
+            "token":        r.get("token", "ETH"),
             "etherscan_url": f"https://etherscan.io/tx/{tx_hash}" if tx_hash else None,
         })
 
