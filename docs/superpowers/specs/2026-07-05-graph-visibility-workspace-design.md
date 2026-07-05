@@ -130,8 +130,9 @@ use inside D3 callbacks, same pattern as `hiddenCatsRef`).
   edge list as a collapsible panel): one row per discovered address, derived
   from `edges` — short address (via `CopyAddress`), known label, category,
   visible-tx count, eye toggle. Hidden and auto-orphaned rows render dimmed.
-  Row hover highlights the node in the graph via `selRef` (existing
-  highlight pattern); row click focuses it. Sortable by tx count / category.
+  Row hover highlights the node in the graph (prop-driven, applied via
+  `selRef`); clicking the address opens the investigate flow. Sortable by
+  tx count / category.
 - **Guard rail**: a pill overlay on the graph canvas next to the category
   filter overlay — `4 NODES · 12 TX HIDDEN — RESTORE ALL` — rendered only
   when `hiddenNodes.size + hiddenEdges.size > 0`. One click restores
@@ -164,8 +165,8 @@ starting a brand-new trace (new seed, non-merge) clears them.
 ### 6. Error handling
 
 - Unknown keys in restored hidden sets (e.g. edges dropped from a re-run
-  trace) are ignored harmlessly — resolution only intersects with what
-  exists; a cleanup pass drops stale keys on the next save.
+  trace) are ignored harmlessly — resolution only intersects with edges that
+  exist, so stale keys are inert and need no cleanup pass.
 - `computePruneSet` on a disconnected graph (already-hidden bridges) is safe:
   reachability starts at the seed over visible edges by definition.
 
