@@ -27,6 +27,8 @@ import { computeNodeExposure } from "./graph/exposureEngine.js";
 // NEW: PathHighlighting — shortest directed route between two chosen nodes;
 // no L2 DB dependency, works under L2_AVAILABLE=false.
 import { pathHighlight, applyPathHighlight } from "./graph/pathHighlight.js";
+// NEW: VisibilityWorkspace — pure resolver for manual node/edge hides + orphan auto-hiding
+import { resolveVisibility } from "./graph/visibility.js";
 
 // Must stay in sync with LABEL_CATEGORIES in dashboard/app.py — the
 // POST /api/addresses/label endpoint rejects any other value with HTTP 400.
@@ -392,7 +394,15 @@ function CustomLabel({ id, label, setLabels, zoomScale = 1 }) {
   );
 }
 
-export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels, onInvestigate, imagesRestore = null, onImagesChange, chain, depth }) {
+export default function TraceGraph({
+  edges, nodes = [], seedAddress, onNodeClick, onTrace, direction = "forward", labels, setLabels,
+  onInvestigate, imagesRestore = null, onImagesChange, chain, depth,
+  // NEW: VisibilityWorkspace — manual hide/prune workspace (Task 2 state lives in TraceTab)
+  hiddenNodes = new Set(), hiddenEdges = new Set(),
+  onToggleNodeHidden, onPruneBranch, onToggleEdgeHidden, onRestoreHidden,
+  // NEW: VisibilityWorkspace — external hover ring, driven by the node list row hover (Task 5)
+  hoverHighlightAddr = null,
+}) {
   // Safety aliases — guard against callers that don't pass these props yet
   const _labels    = labels    ?? {};
   const _setLabels = setLabels ?? (() => {});
@@ -445,6 +455,14 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   // ── Context menu + category filters + analyst marks ──────────────
   const [contextMenu, setContextMenu] = useState({ visible: false, x: 0, y: 0, nodeId: null, nodeLabel: null });
   const [copiedMenu, setCopiedMenu] = useState(false);
+  // NEW: VisibilityWorkspace — tiny context menu for edges (hide transaction)
+  const [edgeMenu, setEdgeMenu] = useState({ visible: false, x: 0, y: 0, visKey: null });
+  useEffect(() => {
+    if (!edgeMenu.visible) return;
+    const close = () => setEdgeMenu((m) => ({ ...m, visible: false }));
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [edgeMenu.visible]);
   // Watch state — tracks whether the right-clicked node is currently watched
   const [menuWatched, setMenuWatched]   = useState(false);
   const [menuWatchLoad, setMenuWatchLoad] = useState(false);
@@ -471,6 +489,15 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   });
   const hiddenCatsRef = useRef(hiddenCategories);
   const selRef = useRef(null); // D3 selections of the most recently built graph
+
+  // NEW: VisibilityWorkspace — mirror props into refs for use inside D3 handlers
+  const hiddenNodesRef = useRef(hiddenNodes);
+  const hiddenEdgesRef = useRef(hiddenEdges);
+  useEffect(() => {
+    hiddenNodesRef.current = hiddenNodes;
+    hiddenEdgesRef.current = hiddenEdges;
+    applyVisibility();
+  }, [hiddenNodes, hiddenEdges]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // NEW: EntityClustering — group nodes sharing an entity label (fallback:
   // node_type) into collapsible super-nodes. Purely a frontend view over
@@ -567,22 +594,36 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     }
   }
 
-  // Hide/show by category without rebuilding the graph
-  function applyCategoryFilters() {
+  // NEW: VisibilityWorkspace — SINGLE writer of the `display` attribute.
+  // Merges category hides (existing) + manual node/edge hides + orphan
+  // auto-hiding into one resolution. Timeline/highlights keep using opacity.
+  function applyVisibility() {
     const s = selRef.current;
     if (!s) return;
-    const hidden = hiddenCatsRef.current;
-    const isHidden = (id) => {
-      if ((id || "").toLowerCase() === s.seed) return false; // seed always visible
-      const t = s.nodeTypeMap.get(id) || "unknown";
-      return hidden.has(t);
+    const hiddenCats = hiddenCatsRef.current;
+    const resolved = resolveVisibility(
+      edges, hiddenNodesRef.current, hiddenEdgesRef.current, s.seed
+    );
+    // Cluster super-nodes (EntityClustering) are synthetic — they never appear
+    // in the raw edges array, so resolveVisibility would misread them as
+    // orphans. They stay governed by the category filter only; their datum is
+    // identifiable by `_clusterKey`.
+    const isHiddenDatum = (d) => {
+      const id  = d?.id ?? d;                    // accepts a node datum or a bare id
+      const idL = (id || "").toLowerCase();
+      if (idL === s.seed) return false;                       // seed always visible
+      if (hiddenCats.has(s.nodeTypeMap.get(id) || "unknown")) return true; // category
+      if (d && typeof d === "object" && d._clusterKey) return false; // cluster: category only
+      return !resolved.visibleNodeIds.has(idL);               // manual hide or orphan
     };
-    const nodeDisplay = (d) => (isHidden(d.id) ? "none" : null);
-    const linkDisplay = (d) => {
-      const sid = typeof d.source === "object" ? d.source.id : d.source;
-      const tid = typeof d.target === "object" ? d.target.id : d.target;
-      return isHidden(sid) || isHidden(tid) ? "none" : null;
+    const edgeHidden = (d) => {
+      // d.source/d.target are node datums after D3 resolves them, bare id
+      // strings before — isHiddenDatum accepts both shapes.
+      if (isHiddenDatum(d.source) || isHiddenDatum(d.target)) return true;
+      return d._visKey ? !resolved.visibleEdgeKeys.has(d._visKey) : false;
     };
+    const nodeDisplay = (d) => (isHiddenDatum(d) ? "none" : null);
+    const linkDisplay = (d) => (edgeHidden(d) ? "none" : null);
     s.node.attr("display", nodeDisplay);
     s.label.attr("display", nodeDisplay);
     s.labelRect.attr("display", nodeDisplay);
@@ -590,8 +631,11 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     s.sanctText?.attr("display", nodeDisplay);
     s.entityBadge?.attr("display", nodeDisplay);
     s.link.attr("display", linkDisplay);
-    s.linkHit?.attr("display", linkDisplay);  // NEW: EdgeInvestigationPanel — hide hit targets with edges
+    s.linkHit?.attr("display", linkDisplay);
+    s.edgeLabel?.attr("display", linkDisplay);  // labels of hidden edges go too
+    s.dot?.attr("display", linkDisplay);        // flow dots must stop animating on hidden edges
   }
+  const applyCategoryFilters = applyVisibility; // category toggles route through the same writer
 
   function toggleCategory(cat) {
     setHiddenCategories((prev) => {
@@ -599,7 +643,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
       if (next.has(cat)) next.delete(cat); else next.add(cat);
       hiddenCatsRef.current = next;
       try { localStorage.setItem("trace_hidden_categories", JSON.stringify([...next])); } catch {}
-      applyCategoryFilters();
+      applyVisibility();
       return next;
     });
   }
@@ -790,7 +834,8 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
                    token: e.token || "ETH", usd_value: usd,
                    // NEW: EntityClustering — surface aggregation info so hover
                    // tooltips can show it was rolled up from multiple wallets.
-                   _aggregated: !!e._aggregated, tx_count: e.tx_count });  // NEW: Feature3(USD trace)
+                   _aggregated: !!e._aggregated, tx_count: e.tx_count,  // NEW: Feature3(USD trace)
+                   _visKey: e._visKey || "" });   // NEW: VisibilityWorkspace — "" on cluster-aggregated edges (not individually hideable from the graph)
     }
 
     // Fan ALL edges between the same node pair (regardless of direction) into
@@ -1124,6 +1169,13 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
         if (a.startsWith("cluster:") || b.startsWith("cluster:")) return;
         setEdgePanelData({ from: a, to: b });
         setNodePanelAddress(null);   // close node panel when edge panel opens
+      })
+      // NEW: VisibilityWorkspace — right-click a transaction to hide it
+      .on("contextmenu", (event, d) => {
+        event.preventDefault();
+        if (d._visKey) {
+          setEdgeMenu({ visible: true, x: event.clientX, y: event.clientY, visKey: d._visKey });
+        }
       });
 
     const flowDots = g.append("g")
@@ -1547,7 +1599,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     if (timelineApplierRef.current) timelineApplierRef.current();
     // NEW: PathHighlighting — re-apply any active path highlight after rebuild
     if (pathApplierRef.current) pathApplierRef.current();
-    applyCategoryFilters();
+    applyVisibility();
 
     return () => {
       sim.stop();
@@ -1657,6 +1709,20 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           </button>
         );
       })}
+      {/* NEW: VisibilityWorkspace — restore pill, shown only when something is manually hidden */}
+      {(hiddenNodes.size + hiddenEdges.size > 0) && (
+        <button
+          onClick={() => onRestoreHidden?.()}
+          title="Restore all manually hidden nodes and transactions"
+          style={{
+            padding: "3px 10px", borderRadius: 3, cursor: "pointer", marginLeft: 6,
+            fontFamily: "var(--font-mono)", fontSize: "0.55rem", letterSpacing: "0.08em",
+            background: "rgba(239,68,68,0.12)", border: "1px solid #EF4444", color: "#FCA5A5",
+          }}
+        >
+          {hiddenNodes.size} NODES · {hiddenEdges.size} TX HIDDEN — RESTORE ALL
+        </button>
+      )}
     </div>
   );
 
@@ -1786,6 +1852,19 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
           <MenuItem onClick={() => { onTrace?.(contextMenu.nodeId, "backward"); closeMenu(); }}>
             ← Trace backward from here
           </MenuItem>
+          {/* NEW: VisibilityWorkspace — hide / prune (disabled on the primary seed) */}
+          <MenuItem
+            disabled={(contextMenu.nodeId || "").toLowerCase() === (seedAddress || "").toLowerCase()}
+            onClick={() => { onToggleNodeHidden?.(contextMenu.nodeId); closeMenu(); }}
+          >
+            🚫 Hide node
+          </MenuItem>
+          <MenuItem
+            disabled={(contextMenu.nodeId || "").toLowerCase() === (seedAddress || "").toLowerCase()}
+            onClick={() => { onPruneBranch?.(contextMenu.nodeId); closeMenu(); }}
+          >
+            ✂ Prune branch from here
+          </MenuItem>
           {pathMenuItems}
           <MenuItem onClick={async () => {
             const text = contextMenu.nodeId || "";
@@ -1862,6 +1941,24 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     </div>
   );
 
+  // NEW: VisibilityWorkspace — tiny context menu for edges (hide transaction)
+  const edgeMenuEl = edgeMenu.visible && (
+    <div style={{
+      position: "fixed", left: edgeMenu.x, top: edgeMenu.y, zIndex: 10000,
+      background: "var(--bg-elevated, #131722)",
+      border: "1px solid var(--border-normal, #2A3142)",
+      borderRadius: "4px", boxShadow: "0 8px 24px rgba(0,0,0,0.55)",
+    }}
+    onContextMenu={(e) => e.preventDefault()}>
+      <MenuItem onClick={() => {
+        onToggleEdgeHidden?.(edgeMenu.visKey);
+        setEdgeMenu((m) => ({ ...m, visible: false }));
+      }}>
+        🚫 Hide transaction
+      </MenuItem>
+    </div>
+  );
+
   // ── NEW: Phase C — tool-palette actions (drive the live graph via graphApiRef) ──
   const addNoteLabel = () => {
     const newId = `label_${labelIdRef.current++}`;
@@ -1926,6 +2023,22 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
     if (!selRef.current) return;
     applyHighlight(highlightMode, selRef.current, cEdges, watchlistAddrs);
   }, [highlightMode, watchlistAddrs, cEdges]);
+
+  // NEW: VisibilityWorkspace — ring the node the analyst hovers in the node list.
+  // Un-hover restores the exact risk-border stroke/stroke-width (see the
+  // NodeInvestigationPanel risk-border block in buildGraph) rather than a
+  // hardcoded null, so the border doesn't flash away on mouseleave.
+  useEffect(() => {
+    const s = selRef.current;
+    if (!s) return;
+    s.node
+      .attr("stroke-width", (d) => (
+        (d.id || "").toLowerCase() === hoverHighlightAddr ? 4 : riskBorderWidth(s.nodeTypeMap.get(d.id))
+      ))
+      .attr("stroke", (d) => (
+        (d.id || "").toLowerCase() === hoverHighlightAddr ? "#F59E0B" : riskBorderColor(s.nodeTypeMap.get(d.id))
+      ));
+  }, [hoverHighlightAddr]);
 
   // D7: mode change handler — clears cached watchlist on reset.
   const handleHighlight = (mode) => {
@@ -2016,6 +2129,7 @@ export default function TraceGraph({ edges, nodes = [], seedAddress, onNodeClick
   return (
     <>
       {contextMenuEl}
+      {edgeMenuEl}
       {edgePanelData && (  /* NEW: EdgeInvestigationPanel — paginated edge tx list */
         <EdgeInvestigationPanel
           from={edgePanelData.from}
