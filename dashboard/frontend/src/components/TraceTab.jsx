@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import TraceGraph from "./TraceGraph.jsx";
 import CopyAddress from "./CopyAddress.jsx";
+import NodeListPanel from "./graph/NodeListPanel.jsx"; // NEW: VisibilityWorkspace
 import { NetworkIcon, ChevronDownIcon, ChevronUpIcon } from "./Icons.jsx";
 import { fetchServerState, pushServerState } from "./graph/stateSync.js";
 import { resolveDefaultCase } from "./graph/resolveDefaultCase.js";
@@ -137,6 +138,8 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
   // the edges array itself is never filtered or mutated.
   const [hiddenNodes, setHiddenNodes] = useState(() => new Set());
   const [hiddenEdges, setHiddenEdges] = useState(() => new Set());
+  // NEW: VisibilityWorkspace — hover channel from NodeListPanel rows to the graph
+  const [nodeListHover, setNodeListHover] = useState(null);
 
   // Every consumer (graph, edge list, node list) needs the SAME stable edge
   // identity; computing _visKey once here avoids index drift between the raw
@@ -1442,23 +1445,37 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
                       onPruneBranch={pruneBranch}
                       onToggleEdgeHidden={toggleEdgeHidden}
                       onRestoreHidden={restoreAllHidden}
+                      hoverHighlightAddr={nodeListHover}
                     />
                   </div>
         )}
 
-        {/* Edge table — permanently visible below both toggle states */}
+        {/* Edge table + node list — permanently visible below both toggle states */}
         {edges.length > 0 && (
-          <EdgeTable
-            edges={keyedEdges}
-            onInvestigate={onInvestigate}
-            traceSegments={traceSegments}
-            activeSegmentFilter={activeSegmentFilter}
-            setActiveSegmentFilter={setActiveSegmentFilter}
-            hiddenEdges={hiddenEdges}
-            onToggleEdge={toggleEdgeHidden}
-            onHideEdges={hideEdgeKeys}
-            onRestoreAll={restoreAllHidden}
-          />
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 2fr) minmax(0, 1fr)", gap: 12, alignItems: "start" }}>
+            <EdgeTable
+              edges={keyedEdges}
+              onInvestigate={onInvestigate}
+              traceSegments={traceSegments}
+              activeSegmentFilter={activeSegmentFilter}
+              setActiveSegmentFilter={setActiveSegmentFilter}
+              hiddenEdges={hiddenEdges}
+              onToggleEdge={toggleEdgeHidden}
+              onHideEdges={hideEdgeKeys}
+              onRestoreAll={restoreAllHidden}
+            />
+            <NodeListPanel
+              edges={keyedEdges}
+              nodes={traceNodes}
+              seed={graphSeed || address.trim()}
+              hiddenNodes={hiddenNodes}
+              hiddenEdges={hiddenEdges}
+              onToggleNode={toggleNodeHidden}
+              onPruneBranch={pruneBranch}
+              onInvestigate={onInvestigate}
+              onHover={setNodeListHover}
+            />
+          </div>
         )}
       </div>
     </div>
