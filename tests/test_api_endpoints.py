@@ -1401,6 +1401,52 @@ class TestInvestigateResultByAddressEndpoint:
         assert resp.get_json() is None
 
 
+class TestInvestigateStatusEndpoint:
+    """GET /api/investigate/status/<job_id> — precise running/done/error
+    signal for a job, straight from the in-memory `jobs` dict. Needed
+    because polling result/by-address alone can't distinguish "still
+    running" from "failed" (both read back as a missing summary file)."""
+
+    ADDR = "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911"
+    JOB_ID = "job-status-1"
+
+    def _seed_job(self, monkeypatch, status):
+        monkeypatch.setitem(app_module.jobs, self.JOB_ID,
+                             {"address": self.ADDR, "status": status})
+
+    def test_unknown_job_404_json(self, client):
+        resp = client.get("/api/investigate/status/no-such-job")
+        assert resp.status_code == 404
+        assert resp.is_json
+        assert "error" in resp.get_json()
+
+    def test_running_job_reports_running(self, client, monkeypatch):
+        self._seed_job(monkeypatch, "running")
+        resp = client.get(f"/api/investigate/status/{self.JOB_ID}")
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["status"] == "running"
+        assert data["address"] == self.ADDR
+
+    def test_done_job_reports_done(self, client, monkeypatch):
+        self._seed_job(monkeypatch, "done")
+        resp = client.get(f"/api/investigate/status/{self.JOB_ID}")
+        assert resp.status_code == 200
+        assert resp.get_json()["status"] == "done"
+
+    def test_error_job_reports_error(self, client, monkeypatch):
+        self._seed_job(monkeypatch, "error")
+        resp = client.get(f"/api/investigate/status/{self.JOB_ID}")
+        assert resp.status_code == 200
+        assert resp.get_json()["status"] == "error"
+
+    def test_cancelled_job_reports_cancelled(self, client, monkeypatch):
+        self._seed_job(monkeypatch, "cancelled")
+        resp = client.get(f"/api/investigate/status/{self.JOB_ID}")
+        assert resp.status_code == 200
+        assert resp.get_json()["status"] == "cancelled"
+
+
 class TestActiveCaseStateEndpoint:
     """GET /api/state/active_case — must never surface as an HTTP 404, even
     though it uses the same on-disk mechanism as the generic /api/state/<key>

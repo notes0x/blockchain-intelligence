@@ -1427,6 +1427,18 @@ def api_investigate_result_by_address(address: str):
         return jsonify(None)
 
 
+# NEW: CompareInvestigateInPlace — polling /api/investigate/result/by-address
+# alone can't distinguish "still running" from "failed" (both read as a
+# missing summary file). This route answers straight from the in-memory
+# jobs dict so a poller gets a precise done/error/running signal.
+@app.get("/api/investigate/status/<job_id>")
+def api_investigate_status(job_id: str):
+    job = jobs.get(job_id)
+    if job is None:
+        return jsonify({"error": "job not found"}), 404
+    return jsonify({"status": job["status"], "address": job.get("address", "")})
+
+
 @app.post("/api/investigate/cancel/<job_id>")
 def api_investigate_cancel(job_id: str):
     status = _cancel_job(job_id)

@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import NodeIntelPanel from "./graph/NodeIntelPanel.jsx";
 import { normalizeTraceIntel, normalizeSummaryIntel } from "./graph/nodeIntelNormalize.js";
 import { compareIntel } from "./graph/intelCompare.js";
 import { fetchInvestigationSummary } from "./graph/investigateResult.js";
 import { nodeIntelHasData } from "./graph/compareHasData.js";
+import { nextPollAction, hasTimedOut, planRestoredSide } from "./graph/compareInvestigate.js";
 
 /**
  * CompareTab — "show two addresses' intelligence side by side, with
@@ -32,9 +33,36 @@ import { nodeIntelHasData } from "./graph/compareHasData.js";
  * never labeled, no DB row at all) from "we found real data that happens to
  * be empty in some fields" — only the former gets the empty-state message
  * below instead of a hollow NodeIntelPanel full of Unknown/n/a/0%.
+ *
+ * NEW: CompareInvestigateInPlace — an empty side is no longer a dead end.
+ * Each side runs its own real investigation (POST /api/investigate) inside
+ * this tab, polls GET /api/investigate/status/<job_id> (a precise signal
+ * server-side jobs — Layer 2 job management — that result-by-address alone
+ * can't give, since "still running" and "failed" both read as a missing
+ * summary file there), and re-normalizes into the same panel once done.
+ * Jobs are server-side subprocesses (per dashboard/app.py's job model —
+ * never imports the toolkit scripts directly), so they keep running
+ * regardless of whether this tab stays mounted; the two addresses and any
+ * in-flight {jobId, address, startedAt} per side are mirrored to
+ * localStorage (COMPARE_STORAGE_KEY), the same pattern TraceTab uses for
+ * 'blockchain_last_trace', so switching tabs or reloading never loses an
+ * in-progress or just-completed investigation.
  */
 
 const M = { fontFamily: "var(--font-mono)" };
+
+const COMPARE_STORAGE_KEY = "compare_working_state";
+const POLL_INTERVAL_MS = 3000;
+
+function loadPersisted() {
+  try { return JSON.parse(localStorage.getItem(COMPARE_STORAGE_KEY) || "null"); } catch { return null; }
+}
+function savePersisted(state) {
+  try { localStorage.setItem(COMPARE_STORAGE_KEY, JSON.stringify(state)); } catch {}
+}
+function clearPersisted() {
+  try { localStorage.removeItem(COMPARE_STORAGE_KEY); } catch {}
+}
 
 function isValidAddress(addr) {
   return /^0x[0-9a-fA-F]{40}$/.test((addr || "").trim());
@@ -63,6 +91,120 @@ async function fetchAddressIntel(rawAddress) {
       hasData: false,
     };
   }
+}
+
+function emptyInv() {
+  return { status: "idle", jobId: null, startedAt: null, error: null };
+}
+
+// NEW: CompareInvestigateInPlace — per-side controller: owns the fetched
+// intel + the investigate/poll/cancel/retry lifecycle for one Compare side.
+// `persistedJob` is read once at mount (from localStorage) to seed a resumed
+// poll if a job was left in flight when the tab was last unmounted.
+function useCompareSide(persistedJob) {
+  const [data, setData] = useState(null); // { address, norm, source, hasData }
+  const [inv, setInv] = useState(() => (
+    persistedJob && persistedJob.jobId
+      ? { status: "investigating", jobId: persistedJob.jobId, startedAt: persistedJob.startedAt || Date.now(), error: null }
+      : emptyInv()
+  ));
+  const addressRef = useRef(persistedJob?.address || null);
+
+  // Restore/refresh this side for `address`: always re-check result-by-address
+  // first (a job may have finished, or a server restart cleared `jobs` but
+  // left the summary on disk); only fall back to resuming a poll if that
+  // comes up empty and a matching in-flight job was persisted.
+  const restore = useCallback(async (address) => {
+    addressRef.current = address;
+    const r = await fetchAddressIntel(address);
+    setData({ address, ...r });
+    const matchingJob = persistedJob && persistedJob.address === address ? persistedJob : null;
+    const plan = planRestoredSide({ hasData: r.hasData, persistedJob: matchingJob });
+    if (plan === "resume-poll") {
+      setInv({ status: "investigating", jobId: matchingJob.jobId, startedAt: matchingJob.startedAt || Date.now(), error: null });
+    } else {
+      setInv(emptyInv());
+    }
+    return r;
+  }, [persistedJob]);
+
+  const start = useCallback(async (address) => {
+    addressRef.current = address;
+    setInv({ status: "investigating", jobId: null, startedAt: Date.now(), error: null });
+    try {
+      const res = await fetch("/api/investigate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address, chain: "ethereum" }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 429) {
+        setInv({ status: "error", jobId: null, startedAt: null, error: body.error || "Too many running jobs — try again shortly." });
+        return;
+      }
+      if (!res.ok || !body.job_id) {
+        setInv({ status: "error", jobId: null, startedAt: null, error: body.error || "Failed to start investigation." });
+        return;
+      }
+      setInv({ status: "investigating", jobId: body.job_id, startedAt: Date.now(), error: null });
+    } catch {
+      setInv({ status: "error", jobId: null, startedAt: null, error: "Failed to start investigation." });
+    }
+  }, []);
+
+  const cancel = useCallback(() => {
+    setInv((prev) => {
+      if (prev.jobId) fetch(`/api/investigate/cancel/${prev.jobId}`, { method: "POST" }).catch(() => {});
+      return { status: "error", jobId: null, startedAt: null, error: "Cancelled." };
+    });
+  }, []);
+
+  const retry = useCallback(() => {
+    if (addressRef.current) start(addressRef.current);
+  }, [start]);
+
+  // Poll loop — runs whenever this side is "investigating" with a jobId.
+  useEffect(() => {
+    if (inv.status !== "investigating" || !inv.jobId) return undefined;
+    let cancelled = false;
+    const jobId = inv.jobId;
+    const address = addressRef.current;
+
+    async function tick() {
+      let httpStatus, status;
+      try {
+        const r = await fetch(`/api/investigate/status/${jobId}`);
+        httpStatus = r.status;
+        if (r.ok) ({ status } = await r.json());
+      } catch {
+        httpStatus = undefined;
+      }
+      if (cancelled) return;
+
+      const action = nextPollAction({ httpStatus, status });
+      if (action === "poll") return;
+      if (action === "failed") {
+        setInv({ status: "error", jobId: null, startedAt: null, error: "Investigation failed." });
+        return;
+      }
+      if (action === "check-address") {
+        const r2 = await fetchAddressIntel(address);
+        if (cancelled) return;
+        if (r2.hasData) {
+          setData({ address, ...r2 });
+          setInv({ status: "done", jobId: null, startedAt: null, error: null });
+        }
+        // else: summary not readable yet (write race) — leave state as-is,
+        // next tick re-checks (status will read "done"/404 again).
+      }
+    }
+
+    tick();
+    const id = setInterval(tick, POLL_INTERVAL_MS);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [inv.status, inv.jobId]);
+
+  return { data, inv, start, cancel, retry, restore, address: addressRef.current };
 }
 
 function AddressField({ label, value, onChange, onSubmit, error }) {
@@ -155,6 +297,56 @@ function EmptyIntelSide({ address, onInvestigate }) {
   );
 }
 
+// NEW: CompareInvestigateInPlace — in-flight progress for a side, rendered
+// instead of the panel/empty-state while a job it kicked off is running.
+function InvestigatingSide({ address, startedAt, now, onCancel }) {
+  const elapsedSec = Math.max(0, Math.round(((now ?? Date.now()) - (startedAt || now || Date.now())) / 1000));
+  const mm = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
+  const ss = String(elapsedSec % 60).padStart(2, "0");
+  const timedOut = hasTimedOut(startedAt, now ?? Date.now());
+  return (
+    <div style={{ ...M, fontSize: "0.68rem", color: "var(--text-secondary)",
+      border: "1px dashed var(--border-normal)", borderRadius: "2px",
+      padding: "22px 16px", textAlign: "center", display: "flex",
+      flexDirection: "column", gap: "10px", alignItems: "center" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+        <span style={{ width: "6px", height: "6px", borderRadius: "50%", background: "var(--accent-green)",
+          animation: "dot-blink 0.8s ease-in-out infinite" }} />
+        <span>Investigating {abbrevAddr(address)}…</span>
+        <span style={{ color: "var(--text-dim)" }}>{mm}:{ss}</span>
+      </div>
+      <span style={{ color: "var(--text-dim)", fontSize: "0.62rem" }}>
+        {timedOut ? "Still running — keep waiting or cancel." : "This can take a minute for busy wallets."}
+      </span>
+      <button onClick={onCancel}
+        style={{ ...M, fontSize: "0.60rem", letterSpacing: "0.06em", fontWeight: 700,
+          color: "var(--accent-red)", background: "rgba(229,57,53,0.08)",
+          border: "1px solid rgba(229,57,53,0.3)", borderRadius: "2px", padding: "5px 12px", cursor: "pointer" }}>
+        ✕ CANCEL
+      </button>
+    </div>
+  );
+}
+
+// NEW: CompareInvestigateInPlace — error state for a side (job failed,
+// timed out and was cancelled, or the POST itself failed/hit the job cap).
+function ErrorSide({ address, message, onRetry }) {
+  return (
+    <div style={{ ...M, fontSize: "0.68rem", color: "var(--accent-red, #e53935)",
+      border: "1px solid rgba(229,57,53,0.3)", background: "rgba(229,57,53,0.06)",
+      borderRadius: "2px", padding: "22px 16px", textAlign: "center", display: "flex",
+      flexDirection: "column", gap: "10px", alignItems: "center" }}>
+      <span>{message}</span>
+      <button onClick={() => onRetry(address)}
+        style={{ ...M, fontSize: "0.62rem", letterSpacing: "0.06em", fontWeight: 700,
+          color: "#000", background: "var(--accent-amber)", border: "none",
+          borderRadius: "2px", padding: "6px 14px", cursor: "pointer" }}>
+        ↻ Retry
+      </button>
+    </div>
+  );
+}
+
 function CounterpartiesCell({ result }) {
   if (!result.available) return naSpan;
   const { shared, onlyA, onlyB } = result;
@@ -214,11 +406,57 @@ function ComparisonSummary({ diff }) {
 // ── Main tab ─────────────────────────────────────────────────────────────
 
 export default function CompareTab({ onInvestigate }) {
-  const [addrAInput, setAddrAInput] = useState("");
-  const [addrBInput, setAddrBInput] = useState("");
+  // NEW: CompareInvestigateInPlace — persisted working state is read once,
+  // synchronously, so the address inputs restore with no loading flash.
+  const persistedRef = useRef(loadPersisted());
+  const persisted = persistedRef.current;
+
+  const [addrAInput, setAddrAInput] = useState(() => persisted?.addrA ?? "");
+  const [addrBInput, setAddrBInput] = useState(() => persisted?.addrB ?? "");
   const [loading, setLoading]       = useState(false);
   const [error, setError]           = useState(null);
-  const [result, setResult]         = useState(null); // { addrA, addrB, intelA, intelB, sourceA, sourceB }
+  const [comparing, setComparing]   = useState(false); // panels are showing (a Compare has run, or state was restored)
+  const [now, setNow]               = useState(() => Date.now());
+
+  const sideA = useCompareSide(persisted?.jobs?.a ?? null);
+  const sideB = useCompareSide(persisted?.jobs?.b ?? null);
+
+  // NEW: CompareInvestigateInPlace — restore on mount: re-check each
+  // persisted address (a job may have finished, or the server restarted
+  // and cleared `jobs` while the summary survived on disk) and resume
+  // polling anything still marked in-flight.
+  useEffect(() => {
+    if (persisted?.addrA && isValidAddress(persisted.addrA)) sideA.restore(persisted.addrA.trim());
+    if (persisted?.addrB && isValidAddress(persisted.addrB)) sideB.restore(persisted.addrB.trim());
+    if (persisted?.addrA && persisted?.addrB) setComparing(true);
+    // Restore is intentionally mount-only — re-running it on every keystroke
+    // in the address fields would refetch/resume against stale addresses.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // NEW: CompareInvestigateInPlace — mirror working state to localStorage
+  // (mirrors TraceTab's 'blockchain_last_trace' pattern) so leaving this tab
+  // never stops or loses an in-progress/completed investigation.
+  useEffect(() => {
+    if (!comparing) { clearPersisted(); return; }
+    savePersisted({
+      addrA: addrAInput,
+      addrB: addrBInput,
+      jobs: {
+        a: sideA.inv.status === "investigating"
+          ? { jobId: sideA.inv.jobId, address: sideA.address, startedAt: sideA.inv.startedAt } : null,
+        b: sideB.inv.status === "investigating"
+          ? { jobId: sideB.inv.jobId, address: sideB.address, startedAt: sideB.inv.startedAt } : null,
+      },
+    });
+  }, [comparing, addrAInput, addrBInput, sideA.inv, sideB.inv, sideA.address, sideB.address]);
+
+  // Ticks the elapsed timer while either side is investigating.
+  useEffect(() => {
+    if (sideA.inv.status !== "investigating" && sideB.inv.status !== "investigating") return undefined;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [sideA.inv.status, sideB.inv.status]);
 
   async function runCompare() {
     const a = addrAInput.trim();
@@ -229,14 +467,9 @@ export default function CompareTab({ onInvestigate }) {
     }
     setLoading(true);
     setError(null);
+    setComparing(true);
     try {
-      const [ra, rb] = await Promise.all([fetchAddressIntel(a), fetchAddressIntel(b)]);
-      setResult({
-        addrA: a, addrB: b,
-        intelA: ra.norm, intelB: rb.norm,
-        sourceA: ra.source, sourceB: rb.source,
-        hasDataA: ra.hasData, hasDataB: rb.hasData,
-      });
+      await Promise.all([sideA.restore(a), sideB.restore(b)]);
     } catch {
       setError("Failed to fetch one or both addresses.");
     } finally {
@@ -244,10 +477,40 @@ export default function CompareTab({ onInvestigate }) {
     }
   }
 
-  const diff = result ? compareIntel(result.intelA, result.intelB) : null;
+  const bothEmptyAndIdle = comparing && sideA.data && sideB.data
+    && !sideA.data.hasData && !sideB.data.hasData
+    && sideA.inv.status === "idle" && sideB.inv.status === "idle";
+
+  function investigateBoth() {
+    if (sideA.data && !sideA.data.hasData && sideA.inv.status === "idle") sideA.start(sideA.data.address);
+    if (sideB.data && !sideB.data.hasData && sideB.inv.status === "idle") sideB.start(sideB.data.address);
+  }
+
+  const diff = (sideA.data && sideB.data) ? compareIntel(sideA.data.norm, sideB.data.norm) : null;
 
   const amberBtn = { ...M, color: "#000", background: "var(--accent-amber)",
     border: "none", borderRadius: "2px", cursor: "pointer" };
+
+  function renderSide(side) {
+    if (side.inv.status === "investigating") {
+      return <InvestigatingSide address={side.address} startedAt={side.inv.startedAt} now={now} onCancel={side.cancel} />;
+    }
+    if (side.inv.status === "error") {
+      return <ErrorSide address={side.address} message={side.inv.error || "Investigation failed."} onRetry={side.retry} />;
+    }
+    if (!side.data) return null;
+    if (side.data.hasData) {
+      return (
+        <NodeIntelPanel
+          variant="inline"
+          intel={side.data.norm}
+          address={side.data.address}
+          actions={onInvestigate ? [{ key: "investigate", label: "🔍 Investigate", onClick: () => onInvestigate(side.data.address) }] : []}
+        />
+      );
+    }
+    return <EmptyIntelSide address={side.data.address} onInvestigate={(addr) => side.start(addr)} />;
+  }
 
   return (
     <div style={{ height: "100%", overflowY: "auto", padding: "20px 24px" }}>
@@ -273,46 +536,41 @@ export default function CompareTab({ onInvestigate }) {
         </div>
       )}
 
-      {!result && !loading && (
+      {!comparing && !loading && (
         <div style={{ ...M, fontSize: "0.65rem", color: "var(--text-dim)", marginTop: "24px" }}>
           Enter two addresses to compare their intelligence side by side.
         </div>
       )}
 
-      {result && diff && (
+      {comparing && diff && (
         <div style={{ display: "flex", flexDirection: "column", gap: "16px", marginTop: "6px" }}>
           <ComparisonSummary diff={diff} />
 
+          {bothEmptyAndIdle && (
+            <div>
+              <button onClick={investigateBoth}
+                style={{ ...amberBtn, fontSize: "0.62rem", letterSpacing: "0.06em", fontWeight: 700, padding: "7px 16px" }}>
+                🔍 Investigate both
+              </button>
+            </div>
+          )}
+
           <div style={{ display: "flex", gap: "16px", flexWrap: "wrap" }}>
             <div style={{ flex: 1, minWidth: "340px", display: "flex", flexDirection: "column", gap: "6px" }}>
-              <span style={{ ...M, fontSize: "0.58rem", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
-                via {result.sourceA}
-              </span>
-              {result.hasDataA ? (
-                <NodeIntelPanel
-                  variant="inline"
-                  intel={result.intelA}
-                  address={result.addrA}
-                  actions={onInvestigate ? [{ key: "investigate", label: "🔍 Investigate", onClick: () => onInvestigate(result.addrA) }] : []}
-                />
-              ) : (
-                <EmptyIntelSide address={result.addrA} onInvestigate={onInvestigate} />
+              {sideA.data && (
+                <span style={{ ...M, fontSize: "0.58rem", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
+                  via {sideA.data.source}
+                </span>
               )}
+              {renderSide(sideA)}
             </div>
             <div style={{ flex: 1, minWidth: "340px", display: "flex", flexDirection: "column", gap: "6px" }}>
-              <span style={{ ...M, fontSize: "0.58rem", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
-                via {result.sourceB}
-              </span>
-              {result.hasDataB ? (
-                <NodeIntelPanel
-                  variant="inline"
-                  intel={result.intelB}
-                  address={result.addrB}
-                  actions={onInvestigate ? [{ key: "investigate", label: "🔍 Investigate", onClick: () => onInvestigate(result.addrB) }] : []}
-                />
-              ) : (
-                <EmptyIntelSide address={result.addrB} onInvestigate={onInvestigate} />
+              {sideB.data && (
+                <span style={{ ...M, fontSize: "0.58rem", color: "var(--text-dim)", letterSpacing: "0.06em" }}>
+                  via {sideB.data.source}
+                </span>
               )}
+              {renderSide(sideB)}
             </div>
           </div>
         </div>
