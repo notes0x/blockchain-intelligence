@@ -456,7 +456,7 @@ export default function TraceGraph({
   const [contextMenu, setContextMenu] = useState({ visible: false, x: 0, y: 0, nodeId: null, nodeLabel: null });
   const [copiedMenu, setCopiedMenu] = useState(false);
   // NEW: VisibilityWorkspace — tiny context menu for edges (hide transaction)
-  const [edgeMenu, setEdgeMenu] = useState({ visible: false, x: 0, y: 0, visKey: null });
+  const [edgeMenu, setEdgeMenu] = useState({ visible: false, x: 0, y: 0, visKeys: [] });
   useEffect(() => {
     if (!edgeMenu.visible) return;
     const close = () => setEdgeMenu((m) => ({ ...m, visible: false }));
@@ -631,8 +631,17 @@ export default function TraceGraph({
     s.sanctText?.attr("display", nodeDisplay);
     s.entityBadge?.attr("display", nodeDisplay);
     s.link.attr("display", linkDisplay);
-    s.linkHit?.attr("display", linkDisplay);
-    s.edgeLabel?.attr("display", linkDisplay);  // labels of hidden edges go too
+    // linkHit/edgeLabel bind pair REPRESENTATIVES: keep them while ANY strand
+    // of the pair is visible, else a partially-hidden pair loses its hover
+    // label and its click/right-click target.
+    const repDisplay = (d) => {
+      if (isHiddenDatum(d.source) || isHiddenDatum(d.target)) return "none";
+      const keys = s.pairVisKeys?.get(d._pairKey);
+      if (keys?.length) return keys.some((k) => resolved.visibleEdgeKeys.has(k)) ? null : "none";
+      return linkDisplay(d);
+    };
+    s.linkHit?.attr("display", repDisplay);
+    s.edgeLabel?.attr("display", repDisplay);
     s.dot?.attr("display", linkDisplay);        // flow dots must stop animating on hidden edges
   }
   const applyCategoryFilters = applyVisibility; // category toggles route through the same writer
@@ -1098,8 +1107,16 @@ export default function TraceGraph({
     };
     const pairSummary = new Map();
     const pairRepLinks = [];
+    // NEW: VisibilityWorkspace — the hit target is pair-level, so the edge
+    // context menu hides ALL transactions of the pair (per-tx precision
+    // lives in the edge list). Collect every strand's key per pair.
+    const pairVisKeys = new Map();
     links.forEach((l) => {
       const key = pairKeyOf(l);
+      if (l._visKey) {
+        if (!pairVisKeys.has(key)) pairVisKeys.set(key, []);
+        pairVisKeys.get(key).push(l._visKey);
+      }
       const existing = pairSummary.get(key);
       const w = parseFloat(l.weight) || 0;
       if (existing) {
@@ -1170,11 +1187,13 @@ export default function TraceGraph({
         setEdgePanelData({ from: a, to: b });
         setNodePanelAddress(null);   // close node panel when edge panel opens
       })
-      // NEW: VisibilityWorkspace — right-click a transaction to hide it
+      // NEW: VisibilityWorkspace — right-click hides the pair's transactions
       .on("contextmenu", (event, d) => {
         event.preventDefault();
-        if (d._visKey) {
-          setEdgeMenu({ visible: true, x: event.clientX, y: event.clientY, visKey: d._visKey });
+        event.stopPropagation();
+        const keys = pairVisKeys.get(d._pairKey) || (d._visKey ? [d._visKey] : []);
+        if (keys.length) {
+          setEdgeMenu({ visible: true, x: event.clientX, y: event.clientY, visKeys: keys });
         }
       });
 
@@ -1591,7 +1610,7 @@ export default function TraceGraph({
 
     // Register selections so context-menu marks and category filters can
     // update the live graph without a rebuild
-    selRef.current = { node, link, linkHit, label, labelRect, edgeLabel, badge, sanctText, entityBadge, nodeTypeMap, seed, dot: flowDots };
+    selRef.current = { node, link, linkHit, label, labelRect, edgeLabel, badge, sanctText, entityBadge, nodeTypeMap, seed, dot: flowDots, pairVisKeys };  // NEW: VisibilityWorkspace — pairVisKeys for rep-level display
     // NEW: Phase 5 — re-apply any active highlight after the rebuild reset D3 attrs
     if (highlightApplierRef.current) highlightApplierRef.current();
     // NEW: Phase 7 — re-apply timeline filter after rebuild (TimelinePanel will
@@ -1951,10 +1970,14 @@ export default function TraceGraph({
     }}
     onContextMenu={(e) => e.preventDefault()}>
       <MenuItem onClick={() => {
-        onToggleEdgeHidden?.(edgeMenu.visKey);
+        // Hide-only semantics: skip strands already hidden so a mixed pair
+        // never un-hides anything.
+        (edgeMenu.visKeys || [])
+          .filter((k) => !hiddenEdges.has(k))
+          .forEach((k) => onToggleEdgeHidden?.(k));
         setEdgeMenu((m) => ({ ...m, visible: false }));
       }}>
-        🚫 Hide transaction
+        🚫 Hide {edgeMenu.visKeys?.length > 1 ? `${edgeMenu.visKeys.length} transactions (pair)` : "transaction"}
       </MenuItem>
     </div>
   );
