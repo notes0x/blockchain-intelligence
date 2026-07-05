@@ -1,10 +1,11 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import TraceGraph from "./TraceGraph.jsx";
 import CopyAddress from "./CopyAddress.jsx";
 import { NetworkIcon, ChevronDownIcon, ChevronUpIcon } from "./Icons.jsx";
 import { fetchServerState, pushServerState } from "./graph/stateSync.js";
 import { resolveDefaultCase } from "./graph/resolveDefaultCase.js";
 import { contentSignature } from "./graph/snapshotSignature.js";
+import { visEdgeKey, computePruneSet } from "./graph/visibility.js"; // NEW: VisibilityWorkspace
 // NEW: ActiveCase — Save to Case defaults its target to the active case.
 import { useActiveCase } from "../ActiveCaseContext.jsx";
 
@@ -131,6 +132,79 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
   const [error, setError] = useState(null);
 
   const [edges, setEdges] = useState([]);
+
+  // NEW: VisibilityWorkspace — analyst-hidden nodes/edges. Pure view state:
+  // the edges array itself is never filtered or mutated.
+  const [hiddenNodes, setHiddenNodes] = useState(() => new Set());
+  const [hiddenEdges, setHiddenEdges] = useState(() => new Set());
+
+  // Every consumer (graph, edge list, node list) needs the SAME stable edge
+  // identity; computing _visKey once here avoids index drift between the raw
+  // edges array and TraceGraph's cluster-collapsed copy.
+  const keyedEdges = useMemo(
+    () => edges.map((e, i) => (e._visKey ? e : { ...e, _visKey: visEdgeKey(e, i) })),
+    [edges]
+  );
+
+  // Evaluated at call time (event handlers), so it is safe regardless of where
+  // graphSeed/address are declared in the component body.
+  const seedLower = () => (graphSeed || address.trim() || "").toLowerCase();
+
+  function toggleNodeHidden(addr) {
+    const a = (addr || "").toLowerCase();
+    if (!a || a === seedLower()) return; // primary seed is immune
+    setHiddenNodes((prev) => {
+      const next = new Set(prev);
+      if (next.has(a)) next.delete(a); else next.add(a);
+      return next;
+    });
+  }
+
+  function toggleEdgeHidden(key) {
+    if (!key) return;
+    setHiddenEdges((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  }
+
+  function hideEdgeKeys(keys) {
+    if (!keys?.length) return;
+    setHiddenEdges((prev) => {
+      const next = new Set(prev);
+      keys.forEach((k) => next.add(k));
+      return next;
+    });
+  }
+
+  function pruneBranch(addr) {
+    const { nodes, edges: cut } = computePruneSet(
+      keyedEdges, addr, seedLower(), hiddenNodes, hiddenEdges
+    );
+    if (!nodes.size && !cut.size) return;
+    setHiddenNodes((prev) => new Set([...prev, ...nodes]));
+    setHiddenEdges((prev) => new Set([...prev, ...cut]));
+  }
+
+  function restoreAllHidden() {
+    setHiddenNodes(new Set());
+    setHiddenEdges(new Set());
+  }
+
+  // NEW: VisibilityWorkspace — persist hidden sets into the existing last_trace
+  // autosave (localStorage + server write-through) without touching its many
+  // write sites: patch the current record whenever the sets change.
+  useEffect(() => {
+    try {
+      const prev = JSON.parse(localStorage.getItem("blockchain_last_trace") || "null");
+      if (!prev) return;
+      prev.hiddenNodes = [...hiddenNodes];
+      prev.hiddenEdges = [...hiddenEdges];
+      persistLastTrace(prev);
+    } catch {}
+  }, [hiddenNodes, hiddenEdges]);
+
   const [traceNodes, setTraceNodes] = useState([]);
   // ENHANCEMENT (segment filter): each completed trace run becomes a segment.
   // "dir" is "forward" | "backward" | "both" — describes what was run.
@@ -221,6 +295,8 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
     setMinUsd(state.minUsd ?? ""); // NEW: Feature3(USD trace)
     setChain(state.chain);
     setEdges(state.edges || []);
+    setHiddenNodes(new Set(state.hiddenNodes || []));   // NEW: VisibilityWorkspace
+    setHiddenEdges(new Set(state.hiddenEdges || []));
     setTraceNodes(state.nodes || []);
     // ENHANCEMENT (segment filter): rebuild segment buttons from the tagged
     // edges. Old sessions without segmentSeed yield an empty map, which
@@ -301,6 +377,8 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
       setMinUsd(caseSnapshot.minUsd ?? ""); // NEW: Feature3(USD trace)
       setChain(caseSnapshot.chain);
       setEdges(caseSnapshot.edges || []);
+      setHiddenNodes(new Set(caseSnapshot.hiddenNodes || [])); // NEW: VisibilityWorkspace
+      setHiddenEdges(new Set(caseSnapshot.hiddenEdges || []));
       setTraceNodes(caseSnapshot.nodes || []);
       if (caseSnapshot.edges?.length) {
         const segMap = new Map();
@@ -406,6 +484,8 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
       clearLastTrace();
       setRestoredFrom(null);
       setEdges([]);
+      setHiddenNodes(new Set());   // NEW: VisibilityWorkspace — new seed, fresh view
+      setHiddenEdges(new Set());
       setTraceNodes([]);
       // ENHANCEMENT (segment filter): a brand-new trace clears segment history.
       setTraceSegments([]);
@@ -553,6 +633,8 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
       completedAt,
       labels,
       images: imagesRef.current || {},   // NEW: SnapshotImages — freeze the on-canvas evidence images into this snapshot
+      hiddenNodes: [...hiddenNodes],   // NEW: VisibilityWorkspace — curated view is part of the snapshot
+      hiddenEdges: [...hiddenEdges],
     };
     // NEW: SnapshotInPlaceUpdate — signature ignores node layout, so a pure drag
     // yields the same value as the reopened snapshot (-> update in place).
@@ -1337,7 +1419,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
                       </div>
                     )}
                     <TraceGraph
-                      edges={edges}
+                      edges={keyedEdges}
                       nodes={traceNodes}
                       seedAddress={graphSeed || address.trim()}
                       direction={direction}
@@ -1350,6 +1432,12 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
                       onInvestigate={onInvestigate}
                       imagesRestore={imagesRestore}
                       onImagesChange={(imgs) => { imagesRef.current = imgs; }}
+                      hiddenNodes={hiddenNodes}
+                      hiddenEdges={hiddenEdges}
+                      onToggleNodeHidden={toggleNodeHidden}
+                      onPruneBranch={pruneBranch}
+                      onToggleEdgeHidden={toggleEdgeHidden}
+                      onRestoreHidden={restoreAllHidden}
                     />
                   </div>
         )}
@@ -1357,11 +1445,15 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
         {/* Edge table — permanently visible below both toggle states */}
         {edges.length > 0 && (
           <EdgeTable
-            edges={edges}
+            edges={keyedEdges}
             onInvestigate={onInvestigate}
             traceSegments={traceSegments}
             activeSegmentFilter={activeSegmentFilter}
             setActiveSegmentFilter={setActiveSegmentFilter}
+            hiddenEdges={hiddenEdges}
+            onToggleEdge={toggleEdgeHidden}
+            onHideEdges={hideEdgeKeys}
+            onRestoreAll={restoreAllHidden}
           />
         )}
       </div>
