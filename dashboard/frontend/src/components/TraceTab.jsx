@@ -181,6 +181,17 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
     });
   }
 
+  // Un-hide a specific set of edge keys (edge list's scoped RESTORE ALL —
+  // the graph pill's restoreAllHidden remains the global reset).
+  function showEdgeKeys(keys) {
+    if (!keys?.length) return;
+    setHiddenEdges((prev) => {
+      const next = new Set(prev);
+      keys.forEach((k) => next.delete(k));
+      return next;
+    });
+  }
+
   function pruneBranch(addr) {
     const { nodes, edges: cut } = computePruneSet(
       keyedEdges, addr, seedLower(), hiddenNodes, hiddenEdges
@@ -210,7 +221,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
       prev.hiddenEdges = [...hiddenEdges];
       persistLastTrace(prev);
     } catch {}
-  }, [hiddenNodes, hiddenEdges]);
+    // `edges` is a dep because handleDone rewrites blockchain_last_trace
+    // WITHOUT the hidden keys after every trace/merge completes — this
+    // re-patch puts them back (the sets themselves didn't change then).
+  }, [hiddenNodes, hiddenEdges, edges]);
 
   const [traceNodes, setTraceNodes] = useState([]);
   // ENHANCEMENT (segment filter): each completed trace run becomes a segment.
@@ -1462,7 +1476,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
               hiddenEdges={hiddenEdges}
               onToggleEdge={toggleEdgeHidden}
               onHideEdges={hideEdgeKeys}
-              onRestoreAll={restoreAllHidden}
+              onShowEdges={showEdgeKeys}
             />
             <NodeListPanel
               edges={keyedEdges}
@@ -1737,7 +1751,7 @@ function segmentLabel(seg) {
 function EdgeTable({ edges, onInvestigate, traceSegments = [], activeSegmentFilter = null,
                      setActiveSegmentFilter = () => {},
                      hiddenEdges = new Set(), onToggleEdge = () => {},
-                     onHideEdges = () => {}, onRestoreAll = () => {} }) {
+                     onHideEdges = () => {}, onShowEdges = () => {} }) {
   const [sortKey, setSortKey] = useState("weight");
   const [sortDir, setSortDir] = useState(-1);
   // NEW: VisibilityWorkspace — bulk visibility ops (act on the current segment-filtered view)
@@ -1805,7 +1819,10 @@ function EdgeTable({ edges, onInvestigate, traceSegments = [], activeSegmentFilt
           fontFamily: "var(--font-mono)", fontSize: "0.60rem",
           letterSpacing: "0.12em", color: "var(--text-secondary)",
         }}>
-          EDGE LIST — {sorted.length}{activeSegmentFilter ? ` OF ${edges.length}` : ""} HOPS{hiddenEdges.size > 0 ? ` · ${[...hiddenEdges].length} HIDDEN` : ""}
+          EDGE LIST — {sorted.length}{activeSegmentFilter ? ` OF ${edges.length}` : ""} HOPS{(() => {
+            const n = segmentFiltered.filter((e) => hiddenEdges.has(e._visKey)).length;
+            return n > 0 ? ` · ${n} HIDDEN` : "";
+          })()}
         </span>
 
         {/* NEW: VisibilityWorkspace — bulk visibility ops (act on the current segment-filtered view) */}
@@ -1826,7 +1843,9 @@ function EdgeTable({ edges, onInvestigate, traceSegments = [], activeSegmentFilt
           <button onClick={() => {
             segmentFiltered.forEach(e => onToggleEdge(e._visKey));
           }} style={bulkBtnStyle}>INVERT</button>
-          <button onClick={onRestoreAll} style={bulkBtnStyle}>RESTORE ALL</button>
+          <button onClick={() => {
+            onShowEdges(segmentFiltered.map(e => e._visKey));
+          }} style={bulkBtnStyle} title="Restore all transactions in the current view (node hides and other segments unaffected)">RESTORE ALL</button>
         </div>
 
         {traceSegments.length > 1 && (

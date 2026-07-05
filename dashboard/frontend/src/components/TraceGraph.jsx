@@ -482,6 +482,8 @@ export default function TraceGraph({
   const [pathSourceId, setPathSourceId] = useState(null);
   const [pathTargetId, setPathTargetId] = useState(null);
   const pathApplierRef = useRef(null);
+  // NEW: VisibilityWorkspace — node-list hover ring applier (re-run after rebuilds)
+  const hoverApplierRef = useRef(null);
   // Category filter toggles persist across sessions (analyst preference)
   const [hiddenCategories, setHiddenCategories] = useState(() => {
     try { return new Set(JSON.parse(localStorage.getItem("trace_hidden_categories") || "[]")); }
@@ -1618,6 +1620,8 @@ export default function TraceGraph({
     if (timelineApplierRef.current) timelineApplierRef.current();
     // NEW: PathHighlighting — re-apply any active path highlight after rebuild
     if (pathApplierRef.current) pathApplierRef.current();
+    // NEW: VisibilityWorkspace — restore the node-list hover ring after rebuild
+    if (hoverApplierRef.current) hoverApplierRef.current();
     applyVisibility();
 
     return () => {
@@ -2051,7 +2055,9 @@ export default function TraceGraph({
   // Un-hover restores the exact risk-border stroke/stroke-width (see the
   // NodeInvestigationPanel risk-border block in buildGraph) rather than a
   // hardcoded null, so the border doesn't flash away on mouseleave.
-  useEffect(() => {
+  // Stored in a ref so buildGraph can re-apply it after a rebuild resets
+  // D3 attrs mid-hover (same pattern as highlight/timeline/path appliers).
+  hoverApplierRef.current = () => {
     const s = selRef.current;
     if (!s) return;
     s.node
@@ -2061,7 +2067,8 @@ export default function TraceGraph({
       .attr("stroke", (d) => (
         (d.id || "").toLowerCase() === hoverHighlightAddr ? "#F59E0B" : riskBorderColor(s.nodeTypeMap.get(d.id))
       ));
-  }, [hoverHighlightAddr]);
+  };
+  useEffect(() => { hoverApplierRef.current(); }, [hoverHighlightAddr]);
 
   // D7: mode change handler — clears cached watchlist on reset.
   const handleHighlight = (mode) => {

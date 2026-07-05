@@ -112,3 +112,21 @@ describe("resolveVisibility — backward traces", () => {
     assert.equal(r.orphanedNodeIds.size, 0);
   });
 });
+
+describe("visEdgeKey — duplicate tx_hash rows", () => {
+  test("two rows sharing one tx_hash share a key: hiding one hides both (documented coupling)", () => {
+    // A swap tx can emit a native-ETH leg and a token leg with the same hash.
+    // They intentionally share identity — toggling either toggles the pair.
+    const edges = [
+      { from: "A", to: "B", weight: 1, tx_hash: "0xSAME", token: "ETH" },
+      { from: "A", to: "B", weight: 2, tx_hash: "0xSAME", token: "USDC" },
+      { from: "A", to: "C", weight: 3, tx_hash: "0xOTHER" },
+    ];
+    assert.equal(visEdgeKey(edges[0], 0), visEdgeKey(edges[1], 1));
+    const r = resolveVisibility(edges, new Set(), new Set(["0xSAME"]), "A");
+    assert.equal(r.visibleEdgeKeys.size, 1);          // both 0xSAME legs hidden
+    assert.ok(r.visibleEdgeKeys.has("0xOTHER"));
+    assert.ok(r.orphanedNodeIds.has("b"));            // B lost both legs
+    assert.ok(r.visibleNodeIds.has("c"));
+  });
+});
