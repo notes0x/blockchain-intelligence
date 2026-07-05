@@ -1717,9 +1717,14 @@ function segmentLabel(seg) {
   return `${short} (${dirLabel}, ${seg.edgeCount})`;
 }
 
-function EdgeTable({ edges, onInvestigate, traceSegments = [], activeSegmentFilter = null, setActiveSegmentFilter = () => {} }) {
+function EdgeTable({ edges, onInvestigate, traceSegments = [], activeSegmentFilter = null,
+                     setActiveSegmentFilter = () => {},
+                     hiddenEdges = new Set(), onToggleEdge = () => {},
+                     onHideEdges = () => {}, onRestoreAll = () => {} }) {
   const [sortKey, setSortKey] = useState("weight");
   const [sortDir, setSortDir] = useState(-1);
+  // NEW: VisibilityWorkspace — bulk visibility ops (act on the current segment-filtered view)
+  const [bulkEth, setBulkEth] = useState("");
 
   // ENHANCEMENT (segment filter): isolate a single trace run's edges when active.
   const segmentFiltered = activeSegmentFilter
@@ -1751,6 +1756,14 @@ function EdgeTable({ edges, onInvestigate, traceSegments = [], activeSegmentFilt
     borderBottom:  "1px solid var(--border-normal)",
   };
 
+  // NEW: VisibilityWorkspace — bulk visibility op button style
+  const bulkBtnStyle = {
+    padding: "3px 8px", borderRadius: 2, cursor: "pointer",
+    fontFamily: "var(--font-mono)", fontSize: "0.55rem", letterSpacing: "0.05em",
+    background: "transparent", border: "1px solid var(--border-normal)",
+    color: "var(--text-secondary)",
+  };
+
   const Th = ({ col, label }) => (
     <th onClick={() => toggleSort(col)} style={thStyle}>
       {label}
@@ -1775,8 +1788,29 @@ function EdgeTable({ edges, onInvestigate, traceSegments = [], activeSegmentFilt
           fontFamily: "var(--font-mono)", fontSize: "0.60rem",
           letterSpacing: "0.12em", color: "var(--text-secondary)",
         }}>
-          EDGE LIST — {sorted.length}{activeSegmentFilter ? ` OF ${edges.length}` : ""} HOPS
+          EDGE LIST — {sorted.length}{activeSegmentFilter ? ` OF ${edges.length}` : ""} HOPS{hiddenEdges.size > 0 ? ` · ${[...hiddenEdges].length} HIDDEN` : ""}
         </span>
+
+        {/* NEW: VisibilityWorkspace — bulk visibility ops (act on the current segment-filtered view) */}
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <input
+            value={bulkEth}
+            onChange={(e) => setBulkEth(e.target.value)}
+            placeholder="ETH"
+            style={{ width: 52, padding: "2px 6px", fontFamily: "var(--font-mono)", fontSize: "0.55rem",
+                     background: "transparent", border: "1px solid var(--border-normal)",
+                     borderRadius: 2, color: "var(--text-primary)" }}
+          />
+          <button onClick={() => {
+            const t = parseFloat(bulkEth);
+            if (!Number.isFinite(t)) return;
+            onHideEdges(segmentFiltered.filter(e => (parseFloat(e.weight) || 0) < t).map(e => e._visKey));
+          }} style={bulkBtnStyle}>HIDE &lt; ETH</button>
+          <button onClick={() => {
+            segmentFiltered.forEach(e => onToggleEdge(e._visKey));
+          }} style={bulkBtnStyle}>INVERT</button>
+          <button onClick={onRestoreAll} style={bulkBtnStyle}>RESTORE ALL</button>
+        </div>
 
         {traceSegments.length > 1 && (
           <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
@@ -1823,19 +1857,32 @@ function EdgeTable({ edges, onInvestigate, traceSegments = [], activeSegmentFilt
         <table style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead>
             <tr>
+              <th style={{ ...thStyle, cursor: "default", width: 34 }} title="Visibility" />
               <Th col="from" label="FROM" />
               <Th col="to"   label="TO"   />
               <Th col="weight" label="ETH" />
             </tr>
           </thead>
           <tbody>
-            {sorted.map((edge, i) => (
+            {sorted.map((edge, i) => {
+              const hidden = hiddenEdges.has(edge._visKey);
+              return (
               <tr
                 key={i}
-                style={{ borderBottom: "1px solid var(--border-dim)" }}
+                style={{ borderBottom: "1px solid var(--border-dim)", opacity: hidden ? 0.35 : 1 }}
                 onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(232,152,32,0.03)"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = ""; }}
               >
+                <td style={{ padding: "7px 6px 7px 10px", width: 34 }}>
+                  <button
+                    onClick={() => onToggleEdge(edge._visKey)}
+                    title={hidden ? "Show this transaction in the graph" : "Hide this transaction from the graph"}
+                    style={{ background: "none", border: "none", cursor: "pointer", fontSize: "0.7rem",
+                             color: hidden ? "var(--text-secondary)" : "var(--accent-cyan)", padding: 0 }}
+                  >
+                    {hidden ? "◌" : "◉"}
+                  </button>
+                </td>
                 <td style={{ padding: "7px 10px" }}>
                   <CopyAddress address={edge.from}>
                     <button
@@ -1884,7 +1931,8 @@ function EdgeTable({ edges, onInvestigate, traceSegments = [], activeSegmentFilt
                   {parseFloat(edge.weight).toFixed(5)}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
