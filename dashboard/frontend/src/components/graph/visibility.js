@@ -3,7 +3,9 @@
 // No React, no D3. Rules (see spec 2026-07-05):
 //   1. The primary seed is never hidden, regardless of input sets.
 //   2. An edge is visible iff its key is not hidden AND neither endpoint is hidden.
-//   3. A non-seed node with zero visible incident edges is auto-hidden (orphan).
+//   3. A non-seed node not connected to the seed through visible edges
+//      (UNDIRECTED) is auto-hidden (orphan) — covers both zero-visible-edge
+//      leaves and whole components cut off by hiding a bridge edge.
 // All ids/keys are lowercase strings. The edges array is never mutated.
 
 const lc = (s) => (s || "").toLowerCase();
@@ -38,17 +40,18 @@ export function resolveVisibility(edges, hiddenNodes, hiddenEdges, seed) {
     nodesWithVisibleEdge.add(to);
   });
 
-  // BFS to find nodes reachable from seed through visible edges only.
-  const adj = new Map(); // id -> Set(id)
+  // Rule 3: visible = undirected-reachable from the seed over visible edges.
+  // Directed reachability would wrongly hide backward-trace nodes (X -> seed).
+  const adj = new Map(); // id -> Set(id), undirected
+  const link = (a, b) => {
+    if (!adj.has(a)) adj.set(a, new Set());
+    adj.get(a).add(b);
+  };
   (edges || []).forEach((e, i) => {
-    const key = visEdgeKey(e, i);
-    if (!visibleEdgeKeys.has(key)) return;
+    if (!visibleEdgeKeys.has(visEdgeKey(e, i))) return;
     const from = lc(e.from), to = lc(e.to);
-    if (!adj.has(from)) adj.set(from, new Set());
-    if (!adj.has(to)) adj.set(to, new Set());
-    adj.get(from).add(to);
+    link(from, to); link(to, from);
   });
-
   const reachable = new Set([seedL]);
   const queue = [seedL];
   while (queue.length) {
@@ -63,11 +66,8 @@ export function resolveVisibility(edges, hiddenNodes, hiddenEdges, seed) {
   allNodeIds.forEach((id) => {
     if (id === seedL) return;
     if (isNodeHidden(id)) return;               // explicitly hidden, not an orphan
-    if (reachable.has(id)) {
-      visibleNodeIds.add(id);
-    } else if (!nodesWithVisibleEdge.has(id)) {
-      orphanedNodeIds.add(id);                 // rule 3: not reachable AND no visible edges
-    }
+    if (reachable.has(id)) visibleNodeIds.add(id);
+    else orphanedNodeIds.add(id);               // rule 3
   });
 
   return { visibleNodeIds, visibleEdgeKeys, orphanedNodeIds };

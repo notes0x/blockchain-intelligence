@@ -34,7 +34,7 @@
 - Consumes: nothing (pure).
 - Produces (used by Tasks 2–5):
   - `visEdgeKey(edge, index) -> string` — `edge._visKey` if present, else `tx_hash`, else `` `${from}|${to}|${index}` `` (addresses lowercased).
-  - `resolveVisibility(edges, hiddenNodes, hiddenEdges, seed) -> { visibleNodeIds: Set, visibleEdgeKeys: Set, orphanedNodeIds: Set }`
+  - `resolveVisibility(edges, hiddenNodes, hiddenEdges, seed) -> { visibleNodeIds: Set, visibleEdgeKeys: Set, orphanedNodeIds: Set }` — node visibility is UNDIRECTED reachability from the seed over visible edges (as implemented; supersedes the incident-edge draft below)
   - `computePruneSet(edges, rootNode, seed, hiddenNodes, hiddenEdges) -> { nodes: Set, edges: Set }`
   - All Sets contain lowercase strings.
 

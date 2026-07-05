@@ -100,3 +100,15 @@ describe("computePruneSet", () => {
     assert.deepEqual([...p.edges].sort(), ["h1"]);
   });
 });
+
+describe("resolveVisibility — backward traces", () => {
+  test("a node whose only edge points INTO the seed is visible (regression)", () => {
+    // Backward trace: X funded the seed A. Visibility is incident-edge based,
+    // not directed-reachability based — X must stay visible.
+    const edges = [{ from: "X", to: "A", weight: 1, tx_hash: "b1" }];
+    const r = resolveVisibility(edges, new Set(), new Set(), "A");
+    assert.ok(r.visibleNodeIds.has("x"));
+    assert.ok(r.visibleEdgeKeys.has("b1"));
+    assert.equal(r.orphanedNodeIds.size, 0);
+  });
+});

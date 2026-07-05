@@ -79,8 +79,12 @@ order:
    nodes and fully hideable/prunable.
 2. An edge is visible iff its key is not in `hiddenEdges` **and** neither
    endpoint is in `hiddenNodes`.
-3. A non-seed node with zero visible incident edges is auto-hidden (no
-   orphans), even if it was never explicitly hidden.
+3. A non-seed node not connected to the seed through visible edges
+   (undirected reachability) is auto-hidden, even if never explicitly
+   hidden — this covers both zero-edge leaves and whole components cut off
+   by hiding a bridge edge. Undirected (not directed) reachability is
+   load-bearing: backward-trace nodes point INTO the seed and must stay
+   visible.
 
 **Pruning:** `computePruneSet(edges, rootNode, seed, hiddenNodes, hiddenEdges)`
 → `{ nodes: Set, edges: Set }`:
