@@ -195,7 +195,11 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
   // NEW: VisibilityWorkspace — persist hidden sets into the existing last_trace
   // autosave (localStorage + server write-through) without touching its many
   // write sites: patch the current record whenever the sets change.
+  // Skip the mount run: it fires with empty sets BEFORE the session-restore
+  // effect reads the record, and would wipe the saved hidden state.
+  const hiddenPersistReady = useRef(false);
   useEffect(() => {
+    if (!hiddenPersistReady.current) { hiddenPersistReady.current = true; return; }
     try {
       const prev = JSON.parse(localStorage.getItem("blockchain_last_trace") || "null");
       if (!prev) return;
