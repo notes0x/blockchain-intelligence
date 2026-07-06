@@ -244,21 +244,36 @@ export default function HomeTab({
             ))}
           </div>
 
-          {/* Action directory */}
+          {/* Action directory — square-ish tiles so each capability's full
+              description is readable, not a one-line ellipsis. */}
           <div style={{
-            display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))",
-            gap: "6px", marginTop: "4px",
+            display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))",
+            gap: "8px", marginTop: "4px",
           }}>
             {ACTION_DIRECTORY.map(({ tab, Icon, label, desc }) => (
-              <RowButton key={tab} onClick={() => onNavigate?.(tab)}>
-                <span style={{ color: "var(--accent-amber)", flexShrink: 0 }}><Icon size={13} /></span>
-                <span style={{ ...M, fontSize: "0.68rem", color: "var(--text-primary)", fontWeight: 600, flexShrink: 0, width: "86px" }}>
-                  {label}
+              <button
+                key={tab}
+                onClick={() => onNavigate?.(tab)}
+                style={{
+                  display: "flex", flexDirection: "column", alignItems: "flex-start",
+                  gap: "8px", textAlign: "left", padding: "13px 14px", minHeight: "92px",
+                  background: "var(--bg-elevated)", border: "1px solid var(--border-dim)",
+                  borderRadius: "2px", cursor: "pointer", transition: "border-color 0.12s",
+                  minWidth: 0,
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--border-bright)"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--border-dim)"; }}
+              >
+                <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <span style={{ color: "var(--accent-amber)", flexShrink: 0, display: "flex" }}><Icon size={15} /></span>
+                  <span style={{ ...M, fontSize: "0.72rem", fontWeight: 700, letterSpacing: "0.05em", color: "var(--text-primary)" }}>
+                    {label}
+                  </span>
                 </span>
-                <span style={{ fontFamily: "var(--font-ui)", fontSize: "0.68rem", color: "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                <span style={{ fontFamily: "var(--font-ui)", fontSize: "0.7rem", lineHeight: 1.45, color: "var(--text-secondary)" }}>
                   {desc}
                 </span>
-              </RowButton>
+              </button>
             ))}
           </div>
         </div>
