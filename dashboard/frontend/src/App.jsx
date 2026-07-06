@@ -11,9 +11,13 @@ import CompareTab     from "./components/CompareTab.jsx";
 import LabelModal     from "./components/LabelModal.jsx";
 // NEW: ActiveCase — header indicator + context hook
 import ActiveCaseIndicator from "./components/ActiveCaseIndicator.jsx";
-import { TerminalIcon, MonitorIcon, ChecklistIcon, SignalIcon, SearchIcon, NetworkIcon, FolderIcon, CompareIcon } from "./components/Icons.jsx";
+// NEW: HomeDispatcher — landing screen + recent-activity ledger
+import HomeTab from "./components/HomeTab.jsx";
+import { recordActivity } from "./components/home/recentActivity.js";
+import { HomeIcon, TerminalIcon, MonitorIcon, ChecklistIcon, SignalIcon, SearchIcon, NetworkIcon, FolderIcon, CompareIcon } from "./components/Icons.jsx";
 
 const TABS = [
+  { id: "home",        label: "Home",        Icon: HomeIcon },
   { id: "control",     label: "Control",     Icon: TerminalIcon },
   { id: "monitor",     label: "Monitor",     Icon: MonitorIcon },
   { id: "triage",      label: "Triage",      Icon: ChecklistIcon },
@@ -30,7 +34,8 @@ const TABS = [
 function parseHash() {
   const raw = window.location.hash.replace("#", "");
   const [tabPart, param] = raw.split("/");
-  const tab = TABS.find((t) => t.id === tabPart)?.id ?? "control";
+  // NEW: HomeDispatcher — the app lands on Home, not Control.
+  const tab = TABS.find((t) => t.id === tabPart)?.id ?? "home";
   return { tab, param: param || null };
 }
 
@@ -136,6 +141,19 @@ export default function App() {
     setPrefilledTab(tab);
     setPrefilledAutoTrace(autoTraceDirection);
     setActiveTab(tab);
+  }, []);
+
+  // NEW: HomeDispatcher — record job launches into the Resume lane's ledger.
+  // Both tabs call onJobStart(null) first to clear, then with the payload —
+  // only the payload call is worth recording.
+  const handleInvestigateJobStart = useCallback((j) => {
+    setInvestigateJob(j);
+    if (j?.address) recordActivity({ type: "investigate", address: j.address, chain: j.chain });
+  }, []);
+
+  const handleTraceJobStart = useCallback((j) => {
+    setTraceJob(j);
+    if (j?.address) recordActivity({ type: "trace", address: j.address, chain: j.chain, direction: j.direction });
   }, []);
 
   const consumePrefill = useCallback(() => {
@@ -391,6 +409,22 @@ export default function App() {
 
         {/* Main content */}
         <main style={{ flex: 1, overflow: "hidden" }}>
+          {/* NEW: HomeDispatcher — landing screen; all data props reuse the
+              polls this component already runs for the header. */}
+          {activeTab === "home" && (
+            <HomeTab
+              status={status}
+              pendingCount={pendingCount}
+              tickerSignals={tickerSignals}
+              onQuickAction={navigateTo}
+              onLabelAddress={(address) => setLabelModalAddress(address)}
+              onNavigateToSignals={(address) => {
+                setActiveTab("signals");
+                setSignalAddressFilter(address || "");
+              }}
+              onNavigate={setActiveTab}
+            />
+          )}
           {activeTab === "control" && <ControlTab />}
           {activeTab === "monitor" && (
             <MonitorTab
@@ -420,7 +454,7 @@ export default function App() {
           {activeTab === "investigate" && (
             <InvestigateTab
               job={investigateJob}
-              onJobStart={setInvestigateJob}
+              onJobStart={handleInvestigateJobStart}
               prefillAddress={prefilledTab === "investigate" ? prefilledAddress : ""}
               onConsumed={consumePrefill}
               onTrace={(addr, dir) => navigateTo("trace", addr, dir)}
@@ -432,7 +466,7 @@ export default function App() {
           {activeTab === "trace" && (
             <TraceTab
               job={traceJob}
-              onJobStart={setTraceJob}
+              onJobStart={handleTraceJobStart}
               prefillAddress={prefilledTab === "trace" ? prefilledAddress : ""}
               autoTraceDirection={prefilledTab === "trace" ? prefilledAutoTrace : null}
               onConsumed={consumePrefill}

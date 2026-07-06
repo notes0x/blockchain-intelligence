@@ -269,3 +269,14 @@ export function CompareIcon({ size = 12 }) {
     </svg>
   );
 }
+
+// NEW: HomeDispatcher — simple house glyph for the Home landing tab.
+export function HomeIcon({ size = 12 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <path d="M1.5 6L6 1.5 10.5 6" strokeLinejoin="round" />
+      <path d="M2.75 5.5V10.5h6.5V5.5" strokeLinejoin="round" />
+      <path d="M4.75 10.5V7.5h2.5v3" strokeLinejoin="round" />
+    </svg>
+  );
+}
