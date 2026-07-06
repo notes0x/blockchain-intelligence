@@ -15,15 +15,17 @@ export function loadRecentActivity() {
   }
 }
 
-// entry: { type: "trace"|"investigate"|"compare", address, chain?, direction?, timestamp }
-// Pure list update, exported separately so it can be unit-tested without a DOM.
+// entry: { type: "trace"|"investigate"|"compare", address?, display?, chain?, direction?, timestamp }
+// `display` is a pre-formatted label for entries without a single address
+// (compare pairs). Pure list update, exported separately so it can be
+// unit-tested without a DOM.
+const entryKey = (e) => `${e.type}|${e.address || ""}|${e.display || ""}`;
+
 export function appendActivity(list, entry) {
   if (!entry || !entry.type) return list;
-  // A re-run of the same tool+address replaces its older entry rather than
+  // A re-run of the same tool+target replaces its older entry rather than
   // stacking duplicates at the top of the Resume lane.
-  const dedup = list.filter(
-    (e) => !(e.type === entry.type && (e.address || "") === (entry.address || ""))
-  );
+  const dedup = list.filter((e) => entryKey(e) !== entryKey(entry));
   return [entry, ...dedup].slice(0, MAX_ENTRIES);
 }
 

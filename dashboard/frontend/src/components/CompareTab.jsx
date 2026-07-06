@@ -5,6 +5,11 @@ import { compareIntel } from "./graph/intelCompare.js";
 import { fetchInvestigationSummary } from "./graph/investigateResult.js";
 import { nodeIntelHasData } from "./graph/compareHasData.js";
 import { nextPollAction, hasTimedOut, planRestoredSide } from "./graph/compareInvestigate.js";
+// NEW: PhasePanes — phase-aware collapsible workspace (setup/results)
+import CollapsiblePane from "./panes/CollapsiblePane.jsx";
+import usePhasePanes from "./panes/usePhasePanes.js";
+// NEW: HomeDispatcher — compares appear in Home's Resume lane
+import { recordActivity } from "./home/recentActivity.js";
 
 /**
  * CompareTab — "show two addresses' intelligence side by side, with
@@ -53,6 +58,14 @@ const M = { fontFamily: "var(--font-mono)" };
 
 const COMPARE_STORAGE_KEY = "compare_working_state";
 const POLL_INTERVAL_MS = 3000;
+
+// NEW: PhasePanes — Compare has no meaningful running phase (side jobs show
+// their own in-place progress); once panels are showing, the inputs collapse
+// to a strip. Manual toggles persist per phase.
+const COMPARE_PANE_DEFAULTS = {
+  setup:   { form: true },
+  results: { form: false },
+};
 
 function loadPersisted() {
   try { return JSON.parse(localStorage.getItem(COMPARE_STORAGE_KEY) || "null"); } catch { return null; }
@@ -468,6 +481,11 @@ export default function CompareTab({ onInvestigate }) {
     setLoading(true);
     setError(null);
     setComparing(true);
+    // NEW: HomeDispatcher — surface this compare in Home's Resume lane.
+    recordActivity({
+      type: "compare",
+      display: `${abbrevAddr(a)} vs ${abbrevAddr(b)}`,
+    });
     try {
       await Promise.all([sideA.restore(a), sideB.restore(b)]);
     } catch {
@@ -512,21 +530,33 @@ export default function CompareTab({ onInvestigate }) {
     return <EmptyIntelSide address={side.data.address} onInvestigate={(addr) => side.start(addr)} />;
   }
 
+  // NEW: PhasePanes — inputs collapse to a strip once panels are showing;
+  // the pane header carries the tab title, so no separate title row.
+  const phase = comparing ? "results" : "setup";
+  const { panes, toggle: togglePane } = usePhasePanes("compare", phase, COMPARE_PANE_DEFAULTS);
+  const formSummary = (addrAInput || addrBInput)
+    ? `${abbrevAddr(addrAInput.trim()) || "—"} vs ${abbrevAddr(addrBInput.trim()) || "—"}`
+    : null;
+
   return (
     <div style={{ height: "100%", overflowY: "auto", padding: "20px 24px" }}>
-      <div style={{ ...M, fontSize: "0.60rem", color: "var(--text-secondary)", letterSpacing: "0.12em", marginBottom: "14px" }}>
-        COMPARE TWO ADDRESSES
-      </div>
-
-      <div style={{ display: "flex", gap: "12px", alignItems: "flex-end", flexWrap: "wrap", marginBottom: "10px" }}>
-        <AddressField label="ADDRESS A" value={addrAInput} onChange={setAddrAInput} onSubmit={runCompare} error={!!error} />
-        <AddressField label="ADDRESS B" value={addrBInput} onChange={setAddrBInput} onSubmit={runCompare} error={!!error} />
-        <button onClick={runCompare} disabled={loading}
-          style={{ ...amberBtn, fontSize: "0.65rem", letterSpacing: "0.08em", fontWeight: 700,
-            padding: "8px 18px", opacity: loading ? 0.6 : 1, flexShrink: 0 }}>
-          {loading ? "COMPARING…" : "COMPARE"}
-        </button>
-      </div>
+      <CollapsiblePane
+        title="COMPARE TWO ADDRESSES"
+        summary={formSummary}
+        open={panes.form}
+        onToggle={() => togglePane("form")}
+        style={{ marginBottom: "10px" }}
+      >
+        <div style={{ display: "flex", gap: "12px", alignItems: "flex-end", flexWrap: "wrap" }}>
+          <AddressField label="ADDRESS A" value={addrAInput} onChange={setAddrAInput} onSubmit={runCompare} error={!!error} />
+          <AddressField label="ADDRESS B" value={addrBInput} onChange={setAddrBInput} onSubmit={runCompare} error={!!error} />
+          <button onClick={runCompare} disabled={loading}
+            style={{ ...amberBtn, fontSize: "0.65rem", letterSpacing: "0.08em", fontWeight: 700,
+              padding: "8px 18px", opacity: loading ? 0.6 : 1, flexShrink: 0 }}>
+            {loading ? "COMPARING…" : "COMPARE"}
+          </button>
+        </div>
+      </CollapsiblePane>
 
       {error && (
         <div style={{ ...M, fontSize: "0.65rem", color: "var(--accent-red, #e53935)",

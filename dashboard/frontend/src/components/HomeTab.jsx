@@ -375,7 +375,7 @@ export default function HomeTab({
                       {activityLabel[a.type] || a.type?.toUpperCase()}
                     </span>
                     <span style={{ ...M, fontSize: "0.66rem", color: "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
-                      {a.address ? `${a.address.slice(0, 10)}…${a.address.slice(-6)}` : "—"}
+                      {a.display ?? (a.address ? `${a.address.slice(0, 10)}…${a.address.slice(-6)}` : "—")}
                       {a.direction ? `  ·  ${a.direction}` : ""}
                     </span>
                     <span style={{ ...M, fontSize: "0.60rem", color: "var(--text-dim)", flexShrink: 0 }}>
