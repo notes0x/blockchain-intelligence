@@ -40,11 +40,15 @@ export default function TimelinePanel({ timelineData, onTimeChange, onClose }) {
   // Derived (guarded — timelineData may be null)
   const minTime    = timelineData?.minTime    ?? 0;
   const maxTime    = timelineData?.maxTime    ?? 0;
-  const totalRange = timelineData?.totalRange ?? 0;
-  // NEW: TimelineEntrance — position 0 sits 1ms BEFORE the first event, so
-  // the story opens on the seed alone and the very first transfer also gets
-  // its entrance animation when playback starts.
-  const currentMs  = minTime + position * totalRange - (position === 0 ? 1 : 0);
+  // NEW: TimelineReplay — the scrubber runs over the VIRTUAL range: a short
+  // intro before the first event (blank stage → seed entrance), the on-chain
+  // act, then an annotation act after maxTime when the analyst has placed
+  // labels/images. Position 0 sits 1ms before the seed's entrance, so the
+  // canvas starts completely blank and PLAY opens on the seed.
+  const virtualMin = timelineData?.virtualMin ?? minTime;
+  const virtualMax = timelineData?.virtualMax ?? maxTime;
+  const hasAnnAct  = (timelineData?.annSpanMs ?? 0) > 0;
+  const currentMs  = virtualMin + position * (virtualMax - virtualMin) - (position === 0 ? 1 : 0);
 
   // Start/stop play loop — full traverse at 1× takes 30s (300 ticks @ 10/s)
   useEffect(() => {
@@ -129,7 +133,7 @@ export default function TimelinePanel({ timelineData, onTimeChange, onClose }) {
         <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.55rem",
                        color: "var(--text-secondary)", whiteSpace: "nowrap", minWidth: 72,
                        textAlign: "right" }}>
-          {formatTimelineTime(maxTime)}
+          {formatTimelineTime(maxTime)}{hasAnnAct ? " · +notes" : ""}
         </span>
       </div>
 

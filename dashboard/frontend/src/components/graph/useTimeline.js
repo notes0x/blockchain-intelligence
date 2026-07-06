@@ -23,10 +23,19 @@ export function parseBlockTime(block_time) {
  * Build the timeline data from an edges array.
  * Returns null if no edges have valid timestamps (timeline not applicable).
  *
- * @param {array} edges — the full edges array from graph props
- * @returns {object|null} — { minTime, maxTime, totalRange, timestampedCount }
+ * NEW: TimelineReplay — the scrubber runs over a VIRTUAL range wider than the
+ * on-chain range, structured as a two-act replay:
+ *   [virtualMin … minTime)   intro — blank canvas, then the seed enters
+ *   [minTime … maxTime]      Act 1 — on-chain transfers by block time
+ *   (maxTime … virtualMax]   Act 2 — analyst annotations (labels/images) in
+ *                            the order they were added
+ * Act 2 exists only when annotationCount > 0.
+ *
+ * @param {array}  edges — the full edges array from graph props
+ * @param {number} annotationCount — canvas labels + evidence images on the graph
+ * @returns {object|null}
  */
-export function buildTimelineData(edges) {
+export function buildTimelineData(edges, annotationCount = 0) {
   if (!edges?.length) return null;
 
   const times = edges
@@ -36,13 +45,48 @@ export function buildTimelineData(edges) {
 
   if (times.length < 2) return null; // need at least 2 timestamps to scrub
 
+  const minTime    = times[0];
+  const maxTime    = times[times.length - 1];
+  const totalRange = maxTime - minTime;
+  const introMs    = Math.max(1, Math.round(totalRange * 0.06));
+  const annSpanMs  = annotationCount > 0
+    ? Math.max(1, Math.round(totalRange * Math.min(0.35, 0.10 * annotationCount)))
+    : 0;
+
   return {
-    minTime:          times[0],
-    maxTime:          times[times.length - 1],
-    totalRange:       times[times.length - 1] - times[0],
+    minTime, maxTime, totalRange,
     timestampedCount: times.length,
     totalCount:       edges.length,
+    introMs, annSpanMs,
+    virtualMin: minTime - introMs,   // seed's entrance moment
+    virtualMax: maxTime + annSpanMs,
   };
+}
+
+/**
+ * NEW: TimelineReplay — assign each annotation a virtual timestamp inside
+ * Act 2, ordered by createdAt when present (stamped on creation from now on);
+ * legacy labels fall back to their numeric id order, legacy images to
+ * insertion order (after legacy labels).
+ *
+ * @returns Map — "label:<id>" / "img:<id>" → virtual ms on the scrubber axis
+ */
+export function annotationSchedule(labels, images, timelineData) {
+  const out = new Map();
+  if (!timelineData?.annSpanMs) return out;
+  const entries = [];
+  Object.entries(labels || {}).forEach(([id, l]) => {
+    const seq = parseInt(String(id).replace(/\D+/g, ""), 10);
+    entries.push({ key: `label:${id}`, rank: l?.createdAt ?? 1e12 + (Number.isNaN(seq) ? 0 : seq) });
+  });
+  Object.entries(images || {}).forEach(([id, img], i) => {
+    entries.push({ key: `img:${id}`, rank: img?.createdAt ?? 2e12 + i });
+  });
+  entries.sort((a, b) => a.rank - b.rank);
+  entries.forEach((e, i) => {
+    out.set(e.key, timelineData.maxTime + Math.round(((i + 1) / entries.length) * timelineData.annSpanMs));
+  });
+  return out;
 }
 
 /**
@@ -84,7 +128,10 @@ const FULL_EDGE = 0.72;
 const MAX_ANIMATED = 30;
 const NODE_IN_MS = 280, NODE_SETTLE_MS = 200, EDGE_DRAW_MS = 450;
 
-function visibleNodeSet(edges, atTime, seed) {
+// NEW: TimelineReplay — the seed is visible only from its entrance moment
+// (seedTime = virtualMin); before that the canvas is a blank stage. An
+// undefined seedTime keeps the old always-visible behaviour.
+function visibleNodeSet(edges, atTime, seed, seedTime) {
   const vis = new Set();
   edges.forEach(e => {
     const t = parseBlockTime(e.block_time);
@@ -93,7 +140,9 @@ function visibleNodeSet(edges, atTime, seed) {
       if (e.to)   vis.add((e.to   || "").toLowerCase());
     }
   });
-  if (seed) vis.add((seed || "").toLowerCase());
+  if (seed && (seedTime === undefined || atTime >= seedTime)) {
+    vis.add((seed || "").toLowerCase());
+  }
   return vis;
 }
 
@@ -109,25 +158,28 @@ function restoreDraw(el, d) {
   if (d._tlMarker) el.setAttribute("marker-end", d._tlMarker);
 }
 
-export function applyTimeline(currentTime, sel, edges) {
+export function applyTimeline(currentTime, sel, edges, seedTime) {
   if (!sel?.node || !sel?.link || !currentTime || !edges) return;
 
   const prev = sel._tlPrevTime;
   sel._tlPrevTime = currentTime;
 
-  const visNow  = visibleNodeSet(edges, currentTime, sel.seed);
+  const visNow  = visibleNodeSet(edges, currentTime, sel.seed, seedTime);
   const nodeVis = d => visNow.has((d.id || "").toLowerCase());
   const edgeT   = d => parseBlockTime(d.block_time);
   const edgeVis = d => { const t = edgeT(d); return t === null || t <= currentTime; };
 
   // An edge is "arriving" if its timestamp sits in the (prev, currentTime]
   // window of a forward scrub. Cap how many arrive animated in one tick.
+  // NEW: TimelineReplay — the seed crossing its entrance moment also counts
+  // as an arrival, so the story's opening gets the same pulse.
   const forward = prev !== undefined && currentTime > prev;
   const newEdgeD = d => { const t = edgeT(d); return t !== null && t > prev && t <= currentTime; };
   let newCount = 0;
   if (forward) edges.forEach(e => { const t = parseBlockTime(e.block_time); if (t !== null && t > prev && t <= currentTime) newCount++; });
-  const animate = forward && newCount > 0 && newCount <= MAX_ANIMATED;
-  const visPrev = animate ? visibleNodeSet(edges, prev, sel.seed) : null;
+  const seedArrived = forward && seedTime !== undefined && seedTime > prev && seedTime <= currentTime;
+  const animate = forward && (newCount > 0 || seedArrived) && newCount <= MAX_ANIMATED;
+  const visPrev = animate ? visibleNodeSet(edges, prev, sel.seed, seedTime) : null;
   const newNodeD = d => animate && nodeVis(d) && !visPrev.has((d.id || "").toLowerCase());
 
   // ── Nodes ────────────────────────────────────────────────────────────

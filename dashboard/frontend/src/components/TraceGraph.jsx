@@ -16,7 +16,7 @@ import { useGraphNavigation } from "./graph/useGraphNavigation.js";
 import { riskBorderColor, riskBorderWidth } from "./graph/useVisualSettings.js";
 import { applyHighlight } from "./graph/useHighlightMode.js";
 import TimelinePanel from "./graph/TimelinePanel.jsx";
-import { buildTimelineData, applyTimeline, clearTimeline } from "./graph/useTimeline.js";
+import { buildTimelineData, applyTimeline, clearTimeline, annotationSchedule } from "./graph/useTimeline.js";
 import { fetchServerState, pushServerState } from "./graph/stateSync.js";
 // NEW: EntityClustering — frontend-only node grouping (entity label, fallback
 // category); no L2 DB dependency, works under L2_AVAILABLE=false.
@@ -494,6 +494,10 @@ export default function TraceGraph({
   // NEW: Phase 7 — investigation timeline (temporal graph scrubbing)
   const [timelineActive, setTimelineActive] = useState(false);
   const timelineApplierRef = useRef(null);
+  // NEW: TimelineReplay — the scrubber's current virtual ms, mirrored into
+  // React state so the HTML annotation overlay (labels/images) can follow the
+  // replay. null = timeline inactive → annotations fully visible.
+  const [tlClock, setTlClock] = useState(null);
   // NEW: PathHighlighting — shortest directed route between two chosen nodes.
   const [pathSourceId, setPathSourceId] = useState(null);
   const [pathTargetId, setPathTargetId] = useState(null);
@@ -740,7 +744,7 @@ export default function TraceGraph({
     const x = (screenX - zoomXY.x) / k;
     const y = (screenY - zoomXY.y) / k;
     const newId = `label_${labelIdRef.current++}`;
-    _setLabels((prev) => ({ ...prev, [newId]: { x, y, text: "", isEditing: true } }));
+    _setLabels((prev) => ({ ...prev, [newId]: { x, y, text: "", isEditing: true, createdAt: Date.now() } }));
   }
 
   // NEW: bezierPath — quadratic bezier SVG path between two nodes.
@@ -1983,7 +1987,7 @@ export default function TraceGraph({
   // ── NEW: Phase C — tool-palette actions (drive the live graph via graphApiRef) ──
   const addNoteLabel = () => {
     const newId = `label_${labelIdRef.current++}`;
-    _setLabels(prev => ({ ...prev, [newId]: { x: 400, y: 250, text: "", isEditing: true } }));
+    _setLabels(prev => ({ ...prev, [newId]: { x: 400, y: 250, text: "", isEditing: true, createdAt: Date.now() } }));
   };
 
   const exportPng = () =>
@@ -2083,15 +2087,31 @@ export default function TraceGraph({
   // every render so a new trace adapts the panel automatically (cheap, sync).
   // NEW: EntityClustering — derived from cEdges so the timeline's node
   // visibility set matches whatever is actually rendered (collapsed or not).
-  const timelineData = buildTimelineData(cEdges);
+  // NEW: TimelineReplay — annotations extend the scrubber with an Act-2 span
+  // and appear in the order they were added.
+  const timelineData = buildTimelineData(
+    cEdges,
+    Object.keys(_labels || {}).length + Object.keys(images || {}).length
+  );
+  const annSchedule = annotationSchedule(_labels, images, timelineData);
+  const annVisible = (key) =>
+    !timelineActive || tlClock === null || (annSchedule.get(key) ?? Infinity) <= tlClock;
+  // Shared style for the HTML annotation wrappers (labels/images, both views)
+  const annWrapStyle = (key) => {
+    const vis = annVisible(key);
+    return { pointerEvents: vis ? "auto" : "none", opacity: vis ? 1 : 0, transition: "opacity 0.35s" };
+  };
 
   const handleTimeChange = (ms) => {
-    // Direct D3 mutation — no React state update, no re-render
-    applyTimeline(ms, selRef.current, cEdges);
+    // D3 mutation for graph elements + one light state write for the HTML
+    // annotation overlay (a few elements — cheap re-render at scrub rate)
+    applyTimeline(ms, selRef.current, cEdges, timelineData?.virtualMin);
+    setTlClock(ms);
   };
 
   const handleTimelineClose = () => {
     setTimelineActive(false);
+    setTlClock(null);
     clearTimeline(selRef.current);
   };
 
@@ -2103,6 +2123,9 @@ export default function TraceGraph({
       // conflicting opacity (NEW: PathHighlighting)
       if (highlightMode) handleHighlight(null);
       if (pathSourceId || pathTargetId) { setPathSourceId(null); setPathTargetId(null); }
+      // Seed the clock at "before everything" so annotations don't flash
+      // visible between opening and the panel's first position push.
+      setTlClock(timelineData ? timelineData.virtualMin - 1 : null);
       setTimelineActive(true);
     }
   };
@@ -2112,7 +2135,7 @@ export default function TraceGraph({
   // TimelinePanel pushes the exact position on its next tick.
   timelineApplierRef.current = () => {
     if (timelineActive) {
-      applyTimeline(timelineData?.maxTime || 0, selRef.current, cEdges);
+      applyTimeline(timelineData?.virtualMax || 0, selRef.current, cEdges, timelineData?.virtualMin);
     }
   };
 
@@ -2264,7 +2287,7 @@ export default function TraceGraph({
               }}
             >
               {Object.entries(_labels).map(([labelId, label]) => (
-                <div key={labelId} style={{ pointerEvents: "auto" }}>
+                <div key={labelId} style={annWrapStyle(`label:${labelId}`)}>
                   <CustomLabel
                     id={labelId}
                     label={label}
@@ -2274,7 +2297,7 @@ export default function TraceGraph({
                 </div>
               ))}
               {Object.entries(images).map(([imgId, img]) => (
-                <div key={imgId} style={{ pointerEvents: "auto" }}>
+                <div key={imgId} style={annWrapStyle(`img:${imgId}`)}>
                   <GraphImage id={imgId} img={img} setImages={setImages} zoomScale={zoomK} />
                 </div>
               ))}
@@ -2363,7 +2386,7 @@ export default function TraceGraph({
             }}
           >
             {Object.entries(_labels).map(([labelId, label]) => (
-              <div key={labelId} style={{ pointerEvents: "auto" }}>
+              <div key={labelId} style={annWrapStyle(`label:${labelId}`)}>
                 <CustomLabel
                   id={labelId}
                   label={label}
@@ -2373,7 +2396,7 @@ export default function TraceGraph({
               </div>
             ))}
             {Object.entries(images).map(([imgId, img]) => (
-              <div key={imgId} style={{ pointerEvents: "auto" }}>
+              <div key={imgId} style={annWrapStyle(`img:${imgId}`)}>
                 <GraphImage id={imgId} img={img} setImages={setImages} zoomScale={zoomK} />
               </div>
             ))}

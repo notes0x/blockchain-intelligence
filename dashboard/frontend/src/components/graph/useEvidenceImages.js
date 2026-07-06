@@ -82,7 +82,7 @@ export default function useEvidenceImages(seedAddress, restore = null) {
       const ds = Math.min(1, 240 / Math.max(dim.w, dim.h));
       setImages((prev) => ({
         ...prev,
-        [data.id]: { src: data.url, filename: data.filename, x: 360, y: 200, w: Math.round(dim.w * ds), h: Math.round(dim.h * ds) },
+        [data.id]: { src: data.url, filename: data.filename, x: 360, y: 200, w: Math.round(dim.w * ds), h: Math.round(dim.h * ds), createdAt: Date.now() },
       }));
     } catch (err) {
       console.warn("[TraceGraph] evidence upload error", err);
