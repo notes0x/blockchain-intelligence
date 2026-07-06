@@ -97,13 +97,16 @@ function visibleNodeSet(edges, atTime, seed) {
   return vis;
 }
 
-// Restore an element's real stroke-dasharray after a draw-on animation
-// (captured in d._tlDash the first time it animates; null = solid).
-function restoreDash(el, d) {
-  if (d._tlDash === undefined) return;
-  if (d._tlDash) el.setAttribute("stroke-dasharray", d._tlDash);
-  else el.removeAttribute("stroke-dasharray");
-  el.removeAttribute("stroke-dashoffset");
+// Restore an element's real stroke-dasharray + arrowhead marker after a
+// draw-on animation (captured in d._tlDash/_tlMarker the first time it
+// animates; null dash = solid).
+function restoreDraw(el, d) {
+  if (d._tlDash !== undefined) {
+    if (d._tlDash) el.setAttribute("stroke-dasharray", d._tlDash);
+    else el.removeAttribute("stroke-dasharray");
+    el.removeAttribute("stroke-dashoffset");
+  }
+  if (d._tlMarker) el.setAttribute("marker-end", d._tlMarker);
 }
 
 export function applyTimeline(currentTime, sel, edges) {
@@ -151,27 +154,37 @@ export function applyTimeline(currentTime, sel, edges) {
   }
 
   // ── Edges ────────────────────────────────────────────────────────────
+  // element opacity (not just stroke-opacity) so the fill-painted arrowhead
+  // markers hide with their edge — stroke-opacity alone leaves arrows
+  // floating in space on hidden edges.
   const steadyLinks = sel.link.filter(d => !(animate && newEdgeD(d)));
   steadyLinks.interrupt("tl")
+    .attr("opacity", d => (edgeVis(d) ? 1 : 0))
     .attr("stroke-opacity", d => (edgeVis(d) ? FULL_EDGE : 0))
-    .each(function (d) { restoreDash(this, d); }); // clean up interrupted draw-ons
+    .each(function (d) { restoreDraw(this, d); }); // clean up interrupted draw-ons
 
   if (animate) {
     const arriving = sel.link.filter(newEdgeD);
     arriving.each(function (d) {
       if (d._tlDash === undefined) d._tlDash = this.getAttribute("stroke-dasharray"); // null = solid
+      if (!d._tlMarker) d._tlMarker = this.getAttribute("marker-end");
       if (d._tlLen == null) { try { d._tlLen = this.getTotalLength(); } catch { d._tlLen = 0; } }
     });
-    // Solid edges draw themselves from sender to receiver.
+    // Solid edges draw themselves from sender to receiver; the arrowhead is
+    // detached during the draw (it sits at the path END from frame one and
+    // would spoil the arrival) and restored when the ink reaches the target.
     arriving.filter(d => !d._tlDash && d._tlLen > 0).interrupt("tl")
+      .attr("opacity", 1)
       .attr("stroke-opacity", FULL_EDGE)
+      .attr("marker-end", null)
       .attr("stroke-dasharray", d => `${d._tlLen} ${d._tlLen}`)
       .attr("stroke-dashoffset", d => d._tlLen)
       .transition("tl").duration(EDGE_DRAW_MS)
         .attr("stroke-dashoffset", 0)
-        .on("end", function (d) { restoreDash(this, d); });
+        .on("end", function (d) { restoreDraw(this, d); });
     // Legitimately dashed edges (cluster strands etc.) just fade in.
     arriving.filter(d => !!d._tlDash || !(d._tlLen > 0)).interrupt("tl")
+      .attr("opacity", 1)
       .attr("stroke-opacity", 0)
       .transition("tl").duration(EDGE_DRAW_MS)
         .attr("stroke-opacity", FULL_EDGE);
@@ -188,12 +201,14 @@ export function applyTimeline(currentTime, sel, edges) {
      .attr("pointer-events", d => (nodeVis(d) ? null : "none"));
   });
 
-  // Pair-level amount labels + invisible hit paths follow their edge datum.
-  [sel.edgeLabel, sel.linkHit].forEach(s => {
-    if (!s) return;
-    s.attr("pointer-events", d => (edgeVis(d) ? null : "none"));
-  });
-  if (sel.edgeLabel) sel.edgeLabel.interrupt("tl").attr("opacity", d => (edgeVis(d) ? 1 : 0));
+  // Invisible pair-level hit paths stop capturing hover/click on hidden pairs.
+  if (sel.linkHit) sel.linkHit.attr("pointer-events", d => (edgeVis(d) ? null : "none"));
+  // Pair amount labels are HOVER-ONLY (resting opacity 0, shown by linkHit's
+  // mouseenter). Never force them visible — only force-hide the ones whose
+  // pair is hidden, in case one was mid-hover when the scrubber moved.
+  if (sel.edgeLabel) {
+    sel.edgeLabel.filter(d => !edgeVis(d)).interrupt("tl").attr("opacity", 0);
+  }
 
   // Flow dots: hidden on future edges; on freshly drawn edges they start
   // only after the edge has finished drawing.
@@ -220,11 +235,16 @@ export function clearTimeline(sel) {
     .attr("pointer-events", null)
     .attr("r", function (d) { return d._tlR != null ? d._tlR : this.getAttribute("r"); });
   sel.link.interrupt("tl")
+    .attr("opacity", null)
     .attr("stroke-opacity", null)
-    .each(function (d) { restoreDash(this, d); });
-  [sel.label, sel.labelRect, sel.badge, sel.sanctText, sel.entityBadge, sel.edgeLabel, sel.linkHit].forEach(s => {
+    .each(function (d) { restoreDraw(this, d); });
+  [sel.label, sel.labelRect, sel.badge, sel.sanctText, sel.entityBadge].forEach(s => {
     if (!s) return;
     s.interrupt("tl").attr("opacity", null).attr("pointer-events", null);
   });
+  // Hover-only labels rest at opacity 0 (NOT removed — no attribute means
+  // fully visible); hit paths just get their pointer events back.
+  if (sel.edgeLabel) sel.edgeLabel.interrupt("tl").attr("opacity", 0);
+  if (sel.linkHit)   sel.linkHit.attr("pointer-events", null);
   if (sel.dot) sel.dot.interrupt("tl").attr("opacity", null);
 }
