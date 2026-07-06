@@ -7,8 +7,20 @@ import { fetchServerState, pushServerState } from "./graph/stateSync.js";
 // NEW: InvestigateIntelPanel — shared node-intelligence panel, embedded here
 // and fed by the Phase-6 investigation_summary.json.
 import InvestigateIntelPanel from "./InvestigateIntelPanel.jsx";
+// NEW: PhasePanes — phase-aware collapsible workspace (setup/running/results)
+import CollapsiblePane from "./panes/CollapsiblePane.jsx";
+import usePhasePanes from "./panes/usePhasePanes.js";
 
 const CHAINS = ["ethereum", "arbitrum", "polygon", "base", "optimism", "bsc", "avalanche"];
+
+// NEW: PhasePanes — Investigate is report-first: once results land, the form
+// rails away and the console collapses to a strip (last line still visible)
+// so ScoreCard + intel panel dominate. Manual toggles persist per phase.
+const INVESTIGATE_PANE_DEFAULTS = {
+  setup:   { form: true,  console: true },
+  running: { form: false, console: true },
+  results: { form: false, console: false },
+};
 
 const PRIORITY_COLOR = {
   CRITICAL: { bg: "rgba(229,57,53,0.15)",  color: "#ef9a9a", border: "rgba(229,57,53,0.4)" },
@@ -146,10 +158,27 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
 
   const canRun = !streaming;
 
+  // NEW: PhasePanes — derive the work phase; transitions apply the defaults
+  // above merged with the analyst's persisted manual overrides.
+  const phase = streaming ? "running" : streamDone ? "results" : "setup";
+  const { panes, toggle: togglePane } = usePhasePanes("investigate", phase, INVESTIGATE_PANE_DEFAULTS);
+  const formSummary = address.trim()
+    ? `${address.trim().slice(0, 6)}…${address.trim().slice(-4)} · ${chain}`
+    : null;
+  const lastLine = lines.length ? lines[lines.length - 1] : null;
+
   return (
     <div style={{ height: "100%", display: "flex", overflow: "hidden" }}>
 
-      {/* Left panel: controls + history */}
+      {/* Left panel: controls + history — NEW: PhasePanes: rails away once a
+          run starts so the report gets the width */}
+      <CollapsiblePane
+        orientation="vertical"
+        title="INVESTIGATE"
+        summary={formSummary}
+        open={panes.form}
+        onToggle={() => togglePane("form")}
+      >
       <div style={{
         width:         "280px",
         flexShrink:    0,
@@ -378,6 +407,7 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
           </div>
         )}
       </div>
+      </CollapsiblePane>
 
       {/* Right panel: stream + results */}
       <div style={{ flex: 1, overflowY: "auto", padding: "20px" }}>
@@ -420,13 +450,24 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
           </div>
         )}
 
+        {/* NEW: PhasePanes — console collapses to a strip once results land
+            (its last line stays visible); it stays MOUNTED while collapsed so
+            the SSE stream is never interrupted. */}
         {(streaming || streamDone) && jobId && (
-          <SSECapture
-            url={`/api/investigate/stream/${jobId}`}
-            active={streaming}
-            onDone={handleDone}
-            onLines={onLinesUpdate}
-          />
+          <CollapsiblePane
+            title="CONSOLE"
+            summary={lastLine}
+            open={panes.console}
+            onToggle={() => togglePane("console")}
+            style={{ marginBottom: "16px" }}
+          >
+            <SSECapture
+              url={`/api/investigate/stream/${jobId}`}
+              active={streaming}
+              onDone={handleDone}
+              onLines={onLinesUpdate}
+            />
+          </CollapsiblePane>
         )}
 
         {streamDone && jobId && (
