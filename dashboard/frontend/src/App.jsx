@@ -62,6 +62,18 @@ export default function App() {
   const [utcTime, setUtcTime]         = useState(formatUTC);
   const [pendingCount, setPendingCount] = useState(0);
 
+  // NEW: CollapsibleNav — icon-only rail mode for the tab sidebar (nav stays
+  // usable while collapsed, unlike the work tabs' form rails). Persisted.
+  const [navCollapsed, setNavCollapsed] = useState(() => {
+    try { return localStorage.getItem("nav_collapsed") === "1"; } catch { return false; }
+  });
+  const toggleNav = useCallback(() => {
+    setNavCollapsed((prev) => {
+      try { localStorage.setItem("nav_collapsed", prev ? "0" : "1"); } catch {}
+      return !prev;
+    });
+  }, []);
+
   const [tickerSignals, setTickerSignals] = useState([]);
 
   const [prefilledAddress, setPrefilledAddress]     = useState("");
@@ -343,17 +355,42 @@ export default function App() {
       {/* ── Body: sidebar + content ──────────────────────────────── */}
       <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
 
-        {/* Left sidebar nav */}
+        {/* Left sidebar nav — NEW: CollapsibleNav: collapses to an icon-only
+            rail; tabs stay clickable with tooltips while collapsed. */}
         <nav style={{
-          width:         "176px",
+          width:         navCollapsed ? "46px" : "176px",
           flexShrink:    0,
           background:    "var(--bg-card)",
           borderRight:   "1px solid var(--border-normal)",
           display:       "flex",
           flexDirection: "column",
-          paddingTop:    "12px",
+          paddingTop:    "4px",
           overflowY:     "auto",
+          overflowX:     "hidden",
+          transition:    "width 0.15s ease",
         }}>
+          {/* Collapse toggle */}
+          <button
+            onClick={toggleNav}
+            title={navCollapsed ? "Expand navigation" : "Collapse navigation"}
+            style={{
+              display:        "flex",
+              alignItems:     "center",
+              justifyContent: navCollapsed ? "center" : "flex-end",
+              padding:        navCollapsed ? "6px 0" : "6px 12px",
+              background:     "none",
+              border:         "none",
+              cursor:         "pointer",
+              color:          "var(--text-dim)",
+              fontSize:       "0.7rem",
+              lineHeight:     1,
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = "var(--text-primary)"; }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-dim)"; }}
+          >
+            {navCollapsed ? "▸" : "◂"}
+          </button>
+
           {TABS.map(({ id, label, Icon }) => {
             const active = activeTab === id;
             return (
@@ -361,11 +398,13 @@ export default function App() {
                 key={id}
                 onClick={() => setActiveTab(id)}
                 className={active ? "nav-tab-active" : "nav-tab-inactive"}
+                title={navCollapsed ? label : undefined}
                 style={{
                   display:        "flex",
                   alignItems:     "center",
-                  gap:            "10px",
-                  padding:        "10px 16px",
+                  justifyContent: navCollapsed ? "center" : "flex-start",
+                  gap:            navCollapsed ? 0 : "10px",
+                  padding:        navCollapsed ? "10px 0" : "10px 16px",
                   cursor:         "pointer",
                   background:     "none",
                   border:         "none",
@@ -373,21 +412,37 @@ export default function App() {
                   width:          "100%",
                   textAlign:      "left",
                   transition:     "all 0.12s",
+                  position:       "relative",
                 }}
               >
-                <span style={{ color: active ? "var(--accent-amber)" : "var(--text-secondary)", flexShrink: 0 }}>
+                <span style={{ color: active ? "var(--accent-amber)" : "var(--text-secondary)", flexShrink: 0, display: "flex" }}>
                   <Icon size={13} />
                 </span>
-                <span style={{
-                  fontFamily:    "var(--font-mono)",
-                  fontSize:      "0.75rem",
-                  letterSpacing: "0.06em",
-                  fontWeight:    active ? 600 : 400,
-                }}>
-                  {label.toUpperCase()}
-                </span>
+                {!navCollapsed && (
+                  <span style={{
+                    fontFamily:    "var(--font-mono)",
+                    fontSize:      "0.75rem",
+                    letterSpacing: "0.06em",
+                    fontWeight:    active ? 600 : 400,
+                    whiteSpace:    "nowrap",
+                  }}>
+                    {label.toUpperCase()}
+                  </span>
+                )}
                 {id === "signals" && pendingCount > 0 && (
-                  <span className="sig-badge" style={{ marginLeft: "auto" }}>{pendingCount}</span>
+                  navCollapsed ? (
+                    <span style={{
+                      position:     "absolute",
+                      top:          "4px",
+                      right:        "5px",
+                      width:        "7px",
+                      height:       "7px",
+                      borderRadius: "50%",
+                      background:   "var(--accent-amber)",
+                    }} />
+                  ) : (
+                    <span className="sig-badge" style={{ marginLeft: "auto" }}>{pendingCount}</span>
+                  )
                 )}
               </button>
             );
@@ -395,16 +450,19 @@ export default function App() {
 
           {/* Spacer + version at bottom */}
           <div style={{ flex: 1 }} />
-          <div style={{
-            padding:    "12px 16px",
-            fontFamily: "var(--font-mono)",
-            fontSize:   "0.60rem",
-            color:      "var(--text-dim)",
-            borderTop:  "1px solid var(--border-dim)",
-            letterSpacing: "0.06em",
-          }}>
-            CHAIN INTEL v2.0
-          </div>
+          {!navCollapsed && (
+            <div style={{
+              padding:    "12px 16px",
+              fontFamily: "var(--font-mono)",
+              fontSize:   "0.60rem",
+              color:      "var(--text-dim)",
+              borderTop:  "1px solid var(--border-dim)",
+              letterSpacing: "0.06em",
+              whiteSpace: "nowrap",
+            }}>
+              CHAIN INTEL v2.0
+            </div>
+          )}
         </nav>
 
         {/* Main content */}
