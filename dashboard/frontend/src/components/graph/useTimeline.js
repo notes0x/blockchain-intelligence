@@ -59,70 +59,172 @@ export function formatTimelineTime(ms) {
 
 /**
  * Apply timeline filter to live D3 selections.
- * Edges with block_time <= currentTime are shown; others are dimmed.
- * Edges with no timestamp are always shown.
- * Node visibility follows edge visibility.
+ *
+ * NEW: TimelineEntrance — future elements are fully hidden (opacity 0) and
+ * non-interactive (pointer-events none), not dimmed ghosts. When the scrubber
+ * moves FORWARD, elements whose timestamp just crossed animate in: nodes fade
+ * + pulse up from small radius, solid edges draw themselves along their path
+ * (stroke-dash sweep), flow dots start after their edge has drawn. Backward
+ * scrubs and big jumps (> MAX_ANIMATED newly-visible edges, or the first
+ * apply) are instant so dragging stays responsive.
+ *
+ * Edges with no timestamp are always shown. Node visibility follows edge
+ * visibility; the seed node is always visible. Uses selection.transition()
+ * (registered globally by TraceGraph's d3 import) — still no direct D3 import.
  *
  * Does NOT trigger React re-renders — mutates D3 selections directly.
+ * Scrub-position memory lives on the sel object itself (sel._tlPrevTime), so
+ * it naturally resets when a graph rebuild replaces selRef.current.
  *
  * @param {number}  currentTime — current timeline position in ms
- * @param {object}  sel         — selRef.current { node, link, label, nodeTypeMap }
+ * @param {object}  sel         — selRef.current (node/link/label/dot/… selections)
  * @param {array}   edges       — full edges array (for node visibility computation)
  */
+const FULL_EDGE = 0.72;
+const MAX_ANIMATED = 30;
+const NODE_IN_MS = 280, NODE_SETTLE_MS = 200, EDGE_DRAW_MS = 450;
+
+function visibleNodeSet(edges, atTime, seed) {
+  const vis = new Set();
+  edges.forEach(e => {
+    const t = parseBlockTime(e.block_time);
+    if (t === null || t <= atTime) {
+      if (e.from) vis.add((e.from || "").toLowerCase());
+      if (e.to)   vis.add((e.to   || "").toLowerCase());
+    }
+  });
+  if (seed) vis.add((seed || "").toLowerCase());
+  return vis;
+}
+
+// Restore an element's real stroke-dasharray after a draw-on animation
+// (captured in d._tlDash the first time it animates; null = solid).
+function restoreDash(el, d) {
+  if (d._tlDash === undefined) return;
+  if (d._tlDash) el.setAttribute("stroke-dasharray", d._tlDash);
+  else el.removeAttribute("stroke-dasharray");
+  el.removeAttribute("stroke-dashoffset");
+}
+
 export function applyTimeline(currentTime, sel, edges) {
   if (!sel?.node || !sel?.link || !currentTime || !edges) return;
 
-  const DIM   = 0.04;
-  const FULL_NODE = 1;
-  const FULL_EDGE = 0.72;
+  const prev = sel._tlPrevTime;
+  sel._tlPrevTime = currentTime;
 
-  // Compute which nodes are visible at this timestamp
-  const visibleNodes = new Set();
-  edges.forEach(e => {
-    const t = parseBlockTime(e.block_time);
-    // No timestamp → always visible
-    if (t === null || t <= currentTime) {
-      if (e.from) visibleNodes.add((e.from || "").toLowerCase());
-      if (e.to)   visibleNodes.add((e.to   || "").toLowerCase());
-    }
-  });
+  const visNow  = visibleNodeSet(edges, currentTime, sel.seed);
+  const nodeVis = d => visNow.has((d.id || "").toLowerCase());
+  const edgeT   = d => parseBlockTime(d.block_time);
+  const edgeVis = d => { const t = edgeT(d); return t === null || t <= currentTime; };
 
-  sel.node.attr("opacity", d =>
-    visibleNodes.has((d.id || "").toLowerCase()) ? FULL_NODE : DIM
-  );
+  // An edge is "arriving" if its timestamp sits in the (prev, currentTime]
+  // window of a forward scrub. Cap how many arrive animated in one tick.
+  const forward = prev !== undefined && currentTime > prev;
+  const newEdgeD = d => { const t = edgeT(d); return t !== null && t > prev && t <= currentTime; };
+  let newCount = 0;
+  if (forward) edges.forEach(e => { const t = parseBlockTime(e.block_time); if (t !== null && t > prev && t <= currentTime) newCount++; });
+  const animate = forward && newCount > 0 && newCount <= MAX_ANIMATED;
+  const visPrev = animate ? visibleNodeSet(edges, prev, sel.seed) : null;
+  const newNodeD = d => animate && nodeVis(d) && !visPrev.has((d.id || "").toLowerCase());
 
-  sel.link.attr("stroke-opacity", d => {
-    const t = parseBlockTime(d.block_time);
-    // No timestamp → always visible (treat as timeless edge)
-    if (t === null) return FULL_EDGE;
-    return t <= currentTime ? FULL_EDGE : DIM;
-  });
+  // ── Nodes ────────────────────────────────────────────────────────────
+  sel.node.attr("pointer-events", d => (nodeVis(d) ? null : "none"));
 
-  if (sel.label) {
-    sel.label.attr("opacity", d =>
-      visibleNodes.has((d.id || "").toLowerCase()) ? 1 : DIM
-    );
+  const steadyNodes = sel.node.filter(d => !newNodeD(d));
+  steadyNodes.interrupt("tl")
+    .attr("opacity", d => (nodeVis(d) ? 1 : 0))
+    // reset radius on anything caught mid-pulse by an interrupt
+    .attr("r", function (d) { return d._tlR != null ? d._tlR : this.getAttribute("r"); });
+
+  if (animate) {
+    sel.node.filter(newNodeD).interrupt("tl")
+      .attr("r", function (d) {
+        if (d._tlR == null) d._tlR = +this.getAttribute("r") || 6;
+        return d._tlR * 0.25;
+      })
+      .attr("opacity", 0)
+      .transition("tl").duration(NODE_IN_MS)
+        .attr("opacity", 1)
+        .attr("r", d => d._tlR * 1.22)           // brief overshoot = arrival pulse
+      .transition().duration(NODE_SETTLE_MS)
+        .attr("r", d => d._tlR);
   }
 
-  // Flow dots are bound to the same links data as sel.link, so block_time is
-  // directly on the datum. Hide future-edge dots fully (opacity 0) — a faint
-  // ghost dot riding an invisible edge reads as noise, not signal.
-  if (sel.dot) {
-    sel.dot.attr("opacity", d => {
-      const t = parseBlockTime(d.block_time);
-      if (t === null) return 1;          // no timestamp → always visible
-      return t <= currentTime ? 1 : 0;   // future edges: dot fully hidden
+  // ── Edges ────────────────────────────────────────────────────────────
+  const steadyLinks = sel.link.filter(d => !(animate && newEdgeD(d)));
+  steadyLinks.interrupt("tl")
+    .attr("stroke-opacity", d => (edgeVis(d) ? FULL_EDGE : 0))
+    .each(function (d) { restoreDash(this, d); }); // clean up interrupted draw-ons
+
+  if (animate) {
+    const arriving = sel.link.filter(newEdgeD);
+    arriving.each(function (d) {
+      if (d._tlDash === undefined) d._tlDash = this.getAttribute("stroke-dasharray"); // null = solid
+      if (d._tlLen == null) { try { d._tlLen = this.getTotalLength(); } catch { d._tlLen = 0; } }
     });
+    // Solid edges draw themselves from sender to receiver.
+    arriving.filter(d => !d._tlDash && d._tlLen > 0).interrupt("tl")
+      .attr("stroke-opacity", FULL_EDGE)
+      .attr("stroke-dasharray", d => `${d._tlLen} ${d._tlLen}`)
+      .attr("stroke-dashoffset", d => d._tlLen)
+      .transition("tl").duration(EDGE_DRAW_MS)
+        .attr("stroke-dashoffset", 0)
+        .on("end", function (d) { restoreDash(this, d); });
+    // Legitimately dashed edges (cluster strands etc.) just fade in.
+    arriving.filter(d => !!d._tlDash || !(d._tlLen > 0)).interrupt("tl")
+      .attr("stroke-opacity", 0)
+      .transition("tl").duration(EDGE_DRAW_MS)
+        .attr("stroke-opacity", FULL_EDGE);
+  }
+
+  // ── Everything that rides on nodes/edges ────────────────────────────
+  // Node labels + their backgrounds, risk badges, sanction text, entity
+  // badges: follow node visibility and stop capturing pointer events while
+  // hidden. (Previously these stayed visible/hoverable on ghost elements.)
+  [sel.label, sel.labelRect, sel.badge, sel.sanctText, sel.entityBadge].forEach(s => {
+    if (!s) return;
+    s.interrupt("tl")
+     .attr("opacity", d => (nodeVis(d) ? 1 : 0))
+     .attr("pointer-events", d => (nodeVis(d) ? null : "none"));
+  });
+
+  // Pair-level amount labels + invisible hit paths follow their edge datum.
+  [sel.edgeLabel, sel.linkHit].forEach(s => {
+    if (!s) return;
+    s.attr("pointer-events", d => (edgeVis(d) ? null : "none"));
+  });
+  if (sel.edgeLabel) sel.edgeLabel.interrupt("tl").attr("opacity", d => (edgeVis(d) ? 1 : 0));
+
+  // Flow dots: hidden on future edges; on freshly drawn edges they start
+  // only after the edge has finished drawing.
+  if (sel.dot) {
+    const steadyDots = sel.dot.filter(d => !(animate && newEdgeD(d)));
+    steadyDots.interrupt("tl").attr("opacity", d => (edgeVis(d) ? 1 : 0));
+    if (animate) {
+      sel.dot.filter(newEdgeD).interrupt("tl")
+        .attr("opacity", 0)
+        .transition("tl").delay(EDGE_DRAW_MS).duration(150)
+          .attr("opacity", 1);
+    }
   }
 }
 
 /**
- * Remove all timeline opacity overrides — restore graph to normal state.
+ * Remove all timeline overrides — restore graph to normal state.
  */
 export function clearTimeline(sel) {
   if (!sel?.node || !sel?.link) return;
-  sel.node.attr("opacity",        null);
-  sel.link.attr("stroke-opacity", null);
-  if (sel.label) sel.label.attr("opacity", null);
-  if (sel.dot)   sel.dot.attr("opacity", null);
+  sel._tlPrevTime = undefined;
+  sel.node.interrupt("tl")
+    .attr("opacity", null)
+    .attr("pointer-events", null)
+    .attr("r", function (d) { return d._tlR != null ? d._tlR : this.getAttribute("r"); });
+  sel.link.interrupt("tl")
+    .attr("stroke-opacity", null)
+    .each(function (d) { restoreDash(this, d); });
+  [sel.label, sel.labelRect, sel.badge, sel.sanctText, sel.entityBadge, sel.edgeLabel, sel.linkHit].forEach(s => {
+    if (!s) return;
+    s.interrupt("tl").attr("opacity", null).attr("pointer-events", null);
+  });
+  if (sel.dot) sel.dot.interrupt("tl").attr("opacity", null);
 }

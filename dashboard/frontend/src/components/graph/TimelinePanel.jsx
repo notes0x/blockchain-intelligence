@@ -41,7 +41,10 @@ export default function TimelinePanel({ timelineData, onTimeChange, onClose }) {
   const minTime    = timelineData?.minTime    ?? 0;
   const maxTime    = timelineData?.maxTime    ?? 0;
   const totalRange = timelineData?.totalRange ?? 0;
-  const currentMs  = minTime + position * totalRange;
+  // NEW: TimelineEntrance — position 0 sits 1ms BEFORE the first event, so
+  // the story opens on the seed alone and the very first transfer also gets
+  // its entrance animation when playback starts.
+  const currentMs  = minTime + position * totalRange - (position === 0 ? 1 : 0);
 
   // Start/stop play loop — full traverse at 1× takes 30s (300 ticks @ 10/s)
   useEffect(() => {
