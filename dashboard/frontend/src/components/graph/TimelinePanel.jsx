@@ -16,7 +16,9 @@ import { useState, useEffect, useRef } from "react";
 import { formatTimelineTime } from "./useTimeline.js";
 
 const CONTAINER_STYLE = {
-  position: "absolute", bottom: 50, left: 55, right: 12,
+  // right clears the Minimap (200px wide at right:12, taller than this band)
+  // so the scrubber's tail never runs underneath it.
+  position: "absolute", bottom: 50, left: 55, right: 236,
   height: "auto", zIndex: 25,
   background: "rgba(13,15,22,0.92)", backdropFilter: "blur(6px)",
   border: "1px solid var(--border-normal)", borderRadius: 4,
