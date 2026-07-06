@@ -9,6 +9,19 @@ import { contentSignature } from "./graph/snapshotSignature.js";
 import { visEdgeKey, computePruneSet } from "./graph/visibility.js"; // NEW: VisibilityWorkspace
 // NEW: ActiveCase — Save to Case defaults its target to the active case.
 import { useActiveCase } from "../ActiveCaseContext.jsx";
+// NEW: PhasePanes — phase-aware collapsible workspace (setup/running/results)
+import CollapsiblePane from "./panes/CollapsiblePane.jsx";
+import usePhasePanes from "./panes/usePhasePanes.js";
+
+// NEW: PhasePanes — Trace defaults: the form auto-collapses to a rail the
+// moment a trace runs and stays collapsed in results so the graph gets the
+// full width; edge/node lists stay open (they're analysis tools). Any manual
+// toggle is persisted per phase and wins over these from then on.
+const TRACE_PANE_DEFAULTS = {
+  setup:   { form: true,  edgeTable: true, nodeList: true },
+  running: { form: false, edgeTable: true, nodeList: true },
+  results: { form: false, edgeTable: true, nodeList: true },
+};
 
 const CHAINS = ["ethereum", "arbitrum", "polygon", "base", "optimism", "bsc", "avalanche"];
 const DEPTHS = [1, 2, 3];
@@ -971,9 +984,26 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
   const canRun = !streaming;
   const showToggle = streamDone && (edges.length > 0 || logLines.length > 0);
 
+  // NEW: PhasePanes — derive the work phase from state this tab already
+  // holds; a phase transition applies TRACE_PANE_DEFAULTS (merged with the
+  // analyst's persisted manual overrides).
+  const phase = streaming ? "running" : (streamDone || edges.length > 0) ? "results" : "setup";
+  const { panes, toggle: togglePane } = usePhasePanes("trace", phase, TRACE_PANE_DEFAULTS);
+  const formSummary = address.trim()
+    ? `${address.trim().slice(0, 6)}…${address.trim().slice(-4)} · ${direction} · d${depth}`
+    : null;
+
   return (
     <div className="h-full flex overflow-hidden">
-      {/* Controls sidebar */}
+      {/* Controls sidebar — NEW: PhasePanes: collapses to a narrow rail while
+          a trace runs / once results land, reclaiming its 256px for the graph */}
+      <CollapsiblePane
+        orientation="vertical"
+        title="FUND TRACER"
+        summary={formSummary}
+        open={panes.form}
+        onToggle={() => togglePane("form")}
+      >
       <div style={{
         width:         "256px",
         flexShrink:    0,
@@ -1355,6 +1385,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
           </div>
         )}
       </div>
+      </CollapsiblePane>
 
       {/* Main content */}
       <div className="flex-1 overflow-y-auto p-6 space-y-4">
@@ -1464,31 +1495,46 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
                   </div>
         )}
 
-        {/* Edge table + node list — permanently visible below both toggle states */}
+        {/* Edge table + node list — below both toggle states.
+            NEW: PhasePanes — each is individually collapsible to a strip. */}
         {edges.length > 0 && (
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 2fr) minmax(0, 1fr)", gap: 12, alignItems: "start" }}>
-            <EdgeTable
-              edges={keyedEdges}
-              onInvestigate={onInvestigate}
-              traceSegments={traceSegments}
-              activeSegmentFilter={activeSegmentFilter}
-              setActiveSegmentFilter={setActiveSegmentFilter}
-              hiddenEdges={hiddenEdges}
-              onToggleEdge={toggleEdgeHidden}
-              onHideEdges={hideEdgeKeys}
-              onShowEdges={showEdgeKeys}
-            />
-            <NodeListPanel
-              edges={keyedEdges}
-              nodes={traceNodes}
-              seed={graphSeed || address.trim()}
-              hiddenNodes={hiddenNodes}
-              hiddenEdges={hiddenEdges}
-              onToggleNode={toggleNodeHidden}
-              onPruneBranch={pruneBranch}
-              onInvestigate={onInvestigate}
-              onHover={setNodeListHover}
-            />
+            <CollapsiblePane
+              title="EDGE LIST"
+              summary={`${keyedEdges.length} edges${hiddenEdges.size ? ` · ${hiddenEdges.size} hidden` : ""}`}
+              open={panes.edgeTable}
+              onToggle={() => togglePane("edgeTable")}
+            >
+              <EdgeTable
+                edges={keyedEdges}
+                onInvestigate={onInvestigate}
+                traceSegments={traceSegments}
+                activeSegmentFilter={activeSegmentFilter}
+                setActiveSegmentFilter={setActiveSegmentFilter}
+                hiddenEdges={hiddenEdges}
+                onToggleEdge={toggleEdgeHidden}
+                onHideEdges={hideEdgeKeys}
+                onShowEdges={showEdgeKeys}
+              />
+            </CollapsiblePane>
+            <CollapsiblePane
+              title="NODE LIST"
+              summary={`${new Set(keyedEdges.flatMap((e) => [e.from, e.to])).size} nodes${hiddenNodes.size ? ` · ${hiddenNodes.size} hidden` : ""}`}
+              open={panes.nodeList}
+              onToggle={() => togglePane("nodeList")}
+            >
+              <NodeListPanel
+                edges={keyedEdges}
+                nodes={traceNodes}
+                seed={graphSeed || address.trim()}
+                hiddenNodes={hiddenNodes}
+                hiddenEdges={hiddenEdges}
+                onToggleNode={toggleNodeHidden}
+                onPruneBranch={pruneBranch}
+                onInvestigate={onInvestigate}
+                onHover={setNodeListHover}
+              />
+            </CollapsiblePane>
           </div>
         )}
       </div>
