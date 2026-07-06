@@ -63,15 +63,19 @@ function nodeColor(address, seedAddress, nodeType) {
   }
 }
 
+// NEW: LegendFilterMerge — the legend IS the category filter now. Entries
+// with a filterId are clickable toggles (they hide/show that node category);
+// the rest are static color keys. This replaces the separate bottom-left
+// chip row that duplicated the same category/colour information.
 const LEGEND_ITEMS = [
   { color: "#00BCD4", label: "Seed address" },
-  { color: "#EF4444", label: "Mixer" },
-  { color: "#3B82F6", label: "Exchange/CEX" },
-  { color: "#8B5CF6", label: "DeFi" },
-  { color: "#F97316", label: "Bridge" },
+  { color: "#EF4444", label: "Mixer",        filterId: "mixer" },
+  { color: "#3B82F6", label: "Exchange/CEX", filterId: "cex" },
+  { color: "#8B5CF6", label: "DeFi",         filterId: "defi" },
+  { color: "#F97316", label: "Bridge",       filterId: "bridge" },
   { color: "#DC2626", label: "High risk" },
   { color: "#F59E0B", label: "Sanctioned" },
-  { color: "#6B7280", label: "Unknown" },
+  { color: "#6B7280", label: "Unknown",      filterId: "unknown" },
 ];
 
 // Edge amounts are ETH/token (trace weights) unless usd_value is present
@@ -93,23 +97,35 @@ function formatUsdAmount(usd) {
 
 const MARK_COLORS = { suspicious: "#EF4444", verified: "#22C55E" };
 
-const CATEGORY_FILTERS = [
-  { id: "cex",     label: "CEX",     color: "#3B82F6" },
-  { id: "defi",    label: "DeFi",    color: "#8B5CF6" },
-  { id: "bridge",  label: "Bridge",  color: "#F97316" },
-  { id: "mixer",   label: "Mixer",   color: "#EF4444" },
-  { id: "unknown", label: "Unknown", color: "#6B7280" },
-];
-
-function Legend({ direction }) {
+// NEW: LegendFilterMerge — filterable entries toggle their category on click
+// and render dimmed + struck-through while hidden.
+function Legend({ direction, hiddenCategories, onToggleCategory }) {
   return (
     <div className="flex gap-4 px-4 py-2 bg-navy-900/60 border-b border-navy-700 text-xs flex-wrap items-center">
-      {LEGEND_ITEMS.map(({ color, label }) => (
-        <div key={label} className="flex items-center gap-1.5">
-          <span className="w-3 h-3 rounded-full inline-block" style={{ background: color }} />
-          <span className="text-slate-400">{label}</span>
-        </div>
-      ))}
+      {LEGEND_ITEMS.map(({ color, label, filterId }) => {
+        const filterable = !!filterId && !!onToggleCategory;
+        const hidden = filterable && hiddenCategories?.has(filterId);
+        return (
+          <button
+            key={label}
+            onClick={filterable ? () => onToggleCategory(filterId) : undefined}
+            disabled={!filterable}
+            title={filterable ? (hidden ? `Show ${label} nodes` : `Hide ${label} nodes`) : undefined}
+            className="flex items-center gap-1.5"
+            style={{
+              background: "none",
+              border:     "none",
+              padding:    0,
+              cursor:     filterable ? "pointer" : "default",
+              opacity:    hidden ? 0.4 : 1,
+              transition: "opacity 0.12s",
+            }}
+          >
+            <span className="w-3 h-3 rounded-full inline-block" style={{ background: hidden ? "transparent" : color, border: `1.5px solid ${color}`, boxSizing: "border-box" }} />
+            <span className="text-slate-400" style={{ textDecoration: hidden ? "line-through" : "none" }}>{label}</span>
+          </button>
+        );
+      })}
       {direction === "both" ? (
         <div style={{ marginLeft: "auto", display: "flex", gap: "12px" }}>
           <span style={{
@@ -1705,33 +1721,11 @@ export default function TraceGraph({
 
   // Draggable label component using react-rnd — Chainalysis/TRM Labs style
 
-  // ── Category filter overlay (bottom-left of graph canvas) ─────────
+  // ── Bottom-left graph overlay ──────────────────────────────────────
+  // NEW: LegendFilterMerge — the category chips moved into the Legend (top
+  // row, now clickable); only the manual-hide restore pill lives down here.
   const FilterBar = () => (
     <div style={{ position: "absolute", bottom: "10px", left: "10px", zIndex: 20, display: "flex", gap: "4px" }}>
-      {CATEGORY_FILTERS.map(({ id, label, color }) => {
-        const hidden = hiddenCategories.has(id);
-        return (
-          <button
-            key={id}
-            onClick={() => toggleCategory(id)}
-            title={hidden ? `Show ${label} nodes` : `Hide ${label} nodes`}
-            style={{
-              fontFamily:    "monospace",
-              fontSize:      "10px",
-              letterSpacing: "0.06em",
-              fontWeight:    700,
-              padding:       "3px 9px",
-              borderRadius:  "2px",
-              cursor:        "pointer",
-              background:    hidden ? "transparent" : color,
-              color:         hidden ? "#64748B" : "#fff",
-              border:        `1px solid ${hidden ? "#334155" : color}`,
-            }}
-          >
-            {label.toUpperCase()}
-          </button>
-        );
-      })}
       {/* NEW: VisibilityWorkspace — restore pill, shown only when something is manually hidden */}
       {(hiddenNodes.size + hiddenEdges.size > 0) && (
         <button
@@ -2230,7 +2224,7 @@ export default function TraceGraph({
               </button>
             </div>
           </div>
-          <Legend direction={direction} />
+          <Legend direction={direction} hiddenCategories={hiddenCategories} onToggleCategory={toggleCategory} />
           <div className="flex-1 overflow-hidden relative" ref={containerExpandRef}>
             <Toolbar
               onFit={fitToView} onRecenter={recenterOnSeed} onSearch={searchNode}
@@ -2327,7 +2321,7 @@ export default function TraceGraph({
           </div>
         </div>
 
-        <Legend />
+        <Legend hiddenCategories={hiddenCategories} onToggleCategory={toggleCategory} />
 
         <div
           ref={containerRef}
