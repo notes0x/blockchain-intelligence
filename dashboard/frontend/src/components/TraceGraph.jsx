@@ -18,6 +18,7 @@ import { applyHighlight } from "./graph/useHighlightMode.js";
 import TimelinePanel from "./graph/TimelinePanel.jsx";
 import { buildTimelineData, applyTimeline, clearTimeline, annotationSchedule } from "./graph/useTimeline.js";
 import { fetchServerState, pushServerState } from "./graph/stateSync.js";
+import { formatEdgeAmount } from "./graph/formatters.js";
 // NEW: EntityClustering — frontend-only node grouping (entity label, fallback
 // category); no L2 DB dependency, works under L2_AVAILABLE=false.
 import { computeClusters, buildCollapsedGraph } from "./graph/entityClustering.js";
@@ -79,13 +80,6 @@ const LEGEND_ITEMS = [
 ];
 
 // Edge amounts are ETH/token (trace weights) unless usd_value is present
-function formatEdgeAmount(weight, symbol = "ETH") {
-  const w = parseFloat(weight) || 0;
-  if (w >= 1_000_000) return `${(w / 1_000_000).toFixed(1)}M ${symbol}`;
-  if (w >= 1_000)     return `${(w / 1_000).toFixed(1)}K ${symbol}`;
-  if (w >= 1)         return `${w.toFixed(2)} ${symbol}`;
-  return `${w.toFixed(4)} ${symbol}`;
-}
 
 // NEW: Feature3(USD trace) — $ formatting for edges/pairs with a known usd_value
 function formatUsdAmount(usd) {

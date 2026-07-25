@@ -2,18 +2,11 @@ import { useState, useEffect, useRef, useCallback } from "react";
 // NEW: NodeTxAnnotations — notes + tags on this transaction, persisted as a
 // Phase-10 note case artifact (ref_id = tx_hash). Purely additive.
 import AnnotationEditor from "./AnnotationEditor.jsx";
+import { formatEdgeAmount } from "./formatters.js";
 
 // ── Helpers ─────────────────────────────────────────────────────────
-// formatEdgeAmount mirrors the helper in TraceGraph.jsx (kept local so the
-// panel has no dependency on the graph module's internals).
-function formatEdgeAmount(weight, symbol = "ETH") {
-  const w = parseFloat(weight) || 0;
-  if (w >= 1_000_000) return `${(w / 1_000_000).toFixed(1)}M ${symbol}`;
-  if (w >= 1_000)     return `${(w / 1_000).toFixed(1)}K ${symbol}`;
-  if (w >= 1)         return `${w.toFixed(2)} ${symbol}`;
-  return `${w.toFixed(4)} ${symbol}`;
-}
-
+// formatEdgeAmount shared from graph/formatters.js; formatUsd and abbrev kept
+// local to EdgeInvestigationPanel.jsx as they are not duplicated elsewhere.
 function formatUsd(v) {
   if (v == null) return "—";
   const n = Number(v);
