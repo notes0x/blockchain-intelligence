@@ -1,0 +1,860 @@
+# Blockchain Intelligence System — Product Roadmap and Scope Contract
+
+## Mandatory first read for coding agents
+
+Any coding agent, reviewer, or developer working on this repository **must read
+this file before inspecting or changing code**. This document defines the
+current product direction, the accuracy standard, the scope-audit requirement,
+and the rules for deciding what should remain in the system.
+
+Do not assume that every existing feature is still wanted merely because it is
+implemented, tested, or visible in the dashboard. Before adding substantial
+functionality, agents must check whether the feature supports the product
+mission defined here.
+
+This document is a product and engineering direction document. It is not a
+request to immediately delete existing code. Removal or deprecation must follow
+the scope-audit process below and must be supported by evidence.
+
+---
+
+## 1. Product direction
+
+The system should become a high-trust on-chain intelligence product for
+investigators and analysts.
+
+Its purpose is not to replace Etherscan, Dune, Arkham, blockchain explorers,
+search engines, or general-purpose LLMs. Those tools already provide much of
+the raw data and broad discovery capability.
+
+The product should provide the layer those tools do not provide reliably:
+
+> Turn noisy on-chain activity and external intelligence into accurate,
+> explainable, reproducible, evidence-backed investigations.
+
+The core workflow is:
+
+```text
+Discover
+  → Resolve identity
+  → Validate and enrich evidence
+  → Trace meaningful flows
+  → Assess risk and uncertainty
+  → Prioritize signals
+  → Produce an auditable analyst result
+```
+
+Automated drafts and alerts are useful outputs, but they are not the product's
+primary source of value. The product's primary value is trustworthy
+intelligence.
+
+---
+
+## 2. Product principles
+
+### 2.1 Precision over recall
+
+The system should prefer fewer high-confidence findings over a large volume of
+plausible but incorrect alerts.
+
+### 2.2 Evidence before interpretation
+
+Every material conclusion must be tied to:
+
+- transaction hashes or other primary on-chain evidence;
+- source URLs or source identifiers for external evidence;
+- the rule, model, or analyst action that produced the conclusion;
+- timestamps and relevant data versions;
+- an explicit confidence level.
+
+### 2.3 Identity claims are harder than activity claims
+
+It is acceptable to state that an address sent funds to another address when
+the transaction proves it. It is much harder to state who controls an address.
+Identity attribution must therefore use stricter evidence and confidence rules
+than transaction description.
+
+### 2.4 Fail closed
+
+When data is missing, contradictory, stale, or ambiguous, the system must say
+so. It must not silently convert missing evidence into a confident result.
+
+### 2.5 Human-in-the-loop for consequential conclusions
+
+Automated enrichment may propose labels, entities, risk indicators, and
+relationships. It must not silently make irreversible identity claims or merge
+entities without an auditable analyst decision.
+
+### 2.6 Reproducibility
+
+An analyst should be able to understand what the system knew, which sources it
+used, and why it produced a result at the time the result was generated.
+
+### 2.7 External tools are dependencies, not authorities
+
+External tools may disagree, change labels, rate-limit requests, or disappear.
+The system must store provenance and represent disagreement rather than
+blindly treating any one provider as truth.
+
+---
+
+## 3. Strategic priorities
+
+The following priorities define what deserves the most engineering effort.
+
+### Priority 1 — Entity resolution and attribution
+
+Make the system excellent at answering:
+
+- Who may control this address?
+- Which addresses may belong to the same entity or operational cluster?
+- Is this a CEX hot wallet, deposit wallet, cold wallet, protocol contract,
+  market maker, fund, exploiter, or unknown actor?
+- Which sources support the attribution?
+- How strong is the attribution?
+- What evidence contradicts it?
+
+Required capabilities:
+
+- normalized lowercase address identity;
+- chain-aware address identity;
+- entity-to-address relationships;
+- aliases and historical labels;
+- source-specific labels;
+- confidence and reason codes;
+- source agreement and disagreement;
+- analyst confirmation and rejection;
+- no automatic entity merge without human approval;
+- immutable history of attribution changes.
+
+**Reason:** A wrong identity produces a wrong investigation even when every
+transaction calculation is technically correct.
+
+### Priority 2 — Trace correctness and path quality
+
+Make traces useful for investigation rather than visually impressive only.
+
+Required capabilities:
+
+- forward and backward tracing;
+- native-token and relevant ERC-20/stablecoin tracing;
+- exchange, bridge, mixer, DeFi, and infrastructure-aware halt logic;
+- meaningful-path filtering;
+- dust and routing-noise suppression;
+- path confidence and quality indicators;
+- explicit halt reasons;
+- transaction-level evidence for each edge;
+- detection of repeated paths and peel chains;
+- clear separation of direct evidence from inference.
+
+**Reason:** A trace can easily overstate a relationship by treating routing
+infrastructure or common protocol activity as meaningful human intent.
+
+### Priority 3 — Evidence and provenance
+
+Every output that could influence an analyst or publication must be auditable.
+
+Required capabilities:
+
+- source URL or transaction hash;
+- source type and provider;
+- retrieval timestamp;
+- data freshness;
+- extraction method;
+- rule/model version;
+- input snapshot or content hash where practical;
+- analyst actions and overrides;
+- contradiction records;
+- chain-of-custody manifest for sealed reports.
+
+**Reason:** Trust is a product feature. A result without provenance is only a
+lead, not intelligence.
+
+### Priority 4 — Signal quality and calibration
+
+Signals must be prioritized by likely investigative value, not just transaction
+size.
+
+Required capabilities:
+
+- transparent score factors;
+- calibrated thresholds;
+- duplicate and near-duplicate suppression;
+- confidence separate from severity;
+- explanation of competing interpretations;
+- analyst feedback on useful/noisy signals;
+- historical evaluation of false positives and false negatives;
+- idempotent processing.
+
+**Reason:** A noisy alert stream trains analysts to ignore the system.
+
+### Priority 5 — Analyst workflow
+
+The system should reduce the time from detection to defensible conclusion.
+
+Required capabilities:
+
+- triage queues;
+- investigation cases;
+- connected investigations;
+- side-by-side comparisons;
+- saved traces and snapshots;
+- annotations and analyst notes;
+- labels and review decisions;
+- evidence panels;
+- case timelines;
+- durable state;
+- exportable reports.
+
+**Reason:** A technically capable system that does not improve analyst
+decision-making is not a successful product.
+
+### Priority 6 — Grounded reporting and drafts
+
+Generated reports and social drafts must be constrained by verified context.
+
+Required capabilities:
+
+- structured context before generation;
+- no unsupported claims;
+- links to supporting evidence;
+- explicit uncertainty;
+- validation of amounts, assets, names, and dates;
+- analyst editing and approval;
+- no automatic publishing.
+
+**Reason:** A polished hallucination is more dangerous than a missing draft.
+
+---
+
+## 4. Web and external intelligence enrichment
+
+### 4.1 Product objective
+
+When an address is under investigation, the system should optionally perform an
+on-demand search for prior public discussion, reporting, warnings, labels, or
+investigations involving that address.
+
+This enrichment can support entity resolution, but it must not become an
+uncontrolled web crawler or an automatic accusation engine.
+
+### 4.2 Operating mode
+
+The initial product mode is:
+
+- on-demand;
+- initiated by an analyst or investigation workflow;
+- bounded to a small number of search queries and results;
+- cached with a freshness period;
+- non-blocking when providers fail;
+- visible as external evidence, not hidden inside a score.
+
+Continuous background crawling may be considered later only after the
+on-demand workflow is accurate, legally reviewed, and operationally stable.
+
+### 4.3 Proposed workflow
+
+1. Analyst starts or requests web enrichment for an address.
+2. The backend searches approved providers using:
+   - the address;
+   - checksum and lowercase forms where useful;
+   - address plus terms such as `scam`, `exploit`, `hack`, `stolen`,
+     `sanctions`, `investigation`, `exchange`, `label`, and `reported`.
+3. The system records result metadata and short excerpts.
+4. Relevant pages may be fetched subject to provider terms, robots rules,
+   rate limits, and legal review.
+5. Content is normalized, deduplicated, and assigned a source type.
+6. An LLM may summarize only the supplied evidence.
+7. Claims are returned with supporting URLs, confidence, and contradiction
+   markers.
+8. The analyst may confirm, reject, or mark a claim for review.
+9. Confirmed analyst decisions may influence entity resolution; raw web
+   mentions must not silently change identity.
+
+### 4.4 Source handling
+
+Sources should be grouped by type and reliability rather than treated equally:
+
+- official project or exchange sources;
+- reputable news and investigative reporting;
+- specialist blockchain intelligence providers;
+- public repositories and security reports;
+- forums and social media;
+- unattributed or low-quality aggregators.
+
+Repeated copies of the same report should count as one underlying source, not
+as many independent confirmations.
+
+### 4.5 Web evidence data requirements
+
+The implementation should support a durable record containing at least:
+
+- chain;
+- address;
+- URL;
+- domain;
+- title;
+- short excerpt;
+- source type;
+- author where available;
+- publication date where available;
+- retrieval timestamp;
+- HTTP/provider status;
+- retrieval method;
+- relevance score;
+- deduplication/content hash;
+- linked claims;
+- analyst disposition.
+
+If a database table is introduced, it should preserve historical records
+instead of overwriting prior observations.
+
+### 4.6 LLM safety requirements
+
+The LLM must:
+
+- receive extracted source material and URLs, not an instruction to browse
+  freely;
+- summarize only facts present in the supplied material;
+- cite the URL supporting each claim;
+- distinguish a source's allegation from a verified fact;
+- identify conflicting sources;
+- state when evidence is weak or inconclusive;
+- never assign identity solely because a name appears near an address;
+- never convert a social-media mention into a confirmed label automatically.
+
+The LLM must not be the authority for entity resolution. It is a
+grounded-summarization component.
+
+### 4.7 Web-enrichment acceptance criteria
+
+Before production use, test:
+
+- exact-address matching versus substring and typo matches;
+- checksum/lowercase normalization;
+- duplicate syndicated articles;
+- conflicting source claims;
+- stale and changed pages;
+- unavailable providers;
+- malicious page content and prompt injection;
+- unsupported LLM claims;
+- rate limiting and timeout behavior;
+- proper citation of every generated claim.
+
+---
+
+## 5. Full scope audit — mandatory before major feature work
+
+The existing system must be vetted against this product direction. The audit
+must happen before substantial refactoring, new architecture, or broad feature
+expansion.
+
+The purpose is to determine:
+
+- what should stay;
+- what should be corrected;
+- what should be consolidated;
+- what should be deprecated;
+- what should be removed;
+- what is unfinished or misleading;
+- what is duplicated;
+- what exists outside the obvious application paths.
+
+### 5.1 Audit all surfaces
+
+The agent must map every feature across:
+
+- Python modules and standalone scripts;
+- CLI commands and arguments;
+- Flask routes and backend services;
+- React tabs, components, hooks, and client utilities;
+- database schemas, migrations, seeds, views, functions, and indexes;
+- configuration files and environment variables;
+- scheduled jobs and workers;
+- caches;
+- generated reports and exports;
+- filesystem output directories;
+- CSV, JSON, graph, PDF, and manifest formats;
+- test fixtures and test-only behavior;
+- shell scripts and startup commands;
+- dependencies and integrations;
+- logging, metrics, and alert outputs;
+- undocumented or hidden state files.
+
+### 5.2 Inspect hidden and persistent system state
+
+The audit must explicitly search for:
+
+- PostgreSQL databases and tables;
+- schema files that are not referenced by the main README;
+- SQLite files;
+- local JSON databases or state files;
+- CSV queues and alert logs;
+- cache directories;
+- watchlists;
+- PID files and monitor state;
+- localStorage/sessionStorage keys used by the frontend;
+- generated investigation directories;
+- report manifests and evidence files;
+- environment variables and `.env` templates;
+- cron, schedule, worker, or service definitions;
+- Docker, deployment, or CI configuration;
+- stale migrations and seed data;
+- unused feature flags;
+- API routes not linked from the UI;
+- UI controls that call obsolete or missing endpoints.
+
+The audit must be read-only by default. It must not delete data or reset a
+database merely to inspect it.
+
+### 5.3 Produce a feature inventory
+
+The audit must produce a machine-readable or clearly structured inventory for
+each feature with fields such as:
+
+| Field | Description |
+|---|---|
+| Feature | Human-readable capability name |
+| Location | Files, symbols, routes, tables, or components |
+| User value | Problem it solves |
+| Product priority | Core, supporting, optional, or out of scope |
+| Evidence dependency | Data sources required |
+| Output | User-visible and machine-readable results |
+| Current status | Working, partial, broken, duplicated, or unknown |
+| Accuracy risk | Low, medium, high, or critical |
+| Usage | Who uses it and where |
+| Test coverage | Existing tests and missing tests |
+| Persistence | Tables, files, caches, or browser state |
+| Recommendation | Keep, fix, consolidate, deprecate, or remove |
+| Reason | Evidence supporting the recommendation |
+| Migration impact | Data/API/UI compatibility concerns |
+
+### 5.4 Feature disposition rules
+
+**Keep** a feature when it supports the product mission and is sufficiently
+accurate or can be made accurate without misleading users.
+
+**Fix** a feature when the underlying capability is valuable but its current
+logic, UX, data model, or failure behavior is unsafe or unreliable.
+
+**Consolidate** features when multiple modules provide overlapping versions of
+the same capability.
+
+**Deprecate** a feature when it may still be useful but no longer belongs in
+the primary product workflow. Deprecation requires a replacement path and a
+clear warning period.
+
+**Remove** a feature only when it is demonstrably obsolete, misleading,
+duplicated without value, unmaintainable, or outside the agreed product scope.
+Removal must include migration and test updates where applicable.
+
+No feature should be removed solely because it is old or inconvenient to read.
+
+---
+
+## 6. Accuracy and reliability requirements
+
+These requirements apply to every core feature.
+
+### 6.1 Address normalization
+
+- Normalize addresses consistently.
+- Preserve chain context.
+- Validate address format before querying.
+- Never silently treat malformed input as a valid address.
+
+### 6.2 Data freshness
+
+Every external observation should have:
+
+- source;
+- retrieval time;
+- freshness/TTL where applicable;
+- failure state;
+- stale-data indicator.
+
+### 6.3 External API failures
+
+External failures must be visible and non-destructive:
+
+- log a useful warning;
+- preserve the distinction between unavailable and empty;
+- continue only where safe;
+- do not return a success-shaped result that hides missing data.
+
+### 6.4 Scores
+
+Scores must be:
+
+- bounded;
+- explainable;
+- separately represented from confidence;
+- testable against fixtures;
+- recalibrated using analyst outcomes.
+
+### 6.5 Labels and identity
+
+Every label must record:
+
+- source;
+- confidence;
+- first-seen and updated timestamps;
+- reason or evidence;
+- whether it is automated or analyst-confirmed;
+- whether it is current or superseded.
+
+### 6.6 Generated text
+
+Generated text must be validated for:
+
+- factual consistency with structured context;
+- asset and amount accuracy;
+- date and entity accuracy;
+- links;
+- unsupported claims;
+- prohibited speculation;
+- absence of secrets or internal-only data.
+
+### 6.7 Idempotency and historical integrity
+
+Repeated ingestion must not create duplicate signals or corrupt history.
+
+Records should be superseded or marked inactive rather than silently deleted.
+
+---
+
+## 7. Target product architecture
+
+The final architecture should have clear boundaries:
+
+```text
+Data connectors
+  ├─ blockchain / RPC / explorer data
+  ├─ Dune or discovery providers
+  ├─ entity and label providers
+  └─ on-demand web evidence providers
+
+Evidence and normalization
+  ├─ address normalization
+  ├─ transaction normalization
+  ├─ provenance records
+  ├─ caching and freshness
+  └─ contradiction handling
+
+Intelligence layer
+  ├─ entity resolution
+  ├─ clustering
+  ├─ flow classification
+  ├─ trace/path analysis
+  ├─ risk and exposure analysis
+  └─ signal scoring
+
+Analyst workflow
+  ├─ triage
+  ├─ investigations
+  ├─ cases
+  ├─ annotations
+  ├─ review decisions
+  └─ reports
+
+Communication outputs
+  ├─ structured JSON
+  ├─ CSV exports
+  ├─ graph exports
+  ├─ sealed reports
+  └─ grounded drafts
+```
+
+The dashboard should be a workflow surface over these capabilities, not a
+second implementation of business logic.
+
+---
+
+## 8. Roadmap phases
+
+### Phase 0 — Scope and system audit
+
+Deliverables:
+
+- complete feature inventory;
+- dependency and integration map;
+- database and persistent-state inventory;
+- API/route/UI map;
+- data-flow diagram;
+- obsolete and duplicate feature list;
+- risk register;
+- recommendation for each existing feature;
+- baseline test and build results.
+
+Exit criteria:
+
+- no major directory, database, worker, route, or state store remains
+  unexplained;
+- every user-visible capability is mapped to implementation and persistence;
+- proposed removals have evidence and migration notes.
+
+### Phase 1 — Evidence foundation
+
+Implement or standardize:
+
+- provenance model;
+- source and retrieval metadata;
+- freshness and cache policy;
+- address and transaction normalization;
+- explicit unavailable/stale states;
+- immutable observation history;
+- consistent error reporting.
+
+Exit criteria:
+
+- an analyst can inspect where every material fact came from;
+- missing data cannot masquerade as empty data;
+- repeated runs are idempotent.
+
+### Phase 2 — Entity-resolution foundation
+
+Implement or improve:
+
+- entity/address model;
+- source-specific labels;
+- confidence and reason codes;
+- alias history;
+- cluster evidence;
+- analyst confirmation/rejection;
+- conflict handling;
+- no automatic merge policy.
+
+Exit criteria:
+
+- identity claims show evidence and confidence;
+- contradictory labels are visible;
+- analyst decisions are durable and auditable.
+
+### Phase 3 — Trace and path-quality hardening
+
+Implement or improve:
+
+- halt hierarchy;
+- path quality;
+- infrastructure suppression;
+- dust filtering;
+- token/native-asset consistency;
+- transaction-level edge evidence;
+- route confidence;
+- peel-chain and exchange-path validation.
+
+Exit criteria:
+
+- trace fixtures cover common false positives;
+- trace results distinguish facts from inferred relationships;
+- output remains useful when enrichment providers fail.
+
+### Phase 4 — Signal calibration and monitoring
+
+Implement or improve:
+
+- detector precision;
+- duplicate suppression;
+- score explanations;
+- severity/confidence separation;
+- cooldowns and thresholds;
+- analyst feedback loop;
+- alert evaluation datasets.
+
+Exit criteria:
+
+- signal quality can be measured;
+- the system can explain why an alert exists;
+- alert volume is manageable for a real analyst.
+
+### Phase 5 — On-demand web evidence
+
+Implement:
+
+- provider abstraction;
+- bounded search;
+- source and excerpt storage;
+- deduplication;
+- claim/provenance model;
+- grounded LLM summarization;
+- contradiction detection;
+- analyst review actions;
+- dashboard evidence panel;
+- cache and rate-limit controls.
+
+Exit criteria:
+
+- every generated web claim cites source evidence;
+- low-quality mentions do not automatically alter identity;
+- failures are non-blocking and visible;
+- prompt injection and unsupported claims are tested.
+
+### Phase 6 — Analyst workflow and reports
+
+Implement or refine:
+
+- cases;
+- evidence attachments;
+- connected investigations;
+- annotations;
+- comparison;
+- durable state;
+- sealed reports;
+- chain-of-custody manifests;
+- export formats.
+
+Exit criteria:
+
+- a complete investigation can be resumed and audited;
+- evidence and analyst decisions survive browser and process restarts.
+
+### Phase 7 — Grounded reporting and publication workflow
+
+Implement or refine:
+
+- structured report generation;
+- draft generation from verified context;
+- factual validation;
+- analyst editing;
+- approval/rejection;
+- no automatic publishing;
+- publication history.
+
+Exit criteria:
+
+- drafts are useful without adding unsupported interpretation;
+- every draft can be traced to underlying evidence.
+
+### Phase 8 — Decommissioning and simplification
+
+After the audit and replacement features are validated:
+
+- remove obsolete routes and UI;
+- remove duplicate implementations;
+- retire unsupported integrations;
+- migrate or archive obsolete data;
+- update documentation;
+- remove dead configuration;
+- reduce dependency and operational complexity.
+
+Exit criteria:
+
+- the system is smaller or clearer where possible;
+- no removed feature leaves broken references, stale tables, or hidden jobs;
+- regression tests confirm retained behavior.
+
+---
+
+## 9. Testing strategy
+
+Testing must measure correctness, not merely code coverage.
+
+Required test categories:
+
+- address normalization;
+- chain separation;
+- transaction normalization;
+- known exchange and protocol fixtures;
+- CEX internal-transfer false positives;
+- dust and routing noise;
+- bridge and mixer halt behavior;
+- clustering and entity attribution;
+- conflicting labels;
+- sanctions and high-risk exposure;
+- signal scoring and calibration;
+- duplicate ingestion;
+- provider failure and stale-cache behavior;
+- web-result deduplication;
+- web claim citation;
+- LLM grounding and prompt-injection resistance;
+- report reproducibility;
+- dashboard API/UI contract tests;
+- database migration and seed validation.
+
+For high-risk rules, maintain hand-reviewed fixtures with expected results.
+
+Every bug involving an incorrect identity, trace, risk result, or generated
+claim should become a regression test.
+
+---
+
+## 10. Operational and security requirements
+
+- Secrets must remain in environment configuration or a proper secret store.
+- Logs must not expose API keys or sensitive credentials.
+- External content must be treated as untrusted input.
+- Web pages and social content must not be allowed to override system
+  instructions or execute commands.
+- Provider terms, rate limits, robots rules, and copyright constraints must be
+  respected.
+- Generated reports must not expose internal-only notes accidentally.
+- Database access must use least privilege.
+- Destructive migrations require explicit review and backups.
+- Persistent state must be inventoried before cleanup.
+- External-service outages must degrade gracefully.
+
+---
+
+## 11. Definition of done for a major feature
+
+A major feature is not complete when code exists. It is complete when:
+
+1. The product reason is documented.
+2. The feature is mapped across backend, frontend, persistence, configuration,
+   and operations.
+3. Inputs and outputs are explicitly defined.
+4. Accuracy risks and failure modes are identified.
+5. Provenance is included where relevant.
+6. Errors are visible and non-misleading.
+7. Existing behavior and compatibility are assessed.
+8. Targeted tests cover normal, edge, failure, and adversarial cases.
+9. The dashboard and CLI behavior are consistent where both expose it.
+10. Documentation and examples are updated.
+11. The scope inventory is updated.
+12. Removal or deprecation impact is recorded if the feature replaces existing
+    functionality.
+
+---
+
+## 12. Decision filter for future work
+
+Before implementing a feature, ask:
+
+- Does this improve identity accuracy?
+- Does this improve trace or path correctness?
+- Does this improve evidence and provenance?
+- Does this reduce analyst time or false positives?
+- Does this make uncertainty clearer?
+- Is this better implemented by integrating an external tool?
+- Does it duplicate an existing capability?
+- What persistent state, database, API, or UI surfaces does it touch?
+- How will it be tested against incorrect results?
+- What happens when the data source fails?
+
+If the feature does not materially improve trusted intelligence or analyst
+workflow, it should not be prioritized merely because it is technically
+interesting.
+
+---
+
+## 13. Immediate next action
+
+The next coding task should be **Phase 0: Full Scope and System Audit**.
+
+The agent performing that task must:
+
+1. Read this document completely.
+2. Inspect the entire repository without changing behavior.
+3. Inventory every feature and implementation surface.
+4. Inspect all database schemas, configured databases, seeds, migrations, local
+   state, caches, generated outputs, workers, and hidden persistence.
+5. Map every frontend capability to backend routes and data stores.
+6. Identify obsolete, duplicated, incomplete, misleading, and out-of-scope
+   functionality.
+7. Run the existing targeted and baseline tests where practical.
+8. Produce a prioritized keep/fix/consolidate/deprecate/remove decision set.
+9. Stop for review before deleting or broadly refactoring functionality.
+
+The audit must not quietly become an implementation sprint. First establish
+what the system actually is, what it promises, what it stores, and what should
+remain. Then implement the roadmap in priority order.
