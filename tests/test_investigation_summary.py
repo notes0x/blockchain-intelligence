@@ -143,8 +143,19 @@ class TestBuildInvestigationSummary:
         for key in ("schema_version", "address", "chain", "native_token",
                     "generated_at", "identity", "activity", "volume",
                     "balance_sheet", "counterparties", "risk_flags",
-                    "sanctioned", "graph"):
+                    "sanctioned", "graph", "result_type", "result_id",
+                    "status", "request", "web_intelligence", "evidence",
+                    "warnings", "errors"):
             assert key in summary, f"missing key: {key}"
+
+    def test_result_metadata_is_stable_and_machine_readable(self):
+        summary = build_investigation_summary(_report(), CHAIN_CFG)
+        assert summary["result_type"] == "wallet_investigation"
+        assert summary["result_id"] == "investigation:ethereum:0xseed"
+        assert summary["status"] == "completed"
+        assert summary["request"]["address"] == "0xseed"
+        assert summary["web_intelligence"]["status"] == "not_requested"
+        assert summary["evidence"]["status"] == "partial"
 
     def test_identity_and_native_token_mapped_correctly(self):
         summary = build_investigation_summary(_report(), CHAIN_CFG)

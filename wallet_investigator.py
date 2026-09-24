@@ -3018,6 +3018,15 @@ def build_investigation_summary(report: dict, chain_cfg: dict,  # NEW: Structure
 
     summary = {
         "schema_version": 1,
+        "result_type": "wallet_investigation",
+        "result_id": f"investigation:{report.get('chain', 'ethereum')}:{str(report.get('address', '')).lower()}",
+        "status": "completed",
+        "request": {
+            "chain": report.get("chain"),
+            "address": report.get("address"),
+            "enrich_usd": report.get("enrich_usd"),
+            "web_enrichment": "not_requested",
+        },
         "address":        report.get("address"),
         "chain":          report.get("chain"),
         "native_token":   chain_cfg.get("native_token", "ETH"),
@@ -3067,6 +3076,19 @@ def build_investigation_summary(report: dict, chain_cfg: dict,  # NEW: Structure
             "nodes": G.number_of_nodes() if G is not None else 0,
             "edges": G.number_of_edges() if G is not None else 0,
         },
+        "web_intelligence": {
+            "status": "not_requested",
+            "mentions": [],
+            "claims": [],
+            "contradictions": [],
+            "summary": None,
+        },
+        "evidence": {
+            "status": "partial",
+            "evidence_ids": [],
+        },
+        "warnings": [],
+        "errors": [],
     }
     return _json_safe(summary)
 

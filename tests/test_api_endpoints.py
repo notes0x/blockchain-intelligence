@@ -452,6 +452,38 @@ class TestReportGeneration:
 
 
 class TestErrorsAreJsonNotHtml:
+    def test_trace_result_includes_canonical_metadata(self, client, monkeypatch, tmp_path):
+        job_id = "trace-contract-1"
+        address = "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911"
+        short = f"{address[:8]}...{address[-4:]}"
+        out_dir = tmp_path / short
+        out_dir.mkdir(parents=True)
+        (out_dir / "trace_deadbeef_forward.csv").write_text(
+            "from,to,weight,tx_hash,block\n"
+            f"{address},0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,1.5,0xtx,123\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(app_module, "PROJECT_DIR", tmp_path)
+        monkeypatch.setitem(app_module.jobs, job_id, {
+            "address": address,
+            "direction": "forward",
+            "status": "done",
+            "chain": "ethereum",
+            "depth": 2,
+        })
+
+        resp = client.get(f"/api/trace/result/{job_id}")
+
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["schema_version"] == "1.0"
+        assert data["result_type"] == "multi_hop_trace"
+        assert data["result_id"] == f"trace:{job_id}"
+        assert data["status"] == "completed"
+        assert data["request"]["seed_address"] == address
+        assert len(data["edges"]) == 1
+        assert len(data["nodes"]) == 2
+
     def test_unknown_trace_job_404_json(self, client):
         resp = client.get("/api/trace/result/no-such-job")
         assert resp.status_code == 404

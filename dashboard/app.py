@@ -684,7 +684,36 @@ def api_trace_result(job_id: str):
         for addr in node_ids
     ]
 
-    return jsonify({"edges": edges, "nodes": graph_nodes, "status": job["status"], "address": address})
+    trace_status = job["status"]
+    if trace_status == "done":
+        trace_status = "completed"
+    elif trace_status in ("error", "failed"):
+        trace_status = "failed"
+    return jsonify({
+        "schema_version": "1.0",
+        "result_type": "multi_hop_trace",
+        "result_id": f"trace:{job_id}",
+        "status": trace_status,
+        "request": {
+            "chain": job.get("chain", "ethereum"),
+            "seed_address": seed,
+            "direction": direction,
+            "max_depth": job.get("depth"),
+            "min_eth": job.get("min_eth"),
+            "min_usd": job.get("min_usd") or None,
+        },
+        # Legacy dashboard fields remain at the top level for compatibility.
+        "edges": edges,
+        "nodes": graph_nodes,
+        "summary": {
+            "node_count": len(graph_nodes),
+            "edge_count": len(edges),
+            "direction": direction,
+        },
+        "warnings": [],
+        "errors": [],
+        "address": address,
+    })
 
 
 # ── NEW: EdgeInvestigationPanel — paginated edge transactions ──────────────────

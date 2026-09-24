@@ -858,9 +858,20 @@ canonical evidence/entity/investigation contract design and schema
 reconciliation that follows that audit.
 
 The canonical contract design is recorded in
-[CANONICAL_CONTRACTS.md](./CANONICAL_CONTRACTS.md). Implementation should
-start with typed builders and serialization tests before changing production
-logic.
+[CANONICAL_CONTRACTS.md](./CANONICAL_CONTRACTS.md). The additive builders are
+implemented in `core/contracts.py`, and the first production result paths now
+expose canonical metadata while preserving legacy dashboard fields:
+
+- wallet investigation summaries include result identity, request metadata,
+  provider/evidence placeholders, and warnings/errors;
+- multi-hop trace results include the same metadata plus trace request and
+  graph counts;
+- legacy `edges`, `nodes`, `address`, and investigation summary fields remain
+  available during migration.
+
+The next implementation task is to migrate dashboard consumers to read the
+canonical metadata, then replace placeholder evidence/provider states with
+persisted provenance before introducing web intelligence.
 
 The agent performing that task must:
 

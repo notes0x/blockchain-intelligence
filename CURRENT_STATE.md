@@ -9,10 +9,12 @@
   node tooltips, risk indicators — all already built before this session
 
 ## Current priority
-The next priority is the scope-audit follow-up documented in
-`SCOPE_AUDIT.md`: reconcile the live PostgreSQL database with both schema
-files, define canonical evidence/entity/investigation contracts, and review
-consolidation or deprecation proposals before adding more features.
+The scope audit and live PostgreSQL reconciliation are complete. Canonical
+contracts are documented in `CANONICAL_CONTRACTS.md`, implemented additively
+in `core/contracts.py`, and now exposed by investigation summaries and
+multi-hop trace results without removing legacy dashboard fields. The next
+priority is migrating dashboard consumers to the canonical metadata, followed
+by persisted evidence/provenance and provider-state storage.
 
 Historical “remaining” items from earlier sessions are not authoritative
 without verification against the current code and product roadmap.
