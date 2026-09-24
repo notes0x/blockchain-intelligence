@@ -21,6 +21,10 @@ wallet investigation and multi-hop trace, including combined scenarios and
 dashboard output expectations, read
 [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md).
 
+The current read-only repository inventory and product-fit assessment is
+recorded in [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Agents must review it before
+proposing removals, migrations, or broad refactors.
+
 ---
 
 ## 1. Product direction
@@ -844,7 +848,10 @@ interesting.
 
 ## 13. Immediate next action
 
-The next coding task should be **Phase 0: Full Scope and System Audit**.
+The initial Phase 0 audit is recorded in
+[SCOPE_AUDIT.md](./SCOPE_AUDIT.md). The next coding task should be the
+authorized live-database reconciliation and canonical contract design that
+follows that audit.
 
 The agent performing that task must:
 
@@ -862,7 +869,9 @@ The agent performing that task must:
 
 The audit must not quietly become an implementation sprint. First establish
 what the system actually is, what it promises, what it stores, and what should
-remain. Then implement the roadmap in priority order.
+remain. That read-only audit has now been completed; implementation should
+proceed only after its live-database access limitation and recommendations are
+reviewed.
 
 After the scope audit, agents must use
 [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md) as the target

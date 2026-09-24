@@ -4,7 +4,7 @@ Python toolkit for on-chain wallet investigation, multi-hop fund tracing, and au
 
 Built for professional blockchain intelligence analysis, this system combines deep-dive forensic tools, an automated discovery platform, and an interactive **web dashboard** for graph analysis, exposure scoring, and case management.
 
-> **494 Python tests · 83 frontend tests · all green.** See [`REFERENCE.md`](REFERENCE.md) for the full command reference and the v6 feature list.
+> **510 Python tests · 131 frontend tests · all green in the available test environments.** See [`REFERENCE.md`](REFERENCE.md) for the full command reference and the v6 feature list.
 
 ---
 

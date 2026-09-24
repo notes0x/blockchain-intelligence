@@ -1,0 +1,416 @@
+# Full System Scope Audit
+
+**Audit mode:** Read-only inventory and product-fit assessment  
+**Audit date:** 2026-09-24  
+**Product contract:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md)  
+**Output contract:** [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md)
+
+## Executive conclusion
+
+The repository is a substantial working prototype with two overlapping
+operational systems:
+
+1. a Layer 1 wallet investigation and multi-hop tracing toolkit; and
+2. a Layer 2 exchange-flow, monitoring, triage, entity, signal, and draft
+   platform.
+
+It also contains a Flask/React dashboard that integrates both layers.
+
+The system should **not be broadly deleted or rewritten yet**. The existing
+tests are green and the retained core capabilities are aligned with the
+product direction. However, the audit found important scope and trust issues
+that should be addressed before feature expansion:
+
+- the repository contains multiple triage and alert paths with overlapping
+  responsibilities;
+- provenance is not yet a uniform cross-system concept;
+- web intelligence enrichment is not implemented;
+- the database schema and live database could not be compared because the
+  local PostgreSQL server is running but the current shell user cannot
+  authenticate to the configured database role;
+- frontend build dependencies are not installed in this worktree;
+- several reference documents contain stale test counts and historical
+  “remaining work” that no longer matches the code;
+- runtime state is split across PostgreSQL, JSON, CSV, caches, generated
+  investigation directories, dashboard state/evidence, and browser
+  localStorage.
+
+The highest-confidence recommendation is to **keep the forensic and
+case-workflow core, consolidate duplicate operational paths, and harden
+evidence/provenance and identity accuracy before adding more detectors or
+LLM features**.
+
+---
+
+## 1. Audit evidence and validation
+
+### Repository footprint
+
+The audit found:
+
+- 202 tracked files before the new roadmap documents;
+- 203 non-Git files visible in the worktree;
+- 20 top-level Python modules/scripts;
+- a 172 KB `wallet_investigator.py`;
+- a 99 KB `multi_hop_tracer.py`;
+- a 143 KB `dashboard/app.py`;
+- a 180 KB `chain_monitor.py`;
+- 38 frontend component files plus graph utilities and tests;
+- 17 Python test files under `tests/`;
+- 13 dashboard/superpowers design and planning documents.
+
+### Baseline validation
+
+| Check | Result | Interpretation |
+|---|---:|---|
+| `python -m pytest tests/ -q` | **510 passed** | Existing Python behavior is covered and currently green |
+| `python -m compileall -q .` | **Passed** | Python sources compile |
+| `cd dashboard/frontend && npm test` | **Passed** | Frontend unit tests pass when run from the frontend project |
+| `cd dashboard/frontend && npm run build` | **Blocked** | `vite` is unavailable because frontend dependencies are not installed |
+| Root-level `npm test` / `npm run build` | **Expected failure** | No root `package.json`; commands must run in `dashboard/frontend` |
+| Live PostgreSQL inspection | **Blocked** | PostgreSQL is running, but role `digitalhub` does not exist and `sudo` cannot authenticate |
+
+The frontend build failure is an environment/dependency issue, not evidence of
+a source failure. It must be rerun after dependencies are installed according
+to the repository's normal setup.
+
+---
+
+## 2. Implemented capability inventory
+
+### A. Layer 1 forensic engine
+
+**Locations:** `wallet_investigator.py`, `multi_hop_tracer.py`,
+`investigation_toolkit.py`
+
+| Capability | Current assessment | Recommendation |
+|---|---|---|
+| Wallet transaction collection | Core product value | Keep; harden provenance and failure states |
+| Internal transaction collection | Core product value | Keep; test against missing/partial explorer data |
+| ERC-20 collection | Core product value | Keep; validate token/value normalization |
+| Identity and label lookup | Core product value, high risk | Fix and make confidence/provenance explicit |
+| Risk flags | Core product value, high risk | Fix/calibrate; separate evidence from inference |
+| Sanctions screening | Important support capability | Keep; expose stale/unavailable state |
+| Price/USD enrichment | Important support capability | Keep; make source/freshness visible |
+| Counterparty analysis | Core product value | Keep; add evidence links and deterministic summaries |
+| Graph construction and metrics | Core product value | Keep; distinguish direct and inferred edges |
+| GEXF/GraphML export | Supporting analyst capability | Keep; validate export metadata |
+| PDF/structured summary export | Core workflow output | Keep; align with output specification |
+| Forward/backward BFS trace | Core product value | Keep; harden path quality and false-positive controls |
+| Bridge detection | Supporting trace capability | Keep; record confidence and source |
+| Cluster analysis | High-value but attribution-sensitive | Fix/calibrate before using as identity evidence |
+| Mempool watcher | Optional operational feature | Deprioritize until integrated, tested, and justified |
+| `investigation_toolkit.py` utilities | Useful analyst support, separate path | Keep provisionally; consolidate duplicate logic later |
+
+The Layer 1 code is governed by historical additive-only constraints in
+`CLAUDE.md` and `GEMINI.md`. Those constraints should be reconciled with the
+new product roadmap before large changes are made.
+
+### B. Layer 2 intelligence platform
+
+**Locations:** `core/`, `entity_manager.py`, `flow_classifier.py`,
+`dune_connector.py`, `signal_engine.py`, `enrichment.py`, `tweet_generator.py`,
+`draft_queue.py`, `main.py`
+
+| Capability | Current assessment | Recommendation |
+|---|---|---|
+| PostgreSQL entity/address store | Essential product foundation | Keep; add provenance and chain-safe identity |
+| Address labels and historical labels | Essential | Keep; strengthen supersession and analyst decisions |
+| Entity positions/P&L | Useful reporting context | Keep only with verified accounting semantics |
+| CEX wallet reference data | Essential classifier input | Keep; add source/version/freshness |
+| DEX/DeFi reference data | Essential classifier input | Keep; add source/version/freshness |
+| Dune withdrawal ingestion | Discovery dependency | Keep behind provider abstraction |
+| Dune deposit ingestion | Useful but optional | Keep; measure coverage and false positives |
+| Flow pattern classification | Product-relevant | Keep; calibrate against reviewed fixtures |
+| Signal scoring | Product-relevant but currently heuristic | Fix; separate score, severity, and confidence |
+| Duplicate signal prevention | Essential reliability behavior | Keep and expand to near-duplicate detection |
+| Address enrichment queue | Useful support workflow | Keep; unify with future web evidence queue |
+| LLM tweet generation | Secondary output | Keep only as grounded draft generation |
+| Draft review/approval queue | Important human control | Keep; align statuses and workflow terminology |
+| Scheduled pipeline | Useful operational mode | Keep after observability and failure semantics improve |
+
+The central product risk in Layer 2 is not missing features. It is that labels,
+scores, and generated narratives can appear more certain than the evidence
+supports.
+
+### C. Monitoring and triage
+
+**Locations:** `chain_monitor.py`, `triage_alerts.py`,
+`auto_triage_worker.py`, `alerts/`, `watchlist.py`
+
+| Capability | Current assessment | Recommendation |
+|---|---|---|
+| Known-address monitoring | Valuable detection input | Keep; add provenance and evaluation metrics |
+| Fan-in detection | Valuable but noisy | Keep; calibrate and suppress infrastructure |
+| Velocity detection | Valuable but noisy | Keep; calibrate thresholds and wallet-age effects |
+| Spoof-token monitoring | Specialized detector | Keep provisionally; prove analyst value |
+| Watchlist | Core analyst workflow | Keep; migrate toward durable audited storage |
+| Manual triage | Core analyst workflow | Keep; unify records with cases/signals |
+| Automated triage subprocess | Useful bridge but duplicated architecture | Consolidate behind one triage service |
+| CSV triage logs | Legacy persistence path | Migrate or formally retain as append-only evidence |
+
+The monitoring system and Layer 2 signal system currently overlap in detection,
+triage, and persistence. This is the highest-priority consolidation area.
+
+### D. Dashboard
+
+**Locations:** `dashboard/app.py`, `dashboard/frontend/src/`
+
+Implemented dashboard areas:
+
+- Home
+- Control
+- Monitor
+- Triage
+- Signals
+- Investigate
+- Trace
+- Compare
+- Cases
+
+Implemented supporting capabilities include:
+
+- streaming investigation and trace jobs;
+- structured investigation summaries;
+- interactive graph analysis;
+- USD filtering;
+- entity clustering;
+- path highlighting;
+- timeline controls;
+- annotations;
+- node intelligence;
+- exposure scoring;
+- evidence upload and manifests;
+- sealed reports;
+- durable dashboard state;
+- watchlist controls;
+- labels;
+- cases and case artifacts;
+- signal generation and ignoring;
+- system monitor, pipeline, enrichment, and triage controls.
+
+**Recommendation:** Keep the dashboard as the analyst workflow surface, but
+make it consume shared backend contracts rather than duplicating business
+logic. Add a dedicated web-evidence panel only after the backend evidence model
+exists.
+
+---
+
+## 3. Persistent state and hidden surfaces
+
+### PostgreSQL schemas
+
+The repository defines two SQL entrypoints:
+
+- `db/schema.sql`
+- `db/cases_schema.sql`
+
+The primary schema includes:
+
+- `entities`
+- `addresses`
+- `address_labels`
+- `entity_positions`
+- `signal_events`
+- `entity_activity_log`
+- `dex_contracts`
+- `cex_wallets`
+- `enrichment_jobs`
+- timestamp triggers and indexes
+
+The case schema includes:
+
+- `cases`
+- `case_artifacts`
+
+There is no formal migration framework. The case schema is applied separately
+from the primary schema. This is a deployment and reproducibility risk.
+
+### Files and local state
+
+The audit identified these persistent or semi-persistent paths:
+
+- `watchlist.json`
+- `known_labels_supplement.json`
+- `alerts/triage/triage_state.json`
+- `alerts/triage/triage_log.csv` when runtime-generated
+- `alerts/triage/auto_triage_results.csv` when runtime-generated
+- `alerts/chain_monitor_alerts.csv` when runtime-generated
+- `alerts/chain_monitor_state.json` when runtime-generated
+- `alerts/fan_in_excludes.json` when runtime-generated
+- `_cache/prices.json`
+- sanctions cache files when created
+- `logs/`
+- `checkpoints/`
+- per-address investigation directories
+- `dashboard/evidence/`
+- `dashboard/cache/`
+- `dashboard/state/`
+- frontend `localStorage` keys for navigation, history, compare state,
+  graph state, filters, annotations, and recent activity
+- frontend `.design-sync/` configuration and previews
+
+The `.gitignore` excludes many runtime outputs, but
+`alerts/triage/triage_state.json` is currently tracked despite being runtime
+state. This must be deliberately classified as either fixture data or local
+state and handled consistently.
+
+### Database access finding
+
+A PostgreSQL 16 server is running locally and has an `onchain_intel` process,
+but this shell could not inspect it:
+
+- the default shell role `digitalhub` does not exist;
+- `sudo -u postgres` requires an interactive password in this environment.
+
+The live database must be inspected by an authorized operator before any schema
+cleanup, migration, or data deletion is attempted.
+
+---
+
+## 4. Scope and product-fit decisions
+
+### Keep as core
+
+- wallet investigation;
+- multi-hop tracing;
+- entity/address intelligence;
+- evidence-backed risk and exposure analysis;
+- monitoring and signal triage;
+- cases and durable analyst workflow;
+- structured reports and graph exports;
+- grounded draft generation with human approval;
+- watchlists.
+
+### Fix before expansion
+
+- identity confidence and source provenance;
+- source freshness and unavailable-state handling;
+- trace path quality and infrastructure suppression;
+- risk-score calibration;
+- duplicate/near-duplicate signal handling;
+- consistency between CLI, dashboard, database, JSON, and CSV outputs;
+- case and evidence persistence;
+- database migration/deployment process;
+- generated draft factual validation;
+- frontend build/documentation setup;
+- runtime-state classification.
+
+### Consolidate
+
+- `triage_alerts.py`, `auto_triage_worker.py`, and dashboard triage flow;
+- CSV triage state with database-backed case/signal history;
+- labels in `KNOWN_LABELS`, `known_labels_supplement.json`, PostgreSQL, and
+  provider caches;
+- investigation/trace output contracts between CLI and dashboard;
+- configuration and threshold definitions;
+- duplicate graph/entity/risk helper logic between backend and frontend.
+
+### Deprioritize or make opt-in
+
+- `MempoolWatcher` until it has a clear analyst use case and operational
+  integration;
+- specialized spoof-token monitoring unless evaluation shows material value;
+- broad new detectors before existing detector precision is measured;
+- automatic continuous web crawling;
+- automatic public publishing.
+
+### Do not remove yet
+
+The audit does not provide sufficient evidence to remove:
+
+- `investigation_toolkit.py`;
+- existing graph features;
+- case artifacts;
+- bridge/sanctions/price enrichment;
+- monitor detectors;
+- legacy CSV triage outputs.
+
+These may be consolidated or deprecated after usage, accuracy, and migration
+evidence is collected.
+
+---
+
+## 5. Highest-priority risks
+
+### Critical product risks
+
+1. Incorrect entity attribution presented as fact.
+2. Trace paths that imply meaningful relationships when they are routing or
+   infrastructure noise.
+3. Risk scores without clear evidence and calibration.
+4. Web or LLM claims being treated as verified identity.
+5. Data loss or inconsistency caused by split persistence paths.
+
+### High operational risks
+
+1. No migration framework for two separately applied database schemas.
+2. Live database state has not yet been reconciled with repository schemas.
+3. Runtime JSON/CSV state is mixed with durable product history.
+4. Frontend build is not reproducible in the current worktree without
+   dependency installation.
+5. Historical documentation gives stale test counts and status.
+
+### Medium risks
+
+1. Multiple thresholds and priority vocabularies exist across components.
+2. Some optional providers can fail without a consistent evidence status.
+3. Specialized detectors may add noise before their precision is known.
+4. Dashboard APIs and CLI outputs have evolved incrementally rather than from
+   one versioned result contract.
+
+---
+
+## 6. Immediate implementation order
+
+No broad removal should happen until the live database has been inspected by an
+authorized operator and the findings below are reviewed.
+
+Recommended order:
+
+1. Establish a versioned evidence/provenance model.
+2. Reconcile the live PostgreSQL schema and data with both SQL files.
+3. Define one canonical entity/address/label authority model.
+4. Define one canonical investigation and trace result contract.
+5. Consolidate triage persistence and score terminology.
+6. Add high-value accuracy fixtures for identity and path quality.
+7. Implement on-demand web evidence enrichment.
+8. Add web evidence to the dashboard and reports.
+9. Re-evaluate specialized detectors and MempoolWatcher.
+10. Deprecate or remove only after migration and regression coverage.
+
+---
+
+## 7. Audit confidence
+
+| Area | Confidence | Reason |
+|---|---:|---|
+| Repository file/module inventory | 9/10 | Direct filesystem and source inspection |
+| CLI/backend/frontend surface mapping | 9/10 | Direct entrypoint, route, component, and API inspection |
+| Persistence-path inventory | 8/10 | Direct code, ignore rules, and runtime artifact inspection |
+| PostgreSQL schema-file inventory | 9/10 | Direct SQL inspection |
+| Live database contents | 1/10 | Server detected but authorization prevented inspection |
+| Existing test baseline | 9/10 | 510 Python tests and frontend tests executed |
+| Product-fit recommendations | 8/10 | Based on roadmap/output contract and implementation evidence |
+| Obsolete-feature removal decisions | 5/10 | Usage and live-data evidence are not yet sufficient for deletion |
+
+The recommendations are strong enough to guide the next implementation phase,
+but not strong enough to justify destructive cleanup of the live database or
+removal of ambiguous features.
+
+---
+
+## 8. Required follow-up from the next coding agent
+
+The next agent should read this audit, then:
+
+1. obtain authorized read-only access to the live `onchain_intel` database;
+2. compare live tables, columns, indexes, triggers, row counts, and data age
+   with both SQL files;
+3. inspect runtime state and generated outputs on the deployment host;
+4. verify the dashboard build after installing the declared frontend
+   dependencies;
+5. create a canonical feature-to-surface matrix;
+6. propose migrations and deprecations for review;
+7. avoid deleting or broadly refactoring until those proposals are approved.
+
