@@ -16,6 +16,11 @@ This document is a product and engineering direction document. It is not a
 request to immediately delete existing code. Removal or deprecation must follow
 the scope-audit process below and must be supported by evidence.
 
+For the detailed contract describing the expected result of every successful
+wallet investigation and multi-hop trace, including combined scenarios and
+dashboard output expectations, read
+[INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md).
+
 ---
 
 ## 1. Product direction
@@ -858,3 +863,7 @@ The agent performing that task must:
 The audit must not quietly become an implementation sprint. First establish
 what the system actually is, what it promises, what it stores, and what should
 remain. Then implement the roadmap in priority order.
+
+After the scope audit, agents must use
+[INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md) as the target
+contract for the retained investigation and tracing workflow.
