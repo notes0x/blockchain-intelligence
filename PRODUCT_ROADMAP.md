@@ -25,6 +25,10 @@ The current read-only repository inventory and product-fit assessment is
 recorded in [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Agents must review it before
 proposing removals, migrations, or broad refactors.
 
+The shared target data contracts are defined in
+[CANONICAL_CONTRACTS.md](./CANONICAL_CONTRACTS.md). New backend, CLI,
+dashboard, database, and enrichment work must conform to those contracts.
+
 ---
 
 ## 1. Product direction
@@ -848,10 +852,15 @@ interesting.
 
 ## 13. Immediate next action
 
-The initial Phase 0 audit is recorded in
+The initial Phase 0 audit and read-only live-database inventory are recorded in
 [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). The next coding task should be the
-authorized live-database reconciliation and canonical contract design that
-follows that audit.
+canonical evidence/entity/investigation contract design and schema
+reconciliation that follows that audit.
+
+The canonical contract design is recorded in
+[CANONICAL_CONTRACTS.md](./CANONICAL_CONTRACTS.md). Implementation should
+start with typed builders and serialization tests before changing production
+logic.
 
 The agent performing that task must:
 

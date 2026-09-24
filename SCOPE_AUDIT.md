@@ -25,9 +25,9 @@ that should be addressed before feature expansion:
   responsibilities;
 - provenance is not yet a uniform cross-system concept;
 - web intelligence enrichment is not implemented;
-- the database schema and live database could not be compared because the
-  local PostgreSQL server is running but the current shell user cannot
-  authenticate to the configured database role;
+- the live database contains constraints that are not declared in the
+  repository SQL;
+- several foundational tables are empty despite being modeled;
 - frontend build dependencies are not installed in this worktree;
 - several reference documents contain stale test counts and historical
   “remaining work” that no longer matches the code;
@@ -39,6 +39,9 @@ The highest-confidence recommendation is to **keep the forensic and
 case-workflow core, consolidate duplicate operational paths, and harden
 evidence/provenance and identity accuracy before adding more detectors or
 LLM features**.
+
+The target shared data shapes for that work are defined in
+[CANONICAL_CONTRACTS.md](./CANONICAL_CONTRACTS.md).
 
 ---
 
@@ -255,16 +258,60 @@ The `.gitignore` excludes many runtime outputs, but
 state. This must be deliberately classified as either fixture data or local
 state and handled consistently.
 
-### Database access finding
+### Live database reconciliation
 
-A PostgreSQL 16 server is running locally and has an `onchain_intel` process,
-but this shell could not inspect it:
+Read-only access was subsequently provided and the live `onchain_intel`
+database was inspected. It contains the expected 11 public tables:
 
-- the default shell role `digitalhub` does not exist;
-- `sudo -u postgres` requires an interactive password in this environment.
+- `address_labels`: 6,865 rows
+- `addresses`: 8,027 rows
+- `case_artifacts`: 11 rows
+- `cases`: 4 rows
+- `cex_wallets`: 0 rows
+- `dex_contracts`: 10 rows
+- `enrichment_jobs`: 127 rows
+- `entities`: 10 rows
+- `entity_activity_log`: 0 rows
+- `entity_positions`: 0 rows
+- `signal_events`: 396 rows
 
-The live database must be inspected by an authorized operator before any schema
-cleanup, migration, or data deletion is attempted.
+The expected extensions are present: `pg_trgm`, `plpgsql`, and `uuid-ossp`.
+
+Verified data distributions:
+
+- `signal_events`: 300 `pending`, 94 `drafted`, 2 `ignored`
+- `signal_events`: 244 `cex_withdrawal_hold`, 152 `cex_deposit`
+- `addresses`: all 8,027 are on Ethereum
+- `enrichment_jobs`: 102 `queued`, 25 `skipped`
+- all 4 cases are `open` with `REVIEW` priority
+
+Verified integrity checks:
+
+- zero orphaned address-to-entity references;
+- zero orphaned signal entity references;
+- zero orphaned case artifacts;
+- zero duplicate non-null signal transaction hashes;
+- zero null signal transaction hashes;
+- zero null signal sender or receiver addresses.
+
+Important live-schema differences from the repository SQL:
+
+1. `entities` has a live unique constraint on `name`, but `db/schema.sql`
+   does not declare it.
+2. `enrichment_jobs` has a live unique constraint on `address`, but
+   `db/schema.sql` does not declare it.
+3. The live database has the expected signal, activity, and position unique
+   constraints from the schema.
+4. The live `cex_wallets`, `entity_activity_log`, and `entity_positions` tables
+   are empty. These are modeled as active product capabilities but are not
+   currently populated in this database.
+5. 102 enrichment jobs remain queued, so enrichment operational state is not
+   fully drained.
+
+The live database is structurally healthy enough for read-only development, but
+the repository SQL is not a complete representation of deployed schema state.
+A migration/schema reconciliation must be completed before fresh environments
+can be assumed to behave like this database.
 
 ---
 
@@ -345,7 +392,7 @@ evidence is collected.
 ### High operational risks
 
 1. No migration framework for two separately applied database schemas.
-2. Live database state has not yet been reconciled with repository schemas.
+2. Repository SQL is missing two constraints present in the live database.
 3. Runtime JSON/CSV state is mixed with durable product history.
 4. Frontend build is not reproducible in the current worktree without
    dependency installation.
@@ -389,7 +436,7 @@ Recommended order:
 | CLI/backend/frontend surface mapping | 9/10 | Direct entrypoint, route, component, and API inspection |
 | Persistence-path inventory | 8/10 | Direct code, ignore rules, and runtime artifact inspection |
 | PostgreSQL schema-file inventory | 9/10 | Direct SQL inspection |
-| Live database contents | 1/10 | Server detected but authorization prevented inspection |
+| Live database contents | 8/10 | Read-only inventory completed; deployment history and runtime-host context still need confirmation |
 | Existing test baseline | 9/10 | 510 Python tests and frontend tests executed |
 | Product-fit recommendations | 8/10 | Based on roadmap/output contract and implementation evidence |
 | Obsolete-feature removal decisions | 5/10 | Usage and live-data evidence are not yet sufficient for deletion |
@@ -404,13 +451,11 @@ removal of ambiguous features.
 
 The next agent should read this audit, then:
 
-1. obtain authorized read-only access to the live `onchain_intel` database;
-2. compare live tables, columns, indexes, triggers, row counts, and data age
-   with both SQL files;
-3. inspect runtime state and generated outputs on the deployment host;
-4. verify the dashboard build after installing the declared frontend
+1. compare the live constraints and row-state findings above with deployment
+   history and intended code behavior;
+2. inspect runtime state and generated outputs on the deployment host;
+3. verify the dashboard build after installing the declared frontend
    dependencies;
-5. create a canonical feature-to-surface matrix;
-6. propose migrations and deprecations for review;
-7. avoid deleting or broadly refactoring until those proposals are approved.
-
+4. create a canonical feature-to-surface matrix;
+5. propose migrations and deprecations for review;
+6. avoid deleting or broadly refactoring until those proposals are approved.
