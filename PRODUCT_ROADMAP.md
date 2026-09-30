@@ -867,13 +867,18 @@ reviews, and case attachments. It remains incomplete against the roadmap exit
 criteria. Phase 6 also has review and attachment capabilities, while broader
 reporting, chain-of-custody, and export goals remain future work.
 
-**Recommended next implementation task:** harden public intelligence before
-adding generative claim summaries. Add adversarial regression tests for
-untrusted source text and prompt-injection attempts; verify that optional LLM
-output remains limited to exact, cited excerpts present in persisted evidence.
-Keep model assistance default-off and prevent source or model output from
-changing entity labels. Only after this is validated should a grounded
-cross-source contradiction model be designed and tested.
+**Public-intelligence hardening completed in the current implementation:**
+the excerpt-selection prompt treats titles and snippets as untrusted data,
+and adversarial regression tests verify that prompt-injection text cannot
+induce fabricated quotations or override persisted citations and `reported`
+claim status. Optional model assistance remains disabled by default.
+
+**Recommended next implementation task:** define and test a grounded
+cross-source contradiction model before enabling claim-level generation.
+Specify how claims are extracted, cited, compared, and marked as supporting,
+contradicting, or unresolved; preserve source-specific provenance and require
+analyst review. Do not let disagreement between sources silently resolve
+identity or entity labels.
 
 Phases 1–4 still need explicit acceptance-status reviews against their exit
 criteria; existing functionality alone is not proof that those phases are

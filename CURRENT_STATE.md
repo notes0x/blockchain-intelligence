@@ -4,7 +4,7 @@
 - Watchlist system (watchlist.py singleton, watchlist.json, signal_engine
   floor score 75, chain_monitor hot-reload every 30 blocks, Flask CRUD API,
   WatchButton.jsx in SignalsTab, Watch + Label in TraceGraph context menu)
-- 567 Python tests and 139 frontend tests passing; Vite production build succeeds
+- 569 Python tests and 139 frontend tests passing; Vite production build succeeds
 - Graph enhancements: right-click menu, edge labels, category filters,
   node tooltips, risk indicators — all already built before this session
 
@@ -59,9 +59,12 @@ Saved mentions can be attached to the active case as `web_evidence` artifacts,
 using the persisted source snapshot and linking evidence to the case. Model
 assistance remains limited to exact excerpt selection; contradiction
 resolution, full-page retrieval, and paraphrased claim summaries remain future
-work. The recommended next task is adversarial testing of untrusted source
-content and prompt-injection attempts, confirming that optional LLM output
-cannot exceed exact persisted quotations or affect identity labels.
+work. The excerpt-selection prompt explicitly treats source text as untrusted.
+Adversarial tests verify that prompt-injection text cannot induce fabricated
+quotes or override source citations and `reported` claim status. Model
+assistance remains disabled by default. The next product task is to define and
+test cross-source contradiction handling before enabling claim-level
+generation.
 Tavily's POST REST adapter is the default, with keyless Search mode when
 `WEB_SEARCH_API_KEY` is unset; its live response shape was smoke-tested
 separately.
@@ -69,6 +72,6 @@ separately.
 Historical “remaining” items from earlier sessions are not authoritative
 without verification against the current code and product roadmap.
 
-## Test count: 567 Python + 139 frontend
+## Test count: 569 Python + 139 frontend
 ## Build: `cd dashboard/frontend && npm run build` (NOT react-scripts)
 ## DB: UNIQUE(tx_hash) on signal_events
