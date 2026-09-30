@@ -3147,8 +3147,8 @@ def write_investigation_summary(report: dict, chain_cfg: dict, out_dir: str,  # 
                 evidence_type="report_snapshot",
                 status="derived",
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"  [!!] Investigation evidence persistence unavailable: {exc}")
 
         return path
     except Exception as e:
