@@ -850,12 +850,35 @@ interesting.
 
 ---
 
-## 13. Immediate next action
+## 13. Current status and immediate next action
 
-The initial Phase 0 audit and read-only live-database inventory are recorded in
-[SCOPE_AUDIT.md](./SCOPE_AUDIT.md). The next coding task should be the
-canonical evidence/entity/investigation contract design and schema
-reconciliation that follows that audit.
+Phase 0 scope audit is complete; findings and limitations are recorded in
+[SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Canonical contracts are implemented
+additively in `core/contracts.py` and are exposed by wallet-investigation
+summaries and multi-hop trace results while preserving legacy fields.
+
+The evidence foundation is in place: append-only evidence records, result
+links, freshness, review dispositions, and case-artifact persistence are
+implemented, with local migrations `001`–`003` applied.
+
+Phase 5, on-demand web evidence, has a working initial release: exact-address
+matching, bounded source-tier-ranked results, citations, persistence, analyst
+reviews, and case attachments. It remains incomplete against the roadmap exit
+criteria. Phase 6 also has review and attachment capabilities, while broader
+reporting, chain-of-custody, and export goals remain future work.
+
+**Recommended next implementation task:** harden public intelligence before
+adding generative claim summaries. Add adversarial regression tests for
+untrusted source text and prompt-injection attempts; verify that optional LLM
+output remains limited to exact, cited excerpts present in persisted evidence.
+Keep model assistance default-off and prevent source or model output from
+changing entity labels. Only after this is validated should a grounded
+cross-source contradiction model be designed and tested.
+
+Phases 1–4 still need explicit acceptance-status reviews against their exit
+criteria; existing functionality alone is not proof that those phases are
+complete. Use [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md)
+as the target contract for retained investigation and tracing behavior.
 
 The canonical contract design is recorded in
 [CANONICAL_CONTRACTS.md](./CANONICAL_CONTRACTS.md). The additive builders are
@@ -869,15 +892,10 @@ expose canonical metadata while preserving legacy dashboard fields:
 - legacy `edges`, `nodes`, `address`, and investigation summary fields remain
   available during migration.
 
-The next implementation task is to migrate dashboard consumers to read the
-canonical metadata, then replace placeholder evidence/provider states with
-persisted provenance before introducing web intelligence.
-
-The first additive provenance migration is now drafted at
-`db/migrations/001_canonical_evidence.sql`. It creates append-only evidence
-records and result links with explicit source, status, freshness, subject,
-retrieval, and content-hash fields. It has not been applied to the live
-database in this phase.
+The additive provenance migration at `db/migrations/001_canonical_evidence.sql`
+creates append-only evidence records and result links with explicit source,
+status, freshness, subject, retrieval, and content-hash fields. It has been
+applied to the local database.
 
 `core/evidence.py` now exposes `EvidenceStore.is_available()` so integrations
 can verify that both tables exist before attempting persistence. Missing
@@ -942,7 +960,7 @@ stored separately in `evidence_reviews`, are scoped to the source address,
 and do not confirm the address identity or alter labels. The table is created
 by `db/migrations/002_evidence_reviews.sql`.
 
-The agent performing that task must:
+Phase 0 audit checklist (completed):
 
 1. Read this document completely.
 2. Inspect the entire repository without changing behavior.

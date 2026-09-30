@@ -13,7 +13,8 @@ The scope audit and live PostgreSQL reconciliation are complete. Canonical
 contracts are documented in `CANONICAL_CONTRACTS.md`, implemented additively
 in `core/contracts.py`, and now exposed by investigation summaries and
 multi-hop trace results without removing legacy dashboard fields. The next
-priority is improving provenance-aware public intelligence. Migrations
+priority is hardening provenance-aware public intelligence before adding
+generative claim summaries. Migrations
 `db/migrations/001_canonical_evidence.sql`,
 `db/migrations/002_evidence_reviews.sql`, and
 `db/migrations/003_web_evidence_case_artifacts.sql` are applied to the local
@@ -45,7 +46,8 @@ retrievable source text are suppressed; the UI reports verification as
 incomplete instead of claiming no sources exist.
 Search results now include a deterministic citation-backed summary with
 `reported` claim status. Optional model-assisted excerpt selection is disabled
-by default and only permits exact quotes from persisted snippets with valid evidence IDs;
+by default and only permits exact quotes from persisted snippets with valid
+evidence IDs;
 excerpts remain `reported` and require analyst review. Fresh mentions are
 cached in PostgreSQL for six hours. A mention is shown only when the exact
 address appears in its title, provider excerpt, or returned source text; an
@@ -57,7 +59,10 @@ Saved mentions can be attached to the active case as `web_evidence` artifacts,
 using the persisted source snapshot and linking evidence to the case. Model
 assistance remains limited to exact excerpt selection; contradiction
 resolution, full-page retrieval, and paraphrased claim summaries remain future
-work. Tavily's POST REST adapter is the default, with keyless Search mode when
+work. The recommended next task is adversarial testing of untrusted source
+content and prompt-injection attempts, confirming that optional LLM output
+cannot exceed exact persisted quotations or affect identity labels.
+Tavily's POST REST adapter is the default, with keyless Search mode when
 `WEB_SEARCH_API_KEY` is unset; its live response shape was smoke-tested
 separately.
 
