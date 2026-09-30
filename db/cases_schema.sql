@@ -36,7 +36,9 @@ CREATE TABLE case_artifacts (
     id              SERIAL PRIMARY KEY,
     case_id         INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
     artifact_type   TEXT NOT NULL
-        CHECK (artifact_type IN ('trace_snapshot', 'signal', 'address_label', 'note')),
+        CHECK (artifact_type IN (
+            'trace_snapshot', 'signal', 'address_label', 'note', 'web_evidence'
+        )),
     ref_id          TEXT,
     payload         JSONB,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()

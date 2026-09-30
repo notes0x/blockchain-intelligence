@@ -210,6 +210,45 @@ def test_tavily_results_map_content_domain_and_publish_date():
     }]
 
 
+def test_source_and_relevance_classification_explains_observable_signals():
+    classified = WebIntelligenceService._classify_mentions(
+        [
+            {
+                "title": "Official incident update",
+                "url": "https://bitget.com/support/articles/incident",
+                "snippet": "The report discusses 0xabc and the related wallet.",
+            },
+            {
+                "title": "Wallet flow investigation",
+                "url": "https://nansen.ai/reports/example",
+                "snippet": "Analysis of 0xdef in a fund flow.",
+            },
+            {
+                "title": "Incident background",
+                "url": "https://news.example/incident",
+                "snippet": "General details without an address in the excerpt.",
+            },
+            {
+                "title": "Unknown",
+                "url": "https://unknown.example/result",
+                "snippet": "",
+            },
+        ],
+        "0xabc",
+        {"0xdef"},
+    )
+
+    assert classified[0]["source_type"]["code"] == "primary_official"
+    assert classified[0]["relevance"]["code"] == "direct"
+    assert "Exact target address" in classified[0]["relevance"]["reason"]
+    assert classified[1]["source_type"]["code"] == "blockchain_intelligence"
+    assert classified[1]["relevance"]["code"] == "related"
+    assert "top funder or recipient" in classified[1]["relevance"]["reason"]
+    assert classified[2]["source_type"]["code"] == "unclassified"
+    assert classified[2]["relevance"]["code"] == "contextual"
+    assert classified[3]["relevance"]["code"] == "noise"
+
+
 def test_search_uses_tavily_keyless_mode_without_an_api_key():
     client = MagicMock()
     response = MagicMock()

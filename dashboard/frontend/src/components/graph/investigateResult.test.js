@@ -6,6 +6,7 @@
 import { test, describe, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
+  addWebEvidenceToCase,
   fetchInvestigationSummary,
   getResultMetadata,
   reviewWebMention,
@@ -139,6 +140,7 @@ describe("runWebIntelligence", () => {
       address: "0xabc",
       chain: "ethereum",
       resultId: "investigation:ethereum:0xabc",
+      relatedAddresses: ["0xdef"],
     });
 
     assert.equal(result.status, "empty");
@@ -147,6 +149,47 @@ describe("runWebIntelligence", () => {
       address: "0xabc",
       chain: "ethereum",
       result_id: "investigation:ethereum:0xabc",
+      related_addresses: ["0xdef"],
+    });
+  });
+
+  test("attaches a reported source snapshot to a case", async () => {
+    let request;
+    global.fetch = async (url, options) => {
+      request = { url, options };
+      return { ok: true, json: async () => ({ id: 14, artifact_type: "web_evidence" }) };
+    };
+    const mention = {
+      evidence_id: "ev-1",
+      title: "Incident report",
+      url: "https://news.example/report",
+      snippet: "A reported excerpt.",
+      source_type: { code: "journalism", label: "Established journalism" },
+      relevance: { code: "direct", label: "Direct mention" },
+    };
+
+    const result = await addWebEvidenceToCase({
+      caseId: 4,
+      address: "0xabc",
+      chain: "ethereum",
+      mention,
+    });
+
+    assert.equal(result.artifact_type, "web_evidence");
+    assert.equal(request.url, "/api/cases/4/artifacts");
+    assert.deepEqual(JSON.parse(request.options.body), {
+      artifact_type: "web_evidence",
+      ref_id: "0xabc",
+      payload: {
+        evidence_id: "ev-1",
+        chain: "ethereum",
+        title: "Incident report",
+        source_url: "https://news.example/report",
+        source_type: mention.source_type,
+        relevance: mention.relevance,
+        snippet: "A reported excerpt.",
+        claim_status: "reported",
+      },
     });
   });
 

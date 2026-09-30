@@ -46,15 +46,53 @@ export function getResultMetadata(result) {
   };
 }
 
-export async function runWebIntelligence({ address, chain = "ethereum", resultId } = {}) {
+export async function runWebIntelligence({
+  address,
+  chain = "ethereum",
+  resultId,
+  relatedAddresses = [],
+} = {}) {
   const response = await fetch("/api/investigate/web-intelligence", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ address, chain, result_id: resultId }),
+    body: JSON.stringify({
+      address,
+      chain,
+      result_id: resultId,
+      related_addresses: relatedAddresses,
+    }),
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(payload?.error || "Web intelligence request failed");
+  }
+  return payload;
+}
+
+export async function addWebEvidenceToCase({ caseId, address, chain = "ethereum", mention } = {}) {
+  const response = await fetch(`/api/cases/${caseId}/artifacts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      artifact_type: "web_evidence",
+      ref_id: address,
+      payload: {
+        evidence_id: mention?.evidence_id,
+        chain,
+        title: mention?.title,
+        source_url: mention?.url,
+        source_domain: mention?.source_domain,
+        source_type: mention?.source_type,
+        relevance: mention?.relevance,
+        published_at: mention?.published_at,
+        snippet: mention?.snippet || "",
+        claim_status: "reported",
+      },
+    }),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(payload?.error || "Web evidence could not be attached to the case");
   }
   return payload;
 }

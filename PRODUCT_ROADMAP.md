@@ -903,6 +903,12 @@ The first analyst-facing workflow is now available through
 The action is explicit, shows provider state and cited mentions, and does not
 run automatically for every investigation.
 
+Public-intelligence results now receive explainable, rule-based publisher-type
+and relevance labels. Relevance uses only the returned title/excerpt/URL and
+up to 50 top investigation counterparties; it does not score credibility or
+confirm a claim. Analysts can attach a saved, reported web mention to the
+active case as a provenance-preserving case artifact.
+
 The result includes a deterministic citation-backed summary marked
 `reported`. Optional model-assisted excerpt selection is controlled by
 `WEB_INTELLIGENCE_LLM_ENABLED=true`; it accepts only exact quotations from

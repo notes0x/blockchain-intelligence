@@ -56,6 +56,7 @@ const ARTIFACT_TAG = {
   note:          { icon: "📝", label: "NOTE",          color: "#00BCD4" },
   address_label: { icon: "🏷",  label: "ADDRESS LABEL", color: "#60A5FA" },
   signal:        { icon: "⚡",  label: "SIGNAL",        color: "#F97316" },
+  web_evidence:  { icon: "↗",  label: "PUBLIC SOURCE", color: "#A78BFA" },
 };
 
 function ArtifactCardHeader({ artifactType, createdAt, right }) {
@@ -129,6 +130,42 @@ function SignalArtifact({ art }) {
         {p.severity && <StatCell label="SEVERITY" val={p.severity} />}
         {art.ref_id && <StatCell label="REF" val={abbrevAddr(art.ref_id)} />}
       </div>
+    </div>
+  );
+}
+
+function WebEvidenceArtifact({ art }) {
+  const p = art.payload || {};
+  const sourceType = p.source_type?.label || "Unclassified";
+  const relevance = p.relevance?.label || "Contextual / unverified";
+  return (
+    <div style={artifactCardStyle}>
+      <ArtifactCardHeader artifactType="web_evidence" createdAt={art.created_at} />
+      <a href={p.source_url} target="_blank" rel="noreferrer"
+        style={{ ...M, fontSize: "0.68rem", color: "var(--text-primary)", lineHeight: 1.4 }}>
+        {p.title || p.source_url}
+      </a>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "14px" }}>
+        <StatCell label="SOURCE TYPE" val={sourceType} />
+        <StatCell label="RELEVANCE" val={relevance} />
+        <StatCell label="CLAIM STATUS" val={p.claim_status || "reported"} />
+        {p.published_at && <StatCell label="PUBLISHED" val={p.published_at} />}
+      </div>
+      {p.relevance?.reason && (
+        <div style={{ ...M, fontSize: "0.60rem", color: "var(--text-dim)" }}>
+          {p.relevance.reason}
+        </div>
+      )}
+      {p.snippet && (
+        <div style={{ ...M, fontSize: "0.63rem", color: "var(--text-secondary)", lineHeight: 1.45 }}>
+          {p.snippet}
+        </div>
+      )}
+      {p.evidence_id && (
+        <div style={{ ...M, fontSize: "0.56rem", color: "var(--text-dim)" }}>
+          Evidence ID: {p.evidence_id}
+        </div>
+      )}
     </div>
   );
 }
@@ -583,6 +620,7 @@ export default function CasesTab({ onReopenTrace, preselectCaseId = null, onCase
                 if (art.artifact_type === "note") return <NoteArtifact key={art.id ?? i} art={art} />;
                 if (art.artifact_type === "address_label") return <AddressLabelArtifact key={art.id ?? i} art={art} />;
                 if (art.artifact_type === "signal") return <SignalArtifact key={art.id ?? i} art={art} />;
+                if (art.artifact_type === "web_evidence") return <WebEvidenceArtifact key={art.id ?? i} art={art} />;
                 return (
                   <div key={art.id ?? i} style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-dim)",
                     borderRadius: "2px", padding: "8px 12px", ...M, fontSize: "0.63rem", color: "var(--text-dim)" }}>

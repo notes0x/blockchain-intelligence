@@ -535,6 +535,9 @@ class TestErrorsAreJsonNotHtml:
         class FakeService:
             def search_address(self, **kwargs):
                 assert kwargs["address"].startswith("0x")
+                assert kwargs["related_addresses"] == [
+                    "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
                 return {"status": "not_configured", "mentions": []}
 
         monkeypatch.setattr(
@@ -549,10 +552,26 @@ class TestErrorsAreJsonNotHtml:
         )
         resp = client.post(
             "/api/investigate/web-intelligence",
-            json={"address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911"},
+            json={
+                "address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911",
+                "related_addresses": [
+                    "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ],
+            },
         )
         assert resp.status_code == 200
         assert resp.get_json()["status"] == "not_configured"
+
+    def test_web_intelligence_rejects_invalid_related_address(self, client):
+        resp = client.post(
+            "/api/investigate/web-intelligence",
+            json={
+                "address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911",
+                "related_addresses": ["bad-address"],
+            },
+        )
+        assert resp.status_code == 400
+        assert "related_addresses" in resp.get_json()["error"]
 
     def test_trace_result_includes_canonical_metadata(self, client, monkeypatch, tmp_path):
         job_id = "trace-contract-1"
@@ -1661,6 +1680,21 @@ class TestCaseArtifactsEndpoint:
     def _post(self, client, body):
         return client.post(f"/api/cases/{self.CASE_ID}/artifacts", json=body)
 
+    def _web_evidence_payload(self, **overrides):
+        payload = {
+            "evidence_id": "11111111-1111-4111-8111-111111111111",
+            "chain": "ethereum",
+            "title": "Wallet incident report",
+            "source_url": "https://news.example/report",
+            "source_domain": "news.example",
+            "source_type": {"code": "established_journalism", "label": "Established journalism"},
+            "relevance": {"code": "direct", "label": "Direct mention"},
+            "snippet": "The report mentions the investigated address.",
+            "claim_status": "reported",
+        }
+        payload.update(overrides)
+        return payload
+
     # ── case not found / unknown type ────────────────────────────────
 
     def test_case_not_found_404(self, client, monkeypatch):
@@ -1673,6 +1707,66 @@ class TestCaseArtifactsEndpoint:
         resp = self._post(client, {"artifact_type": "bogus", "payload": {}})
         assert resp.status_code == 400
         assert "artifact_type" in resp.get_json()["error"]
+
+    def test_web_evidence_requires_reported_status(self):
+        payload = self._web_evidence_payload(claim_status="verified")
+        ref_id, error = app_module._validate_artifact_payload(
+            "web_evidence", payload, self.ADDR
+        )
+        assert ref_id == self.ADDR
+        assert "reported" in error
+
+    def test_web_evidence_rejects_non_http_source_url(self):
+        payload = self._web_evidence_payload(source_url="javascript:alert(1)")
+        _, error = app_module._validate_artifact_payload(
+            "web_evidence", payload, self.ADDR
+        )
+        assert "http or https" in error
+
+    def test_web_evidence_attaches_saved_reported_record_and_links_case(
+        self, client, monkeypatch
+    ):
+        artifact = self._artifact_row(
+            artifact_type="web_evidence",
+            ref_id=self.ADDR.lower(),
+            payload=self._web_evidence_payload(),
+        )
+        cur, conn = _patch_l2_insert(monkeypatch, fetch_one=artifact, new_id=123)
+        monkeypatch.setattr(
+            app_module.l2_db,
+            "fetch_one",
+            MagicMock(side_effect=[
+                {"exists": True},
+                {"available": True},
+                artifact,
+            ]),
+        )
+        cur.fetchone.side_effect = [
+            (
+                "11111111-1111-4111-8111-111111111111",
+                "https://news.example/report",
+                self._web_evidence_payload(),
+            ),
+            (123,),
+        ]
+
+        response = self._post(client, {
+            "artifact_type": "web_evidence",
+            "ref_id": self.ADDR,
+            "payload": self._web_evidence_payload(title="Client-supplied altered title"),
+        })
+
+        assert response.status_code == 201
+        assert response.get_json()["artifact_type"] == "web_evidence"
+        assert response.get_json()["payload"]["title"] == "Wallet incident report"
+        assert response.get_json()["payload"]["claim_status"] == "reported"
+        assert cur.execute.call_count == 3
+        assert "INSERT INTO evidence_links" in cur.execute.call_args.args[0]
+        assert cur.execute.call_args.args[1] == (
+            "11111111-1111-4111-8111-111111111111",
+            str(self.CASE_ID),
+        )
+        conn.commit.assert_called_once()
 
     # ── note ────────────────────────────────────────────────────────
 

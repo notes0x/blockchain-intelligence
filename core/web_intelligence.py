@@ -15,6 +15,56 @@ from core.evidence import EvidenceStore
 
 logger = logging.getLogger(__name__)
 
+_SOURCE_GROUPS = (
+    (
+        "primary_official",
+        "Primary / official",
+        (
+            "justice.gov", "sec.gov", "fbi.gov", "cftc.gov",
+            "treasury.gov", "binance.com", "bitget.com",
+            "coinbase.com", "kraken.com", "okx.com", "bybit.com",
+            "tether.to", "circle.com",
+        ),
+    ),
+    (
+        "blockchain_intelligence",
+        "Blockchain intelligence",
+        (
+            "nansen.ai", "arkhamintelligence.com", "bubblemaps.io",
+            "chainalysis.com", "trmlabs.com", "elliptic.co",
+            "blocksec.com", "peckshield.com", "slowmist.com", "certik.com",
+        ),
+    ),
+    (
+        "established_journalism",
+        "Established journalism",
+        (
+            "reuters.com", "bloomberg.com", "ft.com", "coindesk.com",
+            "theblock.co", "cointelegraph.com", "wsj.com", "bbc.com",
+            "apnews.com",
+        ),
+    ),
+    (
+        "social_community",
+        "Social / community",
+        ("x.com", "twitter.com", "reddit.com", "t.me", "telegram.org", "discord.com"),
+    ),
+    (
+        "data_platform",
+        "Data / portfolio platform",
+        (
+            "etherscan.io", "arbiscan.io", "polygonscan.com", "debank.com",
+            "zapper.xyz", "zerion.io", "dune.com", "defillama.com",
+            "coingecko.com", "coinmarketcap.com", "blockchair.com",
+        ),
+    ),
+    (
+        "publishing_platform",
+        "Publishing platform (author unverified)",
+        ("medium.com", "substack.com", "github.com", "mirror.xyz"),
+    ),
+)
+
 
 @dataclass(frozen=True)
 class WebMention:
@@ -68,9 +118,15 @@ class WebIntelligenceService:
         address: str,
         chain: str = "ethereum",
         result_id: Optional[str] = None,
+        related_addresses: Optional[list[str]] = None,
     ) -> dict:
         normalized_chain = chain.strip().lower()
         normalized_address = address.strip().lower()
+        related = {
+            item.strip().lower()
+            for item in (related_addresses or [])
+            if isinstance(item, str) and item.strip()
+        } - {normalized_address}
         if not normalized_address:
             return self._state("invalid_request", "Address is required")
         cached = self._load_fresh_cache(
@@ -79,7 +135,10 @@ class WebIntelligenceService:
             result_id=result_id,
         )
         if cached:
-            return self._build_result(mentions=cached, cache_status="fresh")
+            return self._build_result(
+                mentions=self._classify_mentions(cached, normalized_address, related),
+                cache_status="fresh",
+            )
         if not self.endpoint:
             return self._state("not_configured")
 
@@ -110,6 +169,7 @@ class WebIntelligenceService:
                     if normalized_address in searchable_text
                     else "query_match_unverified"
                 )
+            mentions = self._classify_mentions(mentions, normalized_address, related)
         except httpx.HTTPStatusError as exc:
             status = "rate_limited" if exc.response.status_code == 429 else "failed"
             logger.warning("Web search provider returned %s", exc.response.status_code)
@@ -256,6 +316,83 @@ class WebIntelligenceService:
                 ),
             ).to_dict())
         return mentions
+
+    @staticmethod
+    def _classify_source(url: str) -> dict:
+        host = urlparse(url).hostname or ""
+        host = host.lower().removeprefix("www.")
+        for code, label, domains in _SOURCE_GROUPS:
+            if any(host == domain or host.endswith("." + domain) for domain in domains):
+                return {
+                    "code": code,
+                    "label": label,
+                    "reason": f"Publisher domain matches {host}.",
+                }
+        return {
+            "code": "unclassified",
+            "label": "Unclassified",
+            "reason": "Publisher type is not in the maintained domain directory.",
+        }
+
+    @classmethod
+    def _classify_mentions(
+        cls,
+        mentions: list[dict],
+        address: str,
+        related_addresses: set[str],
+    ) -> list[dict]:
+        classified = []
+        target = address.lower()
+        for mention in mentions:
+            text = " ".join((
+                str(mention.get("title") or ""),
+                str(mention.get("snippet") or ""),
+                str(mention.get("url") or ""),
+            )).lower()
+            if target and target in text:
+                relevance = {
+                    "code": "direct",
+                    "label": "Direct mention",
+                    "reason": "Exact target address appears in returned title, excerpt, or URL.",
+                }
+            else:
+                matched_related = next(
+                    (item for item in sorted(related_addresses) if item in text),
+                    None,
+                )
+                if matched_related:
+                    relevance = {
+                        "code": "related",
+                        "label": "Related address",
+                        "reason": (
+                            "Returned text includes a top funder or recipient from "
+                            f"this investigation ({matched_related})."
+                        ),
+                    }
+                elif not str(mention.get("snippet") or "").strip():
+                    relevance = {
+                        "code": "noise",
+                        "label": "Insufficient detail",
+                        "reason": (
+                            "No excerpt was returned and the target address does not "
+                            "appear in the available title or URL."
+                        ),
+                    }
+                else:
+                    relevance = {
+                        "code": "contextual",
+                        "label": "Contextual / unverified",
+                        "reason": (
+                            "Returned for an exact-address query, but the captured "
+                            "title, excerpt, and URL do not show an exact address match."
+                        ),
+                    }
+            classified.append({
+                **mention,
+                "source_type": cls._classify_source(str(mention.get("url") or "")),
+                "relevance": relevance,
+            })
+        return classified
 
     def _persist_mention(
         self,

@@ -27,6 +27,7 @@ import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
 
@@ -1453,6 +1454,12 @@ def api_investigate_web_intelligence():
         return jsonify({"error": "invalid address format"}), 400
     if not chain:
         return jsonify({"error": "chain is required"}), 400
+    related_addresses = data.get("related_addresses") or []
+    if not isinstance(related_addresses, list) or len(related_addresses) > 50:
+        return jsonify({"error": "related_addresses must be a list of at most 50 addresses"}), 400
+    if any(not isinstance(value, str) or not is_valid_eth_address(value)
+           for value in related_addresses):
+        return jsonify({"error": "related_addresses contains an invalid address"}), 400
 
     result_id = data.get("result_id")
     if not result_id and data.get("job_id") in jobs:
@@ -1465,6 +1472,7 @@ def api_investigate_web_intelligence():
             address=address,
             chain=chain,
             result_id=result_id,
+            related_addresses=[value.lower() for value in related_addresses],
         )
         return jsonify(result)
     except Exception as exc:
@@ -2644,7 +2652,9 @@ def api_cases_get(case_id: int):
 # Artifact types the CHECK constraint allows (db/cases_schema.sql:39). Each
 # type has its own validation shape in _validate_artifact_payload — see
 # api_cases_artifacts_create.
-CASE_ARTIFACT_TYPES = ("trace_snapshot", "signal", "address_label", "note")
+CASE_ARTIFACT_TYPES = (
+    "trace_snapshot", "signal", "address_label", "note", "web_evidence"
+)
 
 
 def _case_exists(case_id: int) -> bool:
@@ -2737,6 +2747,30 @@ def _validate_artifact_payload(artifact_type: str, payload, raw_ref_id):
             return ref_id, "payload must be a non-empty snapshot of the signal"
         return ref_id, None
 
+    if artifact_type == "web_evidence":
+        if not is_valid_eth_address((ref_id or "").lower()):
+            return ref_id, "ref_id must be a valid wallet address for web evidence"
+        if not str(payload.get("title") or "").strip():
+            return ref_id, "payload.title is required for web evidence"
+        if not str(payload.get("source_url") or "").strip():
+            return ref_id, "payload.source_url is required for web evidence"
+        source_url = urlparse(str(payload["source_url"]))
+        if source_url.scheme not in {"http", "https"} or not source_url.netloc:
+            return ref_id, "payload.source_url must be an http or https URL"
+        if not isinstance(payload.get("snippet"), str) or len(payload["snippet"]) > 4000:
+            return ref_id, "payload.snippet must be a string of at most 4000 characters"
+        if payload.get("claim_status") != "reported":
+            return ref_id, "web evidence claim_status must remain 'reported'"
+        if not str(payload.get("evidence_id") or "").strip():
+            return ref_id, "payload.evidence_id is required for web evidence"
+        try:
+            uuid.UUID(str(payload["evidence_id"]))
+        except (ValueError, TypeError, AttributeError):
+            return ref_id, "payload.evidence_id must be a UUID"
+        if not str(payload.get("chain") or "").strip():
+            return ref_id, "payload.chain is required for web evidence"
+        return str(ref_id).lower(), None
+
     # trace_snapshot — unchanged behavior
     if not str(payload.get("address") or "").strip():
         return ref_id, "payload.address is required"
@@ -2746,7 +2780,7 @@ def _validate_artifact_payload(artifact_type: str, payload, raw_ref_id):
 @app.post("/api/cases/<int:case_id>/artifacts")
 def api_cases_artifacts_create(case_id: int):
     """Attach an artifact to a case — trace_snapshot, signal, address_label,
-    or note, each with its own validation (see _validate_artifact_payload)."""
+    note, or web_evidence, each with its own validation."""
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
 
@@ -2772,6 +2806,93 @@ def api_cases_artifacts_create(case_id: int):
         return jsonify({"error": err}), 400
 
     # ── DB write ────────────────────────────────────────────────────
+    if artifact_type == "web_evidence":
+        try:
+            from core.evidence import EvidenceStore
+            if not EvidenceStore(l2_db).is_available():
+                return jsonify({"error": "Evidence storage is unavailable"}), 503
+            evidence_id = str(payload["evidence_id"])
+            normalized_chain = str(payload["chain"]).strip().lower()
+            with l2_db.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT id, source_url, payload
+                        FROM evidence_records
+                        WHERE id = %s
+                          AND evidence_type = 'web_mention'
+                          AND status = 'reported'
+                          AND chain = %s
+                          AND address = %s
+                          AND superseded_at IS NULL
+                        """,
+                        (evidence_id, normalized_chain, ref_id),
+                    )
+                    evidence_row = cur.fetchone()
+                    if evidence_row is None:
+                        conn.rollback()
+                        return jsonify({"error": "Saved web evidence not found for this wallet"}), 404
+                    saved_payload = evidence_row[2]
+                    if isinstance(saved_payload, str):
+                        saved_payload = json.loads(saved_payload)
+                    if not isinstance(saved_payload, dict):
+                        conn.rollback()
+                        return jsonify({"error": "Saved web evidence payload is invalid"}), 409
+                    canonical_payload = {
+                        "evidence_id": evidence_id,
+                        "chain": normalized_chain,
+                        "title": str(saved_payload.get("title") or ""),
+                        "source_url": str(evidence_row[1] or ""),
+                        "source_domain": str(saved_payload.get("source_domain") or ""),
+                        "source_type": saved_payload.get("source_type") or {
+                            "code": "unclassified",
+                            "label": "Unclassified",
+                            "reason": "Publisher type is not available in the saved evidence.",
+                        },
+                        "relevance": saved_payload.get("relevance") or {
+                            "code": "contextual",
+                            "label": "Contextual / unverified",
+                            "reason": (
+                                "The saved mention predates relevance classification; "
+                                "its source text has not been independently checked."
+                            ),
+                        },
+                        "published_at": saved_payload.get("published_at"),
+                        "snippet": str(saved_payload.get("snippet") or ""),
+                        "claim_status": "reported",
+                    }
+                    if (
+                        not canonical_payload["title"]
+                        or not canonical_payload["source_url"]
+                        or len(canonical_payload["snippet"]) > 4000
+                    ):
+                        conn.rollback()
+                        return jsonify({"error": "Saved web evidence cannot be attached"}), 409
+                    cur.execute(
+                        """
+                        INSERT INTO case_artifacts (case_id, artifact_type, ref_id, payload)
+                        VALUES (%s, %s, %s, %s)
+                        RETURNING id
+                        """,
+                        (case_id, artifact_type, ref_id, json.dumps(canonical_payload)),
+                    )
+                    new_id = cur.fetchone()[0]
+                    cur.execute(
+                        """
+                        INSERT INTO evidence_links
+                            (evidence_id, result_type, result_id, role)
+                        VALUES (%s, 'case', %s, 'case_attachment')
+                        ON CONFLICT (evidence_id, result_type, result_id, role)
+                        DO NOTHING
+                        """,
+                        (evidence_id, str(case_id)),
+                    )
+                conn.commit()
+            row = l2_db.fetch_one("SELECT * FROM case_artifacts WHERE id = %s", (new_id,))
+            return jsonify(_normalize_artifact_row(row)), 201
+        except Exception as e:
+            app.logger.error(f"[api_cases_artifacts_create] web evidence case {case_id}: {e}")
+            return jsonify({"error": "Unable to attach saved web evidence to case"}), 500
     # INSERT ... RETURNING needs an explicit commit (l2_db.fetch_one does not
     # commit). Same pattern as POST /api/cases (entity_manager.create_entity).
     try:

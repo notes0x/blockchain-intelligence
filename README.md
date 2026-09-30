@@ -4,7 +4,7 @@ Python toolkit for on-chain wallet investigation, multi-hop fund tracing, and au
 
 Built for professional blockchain intelligence analysis, this system combines deep-dive forensic tools, an automated discovery platform, and an interactive **web dashboard** for graph analysis, exposure scoring, and case management.
 
-> **552 Python tests · 135 frontend tests · production frontend build verified.** See [`REFERENCE.md`](REFERENCE.md) for the full command reference and the v6 feature list.
+> **559 Python tests · 136 frontend tests · production frontend build verified.** See [`REFERENCE.md`](REFERENCE.md) for the full command reference and the v6 feature list.
 
 ---
 
@@ -100,6 +100,7 @@ psql -h localhost -U postgres -d onchain_intel -f db/cases_schema.sql
 psql -h localhost -U postgres -d onchain_intel -f db/seeds/known_exchanges.sql
 psql -h localhost -U postgres -d onchain_intel -f db/migrations/001_canonical_evidence.sql
 psql -h localhost -U postgres -d onchain_intel -f db/migrations/002_evidence_reviews.sql
+psql -h localhost -U postgres -d onchain_intel -f db/migrations/003_web_evidence_case_artifacts.sql
 ```
 > The dashboard works without a database (Layer 2 routes degrade gracefully),
 > but case management, entity intelligence, and signals require it.
