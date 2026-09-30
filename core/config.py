@@ -30,6 +30,14 @@ class Config:
     etherscan_api_key: str = os.getenv("ETHERSCAN_API_KEY", "")
     arkham_api_key: str = os.getenv("ARKHAM_API_KEY", "")
     anthropic_key: str = os.getenv("ANTHROPIC_API_KEY", "")
+    web_search_endpoint: str = os.getenv(
+        "WEB_SEARCH_ENDPOINT", "https://api.tavily.com/search"
+    )
+    web_search_api_key: str = os.getenv("WEB_SEARCH_API_KEY", "")
+    web_intelligence_llm_enabled: bool = (
+        os.getenv("WEB_INTELLIGENCE_LLM_ENABLED", "").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
 
     # Dune Query IDs
     dune_query_id_cex_withdrawals: str = os.getenv("DUNE_QUERY_ID_CEX_WITHDRAWALS", "")

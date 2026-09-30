@@ -3125,6 +3125,31 @@ def write_investigation_summary(report: dict, chain_cfg: dict, out_dir: str,  # 
         path = os.path.join(out_dir, "investigation_summary.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump(summary, f, indent=2)
+
+        # NEW: EvidencePersistence — record a system-derived evidence artifact for
+        # the investigation result when the persistent evidence schema is ready.
+        try:
+            from core.evidence import persist_result_evidence
+            address = str(report.get("address") or "").lower()
+            chain = str(report.get("chain") or "ethereum").lower()
+            persist_result_evidence(
+                result_type="wallet_investigation",
+                result_id=f"investigation:{chain}:{address}",
+                chain=chain,
+                address=address if address else None,
+                payload={
+                    "artifact": "investigation_summary.json",
+                    "path": path,
+                    "status": summary.get("status"),
+                    "source": "system",
+                },
+                source="system",
+                evidence_type="report_snapshot",
+                status="derived",
+            )
+        except Exception:
+            pass
+
         return path
     except Exception as e:
         print(f"  [!!] Structured summary write failed: {e} — ScoreCard will fall back to terminal parsing")

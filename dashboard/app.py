@@ -615,6 +615,29 @@ def api_trace_result(job_id: str):
 
     app.logger.info(f"[trace/result] Filtered {edges_before} → {len(edges)} edges for {direction} trace on {seed}")
 
+    # NEW: EvidencePersistence — persist a system-derived evidence record for the
+    # trace result when the persistence schema is available. This is intentionally
+    # fail-safe and does not block the trace result response if the DB is down.
+    try:
+        from core.evidence import persist_result_evidence
+        persist_result_evidence(
+            result_type="multi_hop_trace",
+            result_id=f"trace:{job_id}",
+            chain=job.get("chain", "ethereum").lower(),
+            address=seed,
+            payload={
+                "direction": direction,
+                "edge_count": len(edges),
+                "node_count": len(graph_nodes),
+                "artifact": "trace_csv",
+            },
+            source="system",
+            evidence_type="report_snapshot",
+            status="derived",
+        )
+    except Exception:
+        pass
+
     # NEW: EdgeInvestigationPanel — cache a richer per-edge dict for the
     # /api/trace/edges endpoint. The dashboard reads CSV rows (one per tx) rather
     # than a live NetworkX graph, so we map the trace CSV columns
@@ -1418,6 +1441,83 @@ def api_investigate_result(job_id: str):
     except Exception as e:
         app.logger.warning(f"[investigate/result] failed to read {summary_path}: {e}")
         return jsonify({"error": "summary not available"}), 404
+
+
+@app.post("/api/investigate/web-intelligence")
+def api_investigate_web_intelligence():
+    """Run explicit, bounded public-mention research for one address."""
+    data = request.get_json(silent=True) or {}
+    address = str(data.get("address") or "").strip()
+    chain = str(data.get("chain") or "ethereum").strip().lower()
+    if not is_valid_eth_address(address):
+        return jsonify({"error": "invalid address format"}), 400
+    if not chain:
+        return jsonify({"error": "chain is required"}), 400
+
+    result_id = data.get("result_id")
+    if not result_id and data.get("job_id") in jobs:
+        result_id = (
+            f"investigation:{chain}:{address.lower()}"
+        )
+    try:
+        from core.web_intelligence import WebIntelligenceService
+        result = WebIntelligenceService().search_address(
+            address=address,
+            chain=chain,
+            result_id=result_id,
+        )
+        return jsonify(result)
+    except Exception as exc:
+        app.logger.warning("[investigate/web-intelligence] failed: %s", exc)
+        return jsonify({
+            "status": "failed",
+            "provider": "web_search",
+            "mentions": [],
+            "evidence_ids": [],
+            "warnings": [{
+                "code": "WEB_SEARCH_FAILED",
+                "message": "Web intelligence could not be completed",
+            }],
+        }), 200
+
+
+@app.post("/api/investigate/web-intelligence/review")
+def api_review_web_mention():
+    """Append a relevance disposition for a persisted web mention."""
+    data = request.get_json(silent=True) or {}
+    address = str(data.get("address") or "").strip()
+    chain = str(data.get("chain") or "ethereum").strip().lower()
+    evidence_id = str(data.get("evidence_id") or "").strip()
+    disposition = str(data.get("disposition") or "").strip().lower()
+    notes = str(data.get("notes") or "").strip()
+    if not is_valid_eth_address(address):
+        return jsonify({"error": "invalid address format"}), 400
+    if not evidence_id:
+        return jsonify({"error": "evidence_id is required"}), 400
+    try:
+        uuid.UUID(evidence_id)
+    except ValueError:
+        return jsonify({"error": "evidence_id must be a UUID"}), 400
+    if disposition not in {"relevant", "not_relevant", "needs_follow_up"}:
+        return jsonify({"error": "invalid disposition"}), 400
+    if len(notes) > 2000:
+        return jsonify({"error": "notes must be 2000 characters or fewer"}), 400
+
+    try:
+        from core.evidence import EvidenceStore
+        review = EvidenceStore().record_web_mention_review(
+            evidence_id=evidence_id,
+            chain=chain,
+            address=address,
+            disposition=disposition,
+            notes=notes or None,
+        )
+    except Exception as exc:
+        app.logger.warning("[investigate/web-intelligence/review] failed: %s", exc)
+        return jsonify({"error": "evidence review storage unavailable"}), 503
+    if review is None:
+        return jsonify({"error": "web evidence not found for this address"}), 404
+    return jsonify(review), 201
 
 
 # NEW: DurableInvestigateResult — investigation_summary.json is written to

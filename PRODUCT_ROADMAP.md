@@ -873,6 +873,53 @@ The next implementation task is to migrate dashboard consumers to read the
 canonical metadata, then replace placeholder evidence/provider states with
 persisted provenance before introducing web intelligence.
 
+The first additive provenance migration is now drafted at
+`db/migrations/001_canonical_evidence.sql`. It creates append-only evidence
+records and result links with explicit source, status, freshness, subject,
+retrieval, and content-hash fields. It has not been applied to the live
+database in this phase.
+
+`core/evidence.py` now exposes `EvidenceStore.is_available()` so integrations
+can verify that both tables exist before attempting persistence. Missing
+evidence tables must remain an explicit unavailable state, never an empty
+successful evidence result.
+
+The bounded public-mention service is implemented in
+`core/web_intelligence.py`. It is intentionally on-demand and provider
+agnostic: it searches the exact normalized address, caps and deduplicates
+results, stores mentions as `reported` web evidence, and never promotes a
+mention into an entity label or confirmed identity. It uses Tavily's REST
+`POST /search` endpoint by default; keyless Search mode is used when
+`WEB_SEARCH_API_KEY` is unset. Set `WEB_SEARCH_ENDPOINT` to an empty value to
+disable the provider.
+Fresh persisted mentions are cached for six hours; every item remains marked
+as a reported lead, with explicit indication when the address was not found
+in the returned title/snippet/URL.
+The Tavily adapter sends a bounded JSON query and normalizes `results[]`,
+including Tavily's `content` and `published_date` fields.
+
+The first analyst-facing workflow is now available through
+`POST /api/investigate/web-intelligence` and the Investigate result panel.
+The action is explicit, shows provider state and cited mentions, and does not
+run automatically for every investigation.
+
+The result includes a deterministic citation-backed summary marked
+`reported`. Optional model-assisted excerpt selection is controlled by
+`WEB_INTELLIGENCE_LLM_ENABLED=true`; it accepts only exact quotations from
+persisted snippets with known evidence IDs. Each excerpt is server-marked
+`reported` and requires analyst review. Paraphrases and invalid citations are
+rejected, and model output never changes labels or entity resolution.
+Current model assistance is extractive only; it does not yet generate
+paraphrased claim narratives, evaluate source contradictions, or fetch full
+article bodies. Those require further grounding, legal/provider review, and
+acceptance tests before being enabled.
+
+Analysts can append one of three evidence dispositions—`relevant`,
+`not_relevant`, or `needs_follow_up`—through the result panel. Dispositions are
+stored separately in `evidence_reviews`, are scoped to the source address,
+and do not confirm the address identity or alter labels. The table is created
+by `db/migrations/002_evidence_reviews.sql`.
+
 The agent performing that task must:
 
 1. Read this document completely.

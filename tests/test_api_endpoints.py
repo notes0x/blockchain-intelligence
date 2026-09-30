@@ -452,6 +452,108 @@ class TestReportGeneration:
 
 
 class TestErrorsAreJsonNotHtml:
+    def test_web_evidence_review_validates_disposition(self, client):
+        resp = client.post(
+            "/api/investigate/web-intelligence/review",
+            json={
+                "evidence_id": "00000000-0000-0000-0000-000000000001",
+                "address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911",
+                "disposition": "confirmed_identity",
+            },
+        )
+        assert resp.status_code == 400
+        assert resp.get_json()["error"] == "invalid disposition"
+
+    def test_web_evidence_review_validates_evidence_uuid(self, client):
+        resp = client.post(
+            "/api/investigate/web-intelligence/review",
+            json={
+                "evidence_id": "not-a-uuid",
+                "address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911",
+                "disposition": "relevant",
+            },
+        )
+        assert resp.status_code == 400
+        assert resp.get_json()["error"] == "evidence_id must be a UUID"
+
+    def test_web_evidence_review_requires_a_valid_address(self, client):
+        resp = client.post(
+            "/api/investigate/web-intelligence/review",
+            json={
+                "evidence_id": "ev-1",
+                "address": "unknown",
+                "disposition": "relevant",
+            },
+        )
+        assert resp.status_code == 400
+
+    def test_web_evidence_review_records_review(self, client, monkeypatch):
+        class FakeStore:
+            def record_web_mention_review(self, **kwargs):
+                assert kwargs["address"] == "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911"
+                assert kwargs["disposition"] == "relevant"
+                return {"id": "review-1", "disposition": "relevant"}
+
+        monkeypatch.setattr("core.evidence.EvidenceStore", FakeStore)
+        resp = client.post(
+            "/api/investigate/web-intelligence/review",
+            json={
+                "evidence_id": "00000000-0000-0000-0000-000000000001",
+                "address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911",
+                "chain": "ethereum",
+                "disposition": "relevant",
+            },
+        )
+        assert resp.status_code == 201
+        assert resp.get_json()["disposition"] == "relevant"
+
+    def test_web_evidence_review_returns_404_for_unmatched_evidence(self, client, monkeypatch):
+        class FakeStore:
+            def record_web_mention_review(self, **kwargs):
+                return None
+
+        monkeypatch.setattr("core.evidence.EvidenceStore", FakeStore)
+        resp = client.post(
+            "/api/investigate/web-intelligence/review",
+            json={
+                "evidence_id": "00000000-0000-0000-0000-000000000001",
+                "address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911",
+                "disposition": "not_relevant",
+            },
+        )
+        assert resp.status_code == 404
+
+    def test_web_intelligence_rejects_invalid_address(self, client):
+        resp = client.post(
+            "/api/investigate/web-intelligence",
+            json={"address": "not-an-address"},
+        )
+        assert resp.status_code == 400
+        assert resp.get_json()["error"] == "invalid address format"
+
+    def test_web_intelligence_returns_provider_state(self, client, monkeypatch):
+        class FakeService:
+            def search_address(self, **kwargs):
+                assert kwargs["address"].startswith("0x")
+                return {"status": "not_configured", "mentions": []}
+
+        monkeypatch.setattr(
+            app_module,
+            "WebIntelligenceService",
+            FakeService,
+            raising=False,
+        )
+        monkeypatch.setattr(
+            "core.web_intelligence.WebIntelligenceService",
+            FakeService,
+        )
+        resp = client.post(
+            "/api/investigate/web-intelligence",
+            json={"address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911"},
+        )
+        assert resp.status_code == 200
+        assert resp.get_json()["status"] == "not_configured"
+
     def test_trace_result_includes_canonical_metadata(self, client, monkeypatch, tmp_path):
         job_id = "trace-contract-1"
         address = "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911"

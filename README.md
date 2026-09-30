@@ -4,7 +4,7 @@ Python toolkit for on-chain wallet investigation, multi-hop fund tracing, and au
 
 Built for professional blockchain intelligence analysis, this system combines deep-dive forensic tools, an automated discovery platform, and an interactive **web dashboard** for graph analysis, exposure scoring, and case management.
 
-> **510 Python tests · 131 frontend tests · all green in the available test environments.** See [`REFERENCE.md`](REFERENCE.md) for the full command reference and the v6 feature list.
+> **552 Python tests · 135 frontend tests · production frontend build verified.** See [`REFERENCE.md`](REFERENCE.md) for the full command reference and the v6 feature list.
 
 ---
 
@@ -98,6 +98,8 @@ cp .env.example .env
 psql -h localhost -U postgres -d onchain_intel -f db/schema.sql
 psql -h localhost -U postgres -d onchain_intel -f db/cases_schema.sql
 psql -h localhost -U postgres -d onchain_intel -f db/seeds/known_exchanges.sql
+psql -h localhost -U postgres -d onchain_intel -f db/migrations/001_canonical_evidence.sql
+psql -h localhost -U postgres -d onchain_intel -f db/migrations/002_evidence_reviews.sql
 ```
 > The dashboard works without a database (Layer 2 routes degrade gracefully),
 > but case management, entity intelligence, and signals require it.
@@ -114,6 +116,11 @@ DUNE_API_KEY=your_key
 ARKHAM_API_KEY=your_key
 ANTHROPIC_API_KEY=your_key
 
+# Optional Tavily key for authenticated search; keyless mode is used otherwise.
+WEB_SEARCH_ENDPOINT=https://api.tavily.com/search
+WEB_SEARCH_API_KEY=
+WEB_INTELLIGENCE_LLM_ENABLED=false
+
 # RPC Endpoints
 ALCHEMY_MAINNET_URL=wss://eth-mainnet.g.alchemy.com/v2/your_key
 BSC_RPC_URL=https://bsc-dataseed.binance.org/
@@ -123,6 +130,15 @@ BASE_RPC_URL=https://mainnet.base.org
 OPTIMISM_RPC_URL=https://mainnet.optimism.io
 AVALANCHE_RPC_URL=https://api.avax.network/ext/bc/C/rpc
 ```
+
+Web intelligence uses Tavily's `POST /search` REST API. Without
+`WEB_SEARCH_API_KEY`, it uses Tavily's keyless Search mode; adding an API key
+enables authenticated quota. Set `WEB_SEARCH_ENDPOINT` to an empty value to
+disable the provider. Web search is manually triggered from an investigation
+and sends the wallet address as the query. Model-assisted extractive quotation
+is disabled by default; setting
+`WEB_INTELLIGENCE_LLM_ENABLED=true` uses the configured Anthropic key and only
+accepts exact quotations linked to persisted evidence IDs.
 
 ---
 

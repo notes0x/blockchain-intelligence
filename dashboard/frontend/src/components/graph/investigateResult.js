@@ -25,3 +25,61 @@ export async function fetchInvestigationSummary({ jobId, address } = {}) {
   }
   return null;
 }
+
+/**
+ * Read canonical result metadata while remaining compatible with summaries
+ * created before the result envelope was introduced.
+ */
+export function getResultMetadata(result) {
+  if (!result || typeof result !== "object") return null;
+  return {
+    schemaVersion: result.schema_version || null,
+    resultType: result.result_type || null,
+    resultId: result.result_id || null,
+    status: result.status || null,
+    generatedAt: result.generated_at || null,
+    request: result.request || null,
+    warnings: Array.isArray(result.warnings) ? result.warnings : [],
+    errors: Array.isArray(result.errors) ? result.errors : [],
+    evidence: result.evidence || null,
+    webIntelligence: result.web_intelligence || null,
+  };
+}
+
+export async function runWebIntelligence({ address, chain = "ethereum", resultId } = {}) {
+  const response = await fetch("/api/investigate/web-intelligence", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address, chain, result_id: resultId }),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(payload?.error || "Web intelligence request failed");
+  }
+  return payload;
+}
+
+export async function reviewWebMention({
+  evidenceId,
+  address,
+  chain = "ethereum",
+  disposition,
+  notes = "",
+} = {}) {
+  const response = await fetch("/api/investigate/web-intelligence/review", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      evidence_id: evidenceId,
+      address,
+      chain,
+      disposition,
+      notes,
+    }),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(payload?.error || "Evidence review could not be saved");
+  }
+  return payload;
+}

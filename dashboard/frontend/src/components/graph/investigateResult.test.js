@@ -5,7 +5,12 @@
 // must fall back to the address-keyed route in that case.
 import { test, describe, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { fetchInvestigationSummary } from "./investigateResult.js";
+import {
+  fetchInvestigationSummary,
+  getResultMetadata,
+  reviewWebMention,
+  runWebIntelligence,
+} from "./investigateResult.js";
 
 const originalFetch = global.fetch;
 afterEach(() => { global.fetch = originalFetch; });
@@ -75,5 +80,99 @@ describe("fetchInvestigationSummary", () => {
     global.fetch = async () => ({ ok: false, json: async () => ({}) });
     const result = await fetchInvestigationSummary({ jobId: "job-y", address: "0xd" });
     assert.equal(result, null);
+  });
+});
+
+describe("getResultMetadata", () => {
+  test("reads canonical metadata and normalizes message arrays", () => {
+    const metadata = getResultMetadata({
+      schema_version: "1.0",
+      result_type: "wallet_investigation",
+      result_id: "investigation:ethereum:0xa",
+      status: "completed",
+      generated_at: "2026-09-24T20:00:00Z",
+      request: { address: "0xa" },
+      warnings: [{ code: "STALE", message: "Cached result" }],
+      errors: null,
+      evidence: { status: "partial" },
+      web_intelligence: { status: "not_requested" },
+    });
+    assert.deepEqual(metadata, {
+      schemaVersion: "1.0",
+      resultType: "wallet_investigation",
+      resultId: "investigation:ethereum:0xa",
+      status: "completed",
+      generatedAt: "2026-09-24T20:00:00Z",
+      request: { address: "0xa" },
+      warnings: [{ code: "STALE", message: "Cached result" }],
+      errors: [],
+      evidence: { status: "partial" },
+      webIntelligence: { status: "not_requested" },
+    });
+  });
+
+  test("returns null for missing or legacy payloads without inventing status", () => {
+    assert.equal(getResultMetadata(null), null);
+    assert.deepEqual(getResultMetadata({ address: "0xa" }), {
+      schemaVersion: null,
+      resultType: null,
+      resultId: null,
+      status: null,
+      generatedAt: null,
+      request: null,
+      warnings: [],
+      errors: [],
+      evidence: null,
+      webIntelligence: null,
+    });
+  });
+});
+
+describe("runWebIntelligence", () => {
+  test("posts an explicit address research request", async () => {
+    let request;
+    global.fetch = async (url, options) => {
+      request = { url, options };
+      return { ok: true, json: async () => ({ status: "empty", mentions: [], summary: null }) };
+    };
+    const result = await runWebIntelligence({
+      address: "0xabc",
+      chain: "ethereum",
+      resultId: "investigation:ethereum:0xabc",
+    });
+
+    assert.equal(result.status, "empty");
+    assert.equal(request.url, "/api/investigate/web-intelligence");
+    assert.deepEqual(JSON.parse(request.options.body), {
+      address: "0xabc",
+      chain: "ethereum",
+      result_id: "investigation:ethereum:0xabc",
+    });
+  });
+
+  describe("reviewWebMention", () => {
+    test("posts an append-only relevance disposition", async () => {
+      let posted;
+      global.fetch = async (url, options) => {
+        posted = { url, body: JSON.parse(options.body) };
+        return { ok: true, json: async () => ({ disposition: "relevant" }) };
+      };
+
+      const result = await reviewWebMention({
+        evidenceId: "ev-1",
+        address: "0xabc",
+        disposition: "relevant",
+      });
+
+      assert.equal(result.disposition, "relevant");
+      assert.equal(posted.url, "/api/investigate/web-intelligence/review");
+      assert.deepEqual(posted.body, {
+        evidence_id: "ev-1",
+        address: "0xabc",
+        chain: "ethereum",
+        disposition: "relevant",
+        notes: "",
+      });
+    });
   });
 });

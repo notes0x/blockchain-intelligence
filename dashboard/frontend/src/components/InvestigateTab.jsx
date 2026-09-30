@@ -483,6 +483,7 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
             jobId={jobId}
             streamDone={streamDone}
             address={address}
+            chain={chain}
             onTraceLaunch={(addr, dir) => onTrace?.(addr, dir)}
           />
         )}

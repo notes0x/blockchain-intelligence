@@ -1,0 +1,471 @@
+"""Bounded, evidence-backed public web research for wallet investigations."""
+
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import logging
+from typing import Any, Optional
+from urllib.parse import urlparse
+
+import httpx
+
+from core.config import config
+from core.evidence import EvidenceStore
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class WebMention:
+    title: str
+    url: str
+    snippet: str = ""
+    source_domain: str = ""
+    published_at: Optional[str] = None
+    claim_status: str = "reported"
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+class WebIntelligenceService:
+    """Search public mentions without promoting them to identity labels."""
+
+    def __init__(
+        self,
+        *,
+        endpoint: Optional[str] = None,
+        api_key: Optional[str] = None,
+        max_results: int = 10,
+        client: Optional[httpx.Client] = None,
+        evidence_store: Optional[EvidenceStore] = None,
+        llm_enabled: Optional[bool] = None,
+        llm_client: Any = None,
+        cache_ttl_seconds: int = 21600,
+    ):
+        configured_endpoint = getattr(
+            config, "web_search_endpoint", "https://api.tavily.com/search"
+        )
+        self.endpoint = configured_endpoint if endpoint is None else endpoint.strip()
+        self.api_key = (
+            getattr(config, "web_search_api_key", "")
+            if api_key is None else api_key.strip()
+        )
+        self.max_results = max(1, min(int(max_results), 20))
+        self.client = client or httpx.Client(timeout=10.0)
+        self.evidence_store = evidence_store or EvidenceStore()
+        self.llm_enabled = (
+            getattr(config, "web_intelligence_llm_enabled", False)
+            if llm_enabled is None else llm_enabled
+        )
+        self.llm_client = llm_client
+        self.cache_ttl_seconds = max(0, int(cache_ttl_seconds))
+
+    def search_address(
+        self,
+        *,
+        address: str,
+        chain: str = "ethereum",
+        result_id: Optional[str] = None,
+    ) -> dict:
+        normalized_chain = chain.strip().lower()
+        normalized_address = address.strip().lower()
+        if not normalized_address:
+            return self._state("invalid_request", "Address is required")
+        cached = self._load_fresh_cache(
+            chain=normalized_chain,
+            address=normalized_address,
+            result_id=result_id,
+        )
+        if cached:
+            return self._build_result(mentions=cached, cache_status="fresh")
+        if not self.endpoint:
+            return self._state("not_configured")
+
+        try:
+            request_headers = {"Content-Type": "application/json"}
+            if self.api_key:
+                request_headers["Authorization"] = "Bearer " + self.api_key
+            else:
+                request_headers["X-Tavily-Access-Mode"] = "keyless"
+            response = self.client.post(
+                self.endpoint,
+                json={
+                    "query": f'"{normalized_address}"',
+                    "max_results": self.max_results,
+                    "search_depth": "basic",
+                    "topic": "general",
+                },
+                headers=request_headers,
+            )
+            response.raise_for_status()
+            mentions = self._parse_mentions(response.json())
+            for mention in mentions:
+                searchable_text = " ".join(
+                    (mention.get("title", ""), mention.get("snippet", ""), mention.get("url", ""))
+                ).lower()
+                mention["address_match_status"] = (
+                    "present_in_search_result"
+                    if normalized_address in searchable_text
+                    else "query_match_unverified"
+                )
+        except httpx.HTTPStatusError as exc:
+            status = "rate_limited" if exc.response.status_code == 429 else "failed"
+            logger.warning("Web search provider returned %s", exc.response.status_code)
+            return self._state(status, "Web search provider request failed")
+        except (httpx.HTTPError, TimeoutError, ValueError, TypeError) as exc:
+            logger.warning("Web search provider request failed: %s", exc)
+            return self._state("failed", "Web search provider request failed")
+
+        mentions_with_evidence = []
+        for mention in mentions:
+            evidence_id = self._persist_mention(
+                mention=mention,
+                chain=normalized_chain,
+                address=normalized_address,
+                result_id=result_id,
+            )
+            if evidence_id:
+                mention = {**mention, "evidence_id": evidence_id}
+            mentions_with_evidence.append(mention)
+
+        return self._build_result(mentions=mentions_with_evidence, cache_status="miss")
+
+    def _build_result(self, *, mentions: list[dict], cache_status: str) -> dict:
+        evidence_ids = [
+            mention["evidence_id"]
+            for mention in mentions
+            if mention.get("evidence_id")
+        ]
+        try:
+            reviews = self.evidence_store.list_latest_web_mention_reviews(evidence_ids)
+            review_by_id = {
+                str(review["evidence_id"]): review
+                for review in reviews
+            } if isinstance(reviews, list) else {}
+        except Exception as exc:
+            logger.warning("Web evidence review lookup failed: %s", exc)
+            review_by_id = {}
+        if review_by_id:
+            mentions = [
+                {
+                    **mention,
+                    "analyst_review": review_by_id.get(str(mention.get("evidence_id"))),
+                }
+                for mention in mentions
+            ]
+        warnings = []
+        if mentions and len(evidence_ids) != len(mentions):
+            warnings.append({
+                "code": "WEB_EVIDENCE_PERSISTENCE_INCOMPLETE",
+                "message": "Some search results could not be persisted as evidence",
+            })
+        return {
+            "status": "available" if mentions else "empty",
+            "provider": "web_search",
+            "retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "cache_status": cache_status,
+            "mentions": mentions,
+            "evidence_ids": evidence_ids,
+            "claims": [],
+            "contradictions": [],
+            "summary": self._build_grounded_summary(mentions),
+            "llm_synthesis": self._synthesize_excerpts(mentions),
+            "warnings": warnings,
+        }
+
+    def _load_fresh_cache(
+        self,
+        *,
+        chain: str,
+        address: str,
+        result_id: Optional[str],
+    ) -> list[dict]:
+        try:
+            if not self.evidence_store.is_available():
+                return []
+            rows = self.evidence_store.list_fresh_web_mentions(
+                chain=chain,
+                address=address,
+            )
+            mentions = []
+            for row in rows:
+                payload = row.get("payload")
+                if not isinstance(payload, dict):
+                    continue
+                mention = {
+                    **payload,
+                    "url": row.get("source_url") or payload.get("url"),
+                    "evidence_id": str(row["id"]),
+                }
+                if mention.get("url") and mention.get("title"):
+                    mentions.append(mention)
+                    if result_id:
+                        self.evidence_store.link_to_result(
+                            evidence_id=mention["evidence_id"],
+                            result_type="wallet_investigation",
+                            result_id=result_id,
+                            role="web_mention",
+                        )
+            return mentions
+        except Exception as exc:
+            logger.warning("Web intelligence cache lookup failed: %s", exc)
+            return []
+
+    def _parse_mentions(self, payload: Any) -> list[dict]:
+        if not isinstance(payload, dict):
+            return []
+        web_pages = payload.get("webPages")
+        web_results = web_pages.get("value", []) if isinstance(web_pages, dict) else []
+        raw_results = payload.get("results") or web_results
+        if not isinstance(raw_results, list):
+            return []
+        seen_urls = set()
+        mentions = []
+        for item in raw_results[: self.max_results]:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or item.get("link") or "").strip()
+            title = str(item.get("title") or "").strip()
+            parsed_url = urlparse(url)
+            if (
+                not title
+                or parsed_url.scheme not in {"http", "https"}
+                or not parsed_url.netloc
+                or url in seen_urls
+            ):
+                continue
+            seen_urls.add(url)
+            mentions.append(WebMention(
+                title=title,
+                url=url,
+                snippet=str(
+                    item.get("snippet")
+                    or item.get("description")
+                    or item.get("content")
+                    or ""
+                ).strip(),
+                source_domain=str(
+                    item.get("displayLink") or parsed_url.netloc
+                ).strip(),
+                published_at=(
+                    item.get("published_at")
+                    or item.get("datePublished")
+                    or item.get("published_date")
+                ),
+            ).to_dict())
+        return mentions
+
+    def _persist_mention(
+        self,
+        *,
+        mention: dict,
+        chain: str,
+        address: str,
+        result_id: Optional[str],
+    ) -> Optional[str]:
+        try:
+            evidence_id = self.evidence_store.create_record(
+                evidence_type="web_mention",
+                source="web_search",
+                status="reported",
+                chain=chain,
+                address=address,
+                source_url=mention["url"],
+                fresh_until=datetime.now(timezone.utc) + timedelta(
+                    seconds=self.cache_ttl_seconds
+                ),
+                content_hash=hashlib.sha256(
+                    f'{mention["title"]}\n{mention["snippet"]}'.encode()
+                ).hexdigest(),
+                extraction_method="search_api",
+                payload=mention,
+            )["id"]
+            if result_id:
+                self.evidence_store.link_to_result(
+                    evidence_id=str(evidence_id),
+                    result_type="wallet_investigation",
+                    result_id=result_id,
+                    role="web_mention",
+                )
+            return str(evidence_id)
+        except Exception as exc:  # provider enrichment must never block investigation
+            logger.warning("Web mention evidence persistence failed: %s", exc)
+            return None
+
+    @staticmethod
+    def _state(status: str, message: Optional[str] = None) -> dict:
+        state = {
+            "status": status,
+            "provider": "web_search",
+            "retrieved_at": None,
+            "mentions": [],
+            "evidence_ids": [],
+            "claims": [],
+            "contradictions": [],
+            "summary": None,
+            "llm_synthesis": {
+                "status": "not_run",
+                "excerpts": [],
+                "warnings": [],
+            },
+        }
+        if message:
+            state["warnings"] = [{"code": "WEB_SEARCH_UNAVAILABLE", "message": message}]
+        return state
+
+    @staticmethod
+    def _build_grounded_summary(
+        mentions: list[dict],
+    ) -> Optional[dict]:
+        """Build a deterministic summary whose statements are source-bounded."""
+        if not mentions:
+            return None
+        citations = [
+            {
+                "evidence_id": mention.get("evidence_id"),
+                "url": mention["url"],
+                "title": mention["title"],
+            }
+            for mention in mentions
+        ]
+        domains = sorted({
+            mention["source_domain"]
+            for mention in mentions
+            if mention.get("source_domain")
+        })
+        return {
+            "text": (
+                f"The exact-address search returned {len(mentions)} public result"
+                f"{'s' if len(mentions) != 1 else ''}. "
+                "The source text may not independently confirm the address; "
+                "these are reported leads, not identity confirmation."
+            ),
+            "claim_status": "reported",
+            "citations": citations,
+            "source_domains": domains,
+        }
+
+    def _synthesize_excerpts(self, mentions: list[dict]) -> dict:
+        if not self.llm_enabled:
+            return {"status": "disabled", "excerpts": [], "warnings": []}
+        if not mentions:
+            return {"status": "empty", "excerpts": [], "warnings": []}
+        cited_mentions = {
+            mention["evidence_id"]: mention
+            for mention in mentions
+            if mention.get("evidence_id") and mention.get("snippet")
+        }
+        if not cited_mentions:
+            return {
+                "status": "evidence_unavailable",
+                "excerpts": [],
+                "warnings": [{
+                    "code": "WEB_EVIDENCE_NOT_PERSISTED",
+                    "message": "Synthesis requires persisted evidence citations",
+                }],
+            }
+        if self.llm_client is None:
+            if not getattr(config, "anthropic_key", ""):
+                return {"status": "not_configured", "excerpts": [], "warnings": []}
+            try:
+                import anthropic
+                self.llm_client = anthropic.Anthropic(api_key=config.anthropic_key)
+            except Exception as exc:
+                logger.warning("LLM client initialization failed: %s", exc)
+                return self._synthesis_failure()
+
+        try:
+            response = self.llm_client.messages.create(
+                model="claude-sonnet-4-6",
+                max_tokens=500,
+                system=(
+                    "Select at most five concise, exact verbatim excerpts from "
+                    "the supplied search-result snippets. Return only JSON "
+                    'with shape {"excerpts":[{"text":"...","evidence_id":"..."}]}. '
+                    "Do not paraphrase, infer identity, add facts, or alter quotes. "
+                    "Copy the evidence_id associated with each snippet exactly."
+                ),
+                messages=[{
+                    "role": "user",
+                    "content": json.dumps([
+                        {
+                            "evidence_id": evidence_id,
+                            "title": mention["title"],
+                            "snippet": mention["snippet"],
+                        }
+                        for evidence_id, mention in cited_mentions.items()
+                    ]),
+                }],
+            )
+            content = next(
+                (block.text for block in response.content if block.type == "text"),
+                "",
+            )
+            parsed = json.loads(content)
+            raw_excerpts = parsed.get("excerpts") if isinstance(parsed, dict) else None
+            if not isinstance(raw_excerpts, list):
+                return self._synthesis_rejected()
+
+            excerpts = []
+            seen = set()
+            for raw in raw_excerpts[:5]:
+                if not isinstance(raw, dict):
+                    return self._synthesis_rejected()
+                text = raw.get("text")
+                evidence_id = raw.get("evidence_id")
+                if (
+                    not isinstance(text, str)
+                    or not text.strip()
+                    or len(text) > 500
+                    or evidence_id not in cited_mentions
+                    or text not in cited_mentions[evidence_id]["snippet"]
+                ):
+                    return self._synthesis_rejected()
+                key = (evidence_id, text)
+                if key in seen:
+                    continue
+                seen.add(key)
+                mention = cited_mentions[evidence_id]
+                excerpts.append({
+                    "text": text,
+                    "evidence_id": evidence_id,
+                    "title": mention["title"],
+                    "url": mention["url"],
+                    "claim_status": "reported",
+                    "human_review_required": True,
+                })
+            return {
+                "status": "available" if excerpts else "empty",
+                "kind": "extractive_quotes",
+                "excerpts": excerpts,
+                "warnings": [],
+            }
+        except Exception as exc:
+            logger.warning("Evidence excerpt synthesis failed: %s", exc)
+            return self._synthesis_failure()
+
+    @staticmethod
+    def _synthesis_rejected() -> dict:
+        return {
+            "status": "rejected",
+            "kind": "extractive_quotes",
+            "excerpts": [],
+            "warnings": [{
+                "code": "WEB_SYNTHESIS_VALIDATION_FAILED",
+                "message": "Model output was not an exact, cited source excerpt",
+            }],
+        }
+
+    @staticmethod
+    def _synthesis_failure() -> dict:
+        return {
+            "status": "failed",
+            "kind": "extractive_quotes",
+            "excerpts": [],
+            "warnings": [{
+                "code": "WEB_SYNTHESIS_FAILED",
+                "message": "Evidence excerpt synthesis could not be completed",
+            }],
+        }
