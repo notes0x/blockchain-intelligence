@@ -212,7 +212,25 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
           type="button"
           onClick={handleWebResearch}
           disabled={webLoading}
-          style={{ padding: "6px 9px", cursor: webLoading ? "wait" : "pointer" }}
+          style={{
+            padding: "8px 12px",
+            border: "none",
+            borderRadius: "2px",
+            background: webLoading ? "var(--bg-elevated)" : "var(--accent-amber)",
+            color: webLoading ? "var(--text-dim)" : "#000",
+            fontFamily: "var(--font-mono)",
+            fontSize: "var(--text-xs)",
+            fontWeight: 700,
+            letterSpacing: "0.08em",
+            cursor: webLoading ? "wait" : "pointer",
+            transition: "background 0.15s, transform 0.15s",
+          }}
+          onMouseEnter={(event) => {
+            if (!webLoading) event.currentTarget.style.background = "#d4870e";
+          }}
+          onMouseLeave={(event) => {
+            if (!webLoading) event.currentTarget.style.background = "var(--accent-amber)";
+          }}
         >
           {webLoading ? "SEARCHING…" : "PUBLIC INTELLIGENCE"}
         </button>
