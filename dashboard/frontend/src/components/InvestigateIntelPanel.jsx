@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import NodeIntelPanel from "./graph/NodeIntelPanel.jsx";
 import { useActiveCase } from "../ActiveCaseContext.jsx";
 import { normalizeSummaryIntel } from "./graph/nodeIntelNormalize.js";
@@ -44,7 +44,8 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
   const [webReviews, setWebReviews] = useState({});
   const [reviewError, setReviewError] = useState(null);
   const [caseAttachments, setCaseAttachments] = useState({});
-  const [expandedMentions, setExpandedMentions] = useState({});
+  const [selectedMention, setSelectedMention] = useState(null);
+  const dialogCloseRef = useRef(null);
 
   useEffect(() => {
     setSummary(null);
@@ -53,7 +54,7 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
     setWebReviews({});
     setReviewError(null);
     setCaseAttachments({});
-    setExpandedMentions({});
+    setSelectedMention(null);
   }, [jobId]);
 
   useEffect(() => {
@@ -67,6 +68,20 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
 
   const intel = useMemo(() => (summary ? normalizeSummaryIntel(summary) : null), [summary]);
   const metadata = useMemo(() => getResultMetadata(summary), [summary]);
+
+  useEffect(() => {
+    if (!selectedMention) return undefined;
+    const previousFocus = document.activeElement;
+    dialogCloseRef.current?.focus();
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setSelectedMention(null);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      previousFocus?.focus?.();
+    };
+  }, [selectedMention]);
 
   if (!streamDone) return null;
 
@@ -158,10 +173,6 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
       }));
     }
   }
-  function toggleMentionExpanded(url) {
-    setExpandedMentions((current) => ({ ...current, [url]: !current[url] }));
-  }
-
   return (
     <div style={{ marginTop: 16 }}>
       {metadataMessages.length > 0 && (
@@ -195,7 +206,7 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
           disabled={webLoading}
           style={{ padding: "6px 9px", cursor: webLoading ? "wait" : "pointer" }}
         >
-          {webLoading ? "SEARCHING…" : "RESEARCH PUBLIC MENTIONS"}
+          {webLoading ? "SEARCHING…" : "PUBLIC INTELLIGENCE"}
         </button>
         {webState && (
           <span style={{ color: "var(--text-secondary)" }}>
@@ -245,9 +256,6 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
               label: "Contextual / unverified",
               reason: "This result predates transparent relevance classification.",
             };
-            const expanded = !!expandedMentions[mention.url];
-            const snippet = mention.snippet || "";
-            const attachment = caseAttachments[mention.evidence_id] || {};
             return (
               <article key={mention.url} style={{
                 border: "1px solid var(--border-normal)",
@@ -277,68 +285,15 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
                 <div title={relevance.reason} style={{ color: "var(--text-secondary)", marginBottom: 5 }}>
                   {relevance.reason}
                 </div>
-                {snippet && (
-                  <div style={{
-                    color: "var(--text-primary)",
-                    lineHeight: 1.45,
-                    overflowWrap: "anywhere",
-                    display: expanded ? "block" : "-webkit-box",
-                    WebkitBoxOrient: "vertical",
-                    WebkitLineClamp: expanded ? "unset" : 3,
-                    overflow: "hidden",
-                  }}>
-                    {expanded || snippet.length <= 320 ? snippet : `${snippet.slice(0, 320).trimEnd()}…`}
-                  </div>
-                )}
-                {snippet.length > 320 && (
-                  <button type="button" onClick={() => toggleMentionExpanded(mention.url)}
-                    style={{ padding: 0, marginTop: 4, border: 0, color: "var(--accent-cyan)", background: "none" }}>
-                    {expanded ? "SHOW LESS" : "SHOW FULL EXCERPT"}
-                  </button>
-                )}
                 {mention.address_match_status === "query_match_unverified" && (
                   <div style={{ color: "var(--text-dim)", marginTop: 4 }}>
                     Target address is not visible in the captured result text.
                   </div>
                 )}
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 6 }}>
-                  {mention.evidence_id && [
-                    ["relevant", "RELEVANT"],
-                    ["not_relevant", "NOT RELEVANT"],
-                    ["needs_follow_up", "FOLLOW UP"],
-                  ].map(([disposition, label]) => (
-                    <button
-                      key={disposition}
-                      type="button"
-                      onClick={() => handleMentionReview(mention.evidence_id, disposition)}
-                      style={{ padding: "3px 5px", fontSize: "0.58rem" }}
-                    >
-                      {webReviews[mention.evidence_id] === disposition ? `✓ ${label}` : label}
-                    </button>
-                  ))}
-                  {mention.evidence_id && (
-                    <button
-                      type="button"
-                      onClick={() => handleAddToCase(mention)}
-                      disabled={!activeCaseId || attachment.status === "saving" || attachment.status === "saved"}
-                      title={activeCaseId ? `Attach source to ${activeCaseName || `case #${activeCaseId}`}` : "Set an active case in the header first"}
-                      style={{ padding: "3px 5px", fontSize: "0.58rem" }}
-                    >
-                      {attachment.status === "saving" ? "ADDING…" :
-                        attachment.status === "saved" ? "✓ ADDED TO CASE" : "＋ ADD TO ACTIVE CASE"}
-                    </button>
-                  )}
-                </div>
-                {!activeCaseId && mention.evidence_id && (
-                  <div style={{ color: "var(--text-dim)", marginTop: 4 }}>
-                    Set an active case in the header to attach this source.
-                  </div>
-                )}
-                {attachment.error && (
-                  <div role="alert" style={{ color: "var(--accent-red)", marginTop: 4 }}>
-                    Case attachment failed: {attachment.error}
-                  </div>
-                )}
+                <button type="button" onClick={() => setSelectedMention(mention)}
+                  style={{ marginTop: 5, padding: "3px 6px", fontSize: "0.58rem" }}>
+                  READ REPORT
+                </button>
               </article>
             );
           })}
@@ -404,6 +359,156 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
           ))}
         </div>
       )}
+      {selectedMention && (
+        <div
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSelectedMention(null);
+          }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 1000,
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            padding: 20,
+            background: "rgba(0, 0, 0, 0.78)",
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="public-intelligence-dialog-title"
+            style={{
+              width: "min(820px, 100%)",
+              maxHeight: "min(82vh, 760px)",
+              overflowY: "auto",
+              background: "var(--bg-card)",
+              border: "1px solid var(--border-normal)",
+              boxShadow: "0 18px 60px rgba(0,0,0,.65)",
+              padding: 16,
+              fontFamily: "var(--font-mono)",
+              fontSize: "0.7rem",
+              color: "var(--text-primary)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+              <h2 id="public-intelligence-dialog-title"
+                style={{ margin: 0, fontSize: "0.9rem", lineHeight: 1.4 }}>
+                {selectedMention.title}
+              </h2>
+              <button ref={dialogCloseRef} type="button" aria-label="Close report details"
+                onClick={() => setSelectedMention(null)} style={{ alignSelf: "flex-start" }}>
+                CLOSE
+              </button>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "12px 0" }}>
+              <span style={intelTagStyle("#60A5FA")}>
+                SOURCE · {selectedMention.source_type?.label || "Unclassified"}
+              </span>
+              <span style={intelTagStyle("#FBBF24")}>
+                {selectedMention.relevance?.label || "Contextual / unverified"}
+              </span>
+              <span style={intelTagStyle("#A78BFA")}>REPORTED</span>
+              {selectedMention.published_at && (
+                <span style={intelTagStyle("#94A3B8")}>PUBLISHED · {selectedMention.published_at}</span>
+              )}
+            </div>
+            <div style={{ display: "grid", gap: 10, lineHeight: 1.5 }}>
+              <div>
+                <div style={dialogSectionLabel}>SOURCE</div>
+                <a href={selectedMention.url} target="_blank" rel="noreferrer">
+                  {selectedMention.source_domain || selectedMention.url}
+                </a>
+                <div style={{ color: "var(--text-dim)", overflowWrap: "anywhere", marginTop: 3 }}>
+                  {selectedMention.url}
+                </div>
+              </div>
+              <div>
+                <div style={dialogSectionLabel}>WHY THIS RESULT IS CLASSIFIED THIS WAY</div>
+                <div>{selectedMention.source_type?.reason || "Publisher type is unclassified."}</div>
+                <div style={{ color: "var(--text-secondary)", marginTop: 3 }}>
+                  {selectedMention.relevance?.reason || "No relevance explanation is available."}
+                </div>
+              </div>
+              <div>
+                <div style={dialogSectionLabel}>CAPTURED SEARCH EXCERPT</div>
+                <div style={{
+                  whiteSpace: "pre-wrap",
+                  overflowWrap: "anywhere",
+                  maxHeight: 320,
+                  overflowY: "auto",
+                  border: "1px solid var(--border-dim)",
+                  background: "var(--bg-elevated)",
+                  padding: 10,
+                }}>
+                  {selectedMention.snippet || "The search provider returned no excerpt."}
+                </div>
+                <div style={{ color: "var(--text-dim)", marginTop: 4 }}>
+                  This is the search provider’s captured excerpt, not necessarily the full article.
+                  Open the source link above to read the original report.
+                </div>
+              </div>
+              {selectedMention.evidence_id && (
+                <div>
+                  <div style={dialogSectionLabel}>EVIDENCE</div>
+                  <div>Evidence ID: {selectedMention.evidence_id}</div>
+                  {selectedMention.address_match_status === "query_match_unverified" && (
+                    <div style={{ color: "var(--text-secondary)", marginTop: 3 }}>
+                      Exact target-address match was not verified in the captured title, excerpt, or URL.
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            {selectedMention.evidence_id && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 14 }}>
+                {[
+                  ["relevant", "RELEVANT"],
+                  ["not_relevant", "NOT RELEVANT"],
+                  ["needs_follow_up", "FOLLOW UP"],
+                ].map(([disposition, label]) => (
+                  <button key={disposition} type="button"
+                    onClick={() => handleMentionReview(selectedMention.evidence_id, disposition)}
+                    style={{ padding: "5px 7px", fontSize: "0.6rem" }}>
+                    {webReviews[selectedMention.evidence_id] === disposition ? `✓ ${label}` : label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => handleAddToCase(selectedMention)}
+                  disabled={!activeCaseId
+                    || caseAttachments[selectedMention.evidence_id]?.status === "saving"
+                    || caseAttachments[selectedMention.evidence_id]?.status === "saved"}
+                  title={activeCaseId
+                    ? `Attach to ${activeCaseName || `case #${activeCaseId}`}`
+                    : "Set an active case in the header first"}
+                  style={{ padding: "5px 7px", fontSize: "0.6rem" }}
+                >
+                  {caseAttachments[selectedMention.evidence_id]?.status === "saving" ? "ADDING…" :
+                    caseAttachments[selectedMention.evidence_id]?.status === "saved" ? "✓ ADDED TO CASE" : "＋ ADD TO ACTIVE CASE"}
+                </button>
+              </div>
+            )}
+            {reviewError && (
+              <div role="alert" style={{ color: "var(--accent-red)", marginTop: 8 }}>
+                Evidence review not saved: {reviewError}
+              </div>
+            )}
+            {!activeCaseId && selectedMention.evidence_id && (
+              <div style={{ color: "var(--text-dim)", marginTop: 6 }}>
+                Set an active case in the header to attach this source.
+              </div>
+            )}
+            {caseAttachments[selectedMention.evidence_id]?.error && (
+              <div role="alert" style={{ color: "var(--accent-red)", marginTop: 8 }}>
+                Case attachment failed: {caseAttachments[selectedMention.evidence_id].error}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
       <NodeIntelPanel
         variant="inline"
         intel={intel}
@@ -426,3 +531,10 @@ function intelTagStyle(color) {
     letterSpacing: "0.04em",
   };
 }
+
+const dialogSectionLabel = {
+  color: "var(--text-dim)",
+  fontSize: "0.58rem",
+  letterSpacing: "0.08em",
+  marginBottom: 4,
+};

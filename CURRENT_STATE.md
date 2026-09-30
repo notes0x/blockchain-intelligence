@@ -28,9 +28,9 @@ mentions as `reported` evidence. It is not yet enabled by default in the
 investigation CLI and does not perform identity confirmation.
 
 The service is now reachable from the Investigate UI through the explicit
-`RESEARCH PUBLIC MENTIONS` action and the
+`PUBLIC INTELLIGENCE` action and the
 `POST /api/investigate/web-intelligence` route. It remains opt-in and displays
-compact, expandable source cards with publisher-type labels and explainable
+compact source cards with a report-details dialog, publisher-type labels, and explainable
 direct/related/contextual/no-detail relevance categories. These are
 text-based heuristics, not credibility scores or claim verification.
 Search results now include a deterministic citation-backed summary with
