@@ -173,22 +173,26 @@ class WebIntelligenceService:
                     "max_results": PROVIDER_RESULT_CANDIDATE_LIMIT,
                     "search_depth": "basic",
                     "topic": "general",
+                    "include_raw_content": "text",
+                    "include_answer": False,
                 },
                 headers=request_headers,
             )
             response.raise_for_status()
             mentions = self._parse_mentions(response.json())
+            candidate_count = len(mentions)
+            verified_mentions = []
+            unverifiable_count = 0
             for mention in mentions:
-                searchable_text = " ".join(
-                    (mention.get("title", ""), mention.get("snippet", ""), mention.get("url", ""))
-                ).lower()
-                mention["address_match_status"] = (
-                    "present_in_search_result"
-                    if normalized_address in searchable_text
-                    else "query_match_unverified"
-                )
+                verification = self._verify_exact_address(mention, normalized_address)
+                if verification is None:
+                    if not mention.get("verification_text"):
+                        unverifiable_count += 1
+                    continue
+                mention.update(verification)
+                verified_mentions.append(mention)
             mentions = self._prioritize_mentions(
-                self._classify_mentions(mentions, normalized_address, related)
+                self._classify_mentions(verified_mentions, normalized_address, related)
             )[:self.max_results]
         except httpx.HTTPStatusError as exc:
             status = "rate_limited" if exc.response.status_code == 429 else "failed"
@@ -200,19 +204,42 @@ class WebIntelligenceService:
 
         mentions_with_evidence = []
         for mention in mentions:
+            persisted_mention = {
+                key: value for key, value in mention.items()
+                if key != "verification_text"
+            }
             evidence_id = self._persist_mention(
-                mention=mention,
+                mention=persisted_mention,
                 chain=normalized_chain,
                 address=normalized_address,
                 result_id=result_id,
             )
             if evidence_id:
-                mention = {**mention, "evidence_id": evidence_id}
-            mentions_with_evidence.append(mention)
+                persisted_mention = {**persisted_mention, "evidence_id": evidence_id}
+            mentions_with_evidence.append(persisted_mention)
 
-        return self._build_result(mentions=mentions_with_evidence, cache_status="miss")
+        verification_state = (
+            "matches_found" if mentions_with_evidence
+            else "incomplete" if unverifiable_count
+            else "no_exact_matches"
+        )
+        return self._build_result(
+            mentions=mentions_with_evidence,
+            cache_status="miss",
+            verification={
+                "status": verification_state,
+                "candidate_count": candidate_count,
+                "unverifiable_candidate_count": unverifiable_count,
+            },
+        )
 
-    def _build_result(self, *, mentions: list[dict], cache_status: str) -> dict:
+    def _build_result(
+        self,
+        *,
+        mentions: list[dict],
+        cache_status: str,
+        verification: Optional[dict] = None,
+    ) -> dict:
         evidence_ids = [
             mention["evidence_id"]
             for mention in mentions
@@ -246,6 +273,11 @@ class WebIntelligenceService:
             "provider": "web_search",
             "retrieved_at": datetime.now(timezone.utc).isoformat(),
             "cache_status": cache_status,
+            "verification": verification or {
+                "status": "matches_found" if mentions else "no_exact_matches",
+                "candidate_count": len(mentions),
+                "unverifiable_candidate_count": 0,
+            },
             "mentions": mentions,
             "evidence_ids": evidence_ids,
             "claims": [],
@@ -279,7 +311,12 @@ class WebIntelligenceService:
                     "url": row.get("source_url") or payload.get("url"),
                     "evidence_id": str(row["id"]),
                 }
-                if mention.get("url") and mention.get("title"):
+                if (
+                    mention.get("url")
+                    and mention.get("title")
+                    and self._verify_exact_address(mention, address)
+                ):
+                    mention.update(self._verify_exact_address(mention, address))
                     mentions.append(mention)
                     if result_id:
                         self.evidence_store.link_to_result(
@@ -335,7 +372,44 @@ class WebIntelligenceService:
                     or item.get("published_date")
                 ),
             ).to_dict())
+            mentions[-1]["verification_text"] = str(item.get("raw_content") or "")
         return mentions
+
+    @staticmethod
+    def _verify_exact_address(mention: dict, address: str) -> Optional[dict]:
+        """Require the exact wallet address in returned source text, not just query relevance."""
+        target = address.strip().lower()
+        if not target:
+            return None
+        saved_excerpt = str(mention.get("address_match_excerpt") or "")
+        if (
+            mention.get("address_match_verified") is True
+            and target in saved_excerpt.lower()
+        ):
+            return {
+                "address_match_status": "exact_match",
+                "address_match_basis": mention.get(
+                    "address_match_basis", "source_content"
+                ),
+                "address_match_verified": True,
+                "address_match_excerpt": saved_excerpt,
+            }
+        sources = (
+            ("title", str(mention.get("title") or "")),
+            ("provider_excerpt", str(mention.get("snippet") or "")),
+            ("source_content", str(mention.get("verification_text") or "")),
+        )
+        for basis, text in sources:
+            index = text.lower().find(target)
+            if index >= 0:
+                excerpt = text[max(0, index - 180): min(len(text), index + len(target) + 180)]
+                return {
+                    "address_match_status": "exact_match",
+                    "address_match_basis": basis,
+                    "address_match_verified": True,
+                    "address_match_excerpt": " ".join(excerpt.split()),
+                }
+        return None
 
     @staticmethod
     def _classify_source(url: str) -> dict:
@@ -395,11 +469,15 @@ class WebIntelligenceService:
                 str(mention.get("snippet") or ""),
                 str(mention.get("url") or ""),
             )).lower()
-            if target and target in text:
+            if mention.get("address_match_verified") or (target and target in text):
                 relevance = {
                     "code": "direct",
                     "label": "Direct mention",
-                    "reason": "Exact target address appears in returned title, excerpt, or URL.",
+                    "reason": (
+                        "Exact target address was verified in the returned source text."
+                        if mention.get("address_match_verified")
+                        else "Exact target address appears in the returned title or excerpt."
+                    ),
                 }
             else:
                 matched_related = next(

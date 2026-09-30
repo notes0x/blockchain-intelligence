@@ -904,10 +904,16 @@ The action is explicit, shows provider state and cited mentions, and does not
 run automatically for every investigation.
 
 Public-intelligence results now receive explainable, rule-based publisher-type
-and relevance labels. Relevance uses only the returned title/excerpt/URL and
-up to 50 top investigation counterparties; it does not score credibility or
-confirm a claim. Analysts can attach a saved, reported web mention to the
-active case as a provenance-preserving case artifact.
+and relevance labels. A search candidate is only displayed and persisted when
+the exact target address is found in its title, provider excerpt, or returned
+source text; query relevance and an address in the URL alone do not qualify.
+Tavily is asked for raw text for candidates so unrelated query matches can be
+discarded. Candidates without retrievable text are suppressed and reported as
+unverifiable rather than treated as proof that no public mentions exist.
+Relevance uses returned title/excerpt/URL and up to 50 top investigation
+counterparties; it does not score credibility or confirm a claim. Analysts can
+attach a saved, reported web mention to the active case as a
+provenance-preserving case artifact.
 
 Search requests consider up to 20 Tavily candidates, rank recognized publisher
 types in the supplied authority tiers (1 through 6) ahead of unclassified

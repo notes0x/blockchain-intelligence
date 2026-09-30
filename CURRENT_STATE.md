@@ -4,7 +4,7 @@
 - Watchlist system (watchlist.py singleton, watchlist.json, signal_engine
   floor score 75, chain_monitor hot-reload every 30 blocks, Flask CRUD API,
   WatchButton.jsx in SignalsTab, Watch + Label in TraceGraph context menu)
-- 561 Python tests and 136 frontend tests passing; Vite production build succeeds
+- 566 Python tests and 136 frontend tests passing; Vite production build succeeds
 - Graph enhancements: right-click menu, edge labels, category filters,
   node tooltips, risk indicators — all already built before this session
 
@@ -36,6 +36,10 @@ text-based heuristics, not credibility scores or claim verification.
 Search considers up to 20 Tavily results, then prioritizes classified Tier 1–6
 publisher domains over unclassified results and displays up to 10 by default.
 Tier identifies publisher category, not claim truth.
+Only results whose title, provider excerpt, or returned source text contains
+the exact target address are displayed and persisted. Candidates with no
+retrievable source text are suppressed; the UI reports verification as
+incomplete instead of claiming no sources exist.
 Search results now include a deterministic citation-backed summary with
 `reported` claim status. Optional model-assisted excerpt selection is disabled
 by default and only permits exact quotes from persisted snippets with valid
@@ -54,6 +58,6 @@ separately.
 Historical “remaining” items from earlier sessions are not authoritative
 without verification against the current code and product roadmap.
 
-## Test count: 561 Python + 136 frontend
+## Test count: 566 Python + 136 frontend
 ## Build: `cd dashboard/frontend && npm run build` (NOT react-scripts)
 ## DB: UNIQUE(tx_hash) on signal_events

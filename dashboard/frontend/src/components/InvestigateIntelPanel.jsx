@@ -215,6 +215,47 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
             {Array.isArray(webState.mentions) ? ` · ${webState.mentions.length} mentions` : ""}
           </span>
         )}
+        {webState?.verification?.status === "no_exact_matches" && (
+          <div role="status" style={{
+            marginBottom: 8,
+            padding: "8px 10px",
+            border: "1px solid var(--border-normal)",
+            color: "var(--text-secondary)",
+            fontFamily: "var(--font-mono)",
+            fontSize: "0.65rem",
+          }}>
+            No exact-address mentions were verified in the source text returned for{" "}
+            {webState.verification.candidate_count} search results. No unverified results are shown.
+            This search is limited to the provider results and sources checked; it cannot prove that
+            no public reporting exists elsewhere.
+          </div>
+        )}
+        {webState?.verification?.status === "incomplete" && (
+          <div role="status" style={{
+            marginBottom: 8,
+            padding: "8px 10px",
+            border: "1px solid var(--border-normal)",
+            color: "var(--text-secondary)",
+            fontFamily: "var(--font-mono)",
+            fontSize: "0.65rem",
+          }}>
+            No unverified results are shown. The search provider did not return source text for{" "}
+            {webState.verification.unverifiable_candidate_count} candidate result(s), so their
+            contents could not be checked. This is not a finding that no sources exist.
+          </div>
+        )}
+        {webState?.verification?.status === "matches_found"
+          && webState.verification.unverifiable_candidate_count > 0 && (
+            <div role="status" style={{
+              marginBottom: 8,
+              color: "var(--text-secondary)",
+              fontFamily: "var(--font-mono)",
+              fontSize: "0.62rem",
+            }}>
+              {webState.verification.unverifiable_candidate_count} additional candidate(s) had no
+              retrievable source text and were excluded.
+            </div>
+          )}
       </div>
       {webState?.mentions?.length > 0 && (
         <div style={{
@@ -285,11 +326,6 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
                 <div title={relevance.reason} style={{ color: "var(--text-secondary)", marginBottom: 5 }}>
                   {relevance.reason}
                 </div>
-                {mention.address_match_status === "query_match_unverified" && (
-                  <div style={{ color: "var(--text-dim)", marginTop: 4 }}>
-                    Target address is not visible in the captured result text.
-                  </div>
-                )}
                 <button type="button" onClick={() => setSelectedMention(mention)}
                   style={{ marginTop: 5, padding: "3px 6px", fontSize: "0.58rem" }}>
                   READ REPORT
@@ -456,10 +492,19 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
                 <div>
                   <div style={dialogSectionLabel}>EVIDENCE</div>
                   <div>Evidence ID: {selectedMention.evidence_id}</div>
-                  {selectedMention.address_match_status === "query_match_unverified" && (
-                    <div style={{ color: "var(--text-secondary)", marginTop: 3 }}>
-                      Exact target-address match was not verified in the captured title, excerpt, or URL.
-                    </div>
+                  <div style={{ color: "var(--text-secondary)", marginTop: 3 }}>
+                    Exact address match verified in {selectedMention.address_match_basis?.replace(/_/g, " ") || "returned source text"}.
+                  </div>
+                  {selectedMention.address_match_excerpt && (
+                    <blockquote style={{
+                      margin: "6px 0 0",
+                      padding: "6px 8px",
+                      borderLeft: "2px solid var(--accent-cyan)",
+                      color: "var(--text-secondary)",
+                      lineHeight: 1.45,
+                    }}>
+                      {selectedMention.address_match_excerpt}
+                    </blockquote>
                   )}
                 </div>
               )}

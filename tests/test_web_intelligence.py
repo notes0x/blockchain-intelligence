@@ -17,9 +17,24 @@ def test_search_deduplicates_results_and_persists_reported_mentions():
     response = MagicMock()
     response.json.return_value = {
         "results": [
-            {"title": "First", "url": "https://news.example/a", "snippet": "A"},
-            {"title": "Duplicate", "url": "https://news.example/a", "snippet": "B"},
-            {"title": "Second", "url": "https://blog.example/b", "description": "C"},
+            {
+                "title": "First",
+                "url": "https://news.example/a",
+                "snippet": "Report discusses 0xabc.",
+                "raw_content": "The source text names 0xabc.",
+            },
+            {
+                "title": "Duplicate",
+                "url": "https://news.example/a",
+                "snippet": "Duplicate source mentions 0xabc.",
+                "raw_content": "Duplicate source mentions 0xabc.",
+            },
+            {
+                "title": "Second",
+                "url": "https://blog.example/b",
+                "description": "0xabc appears in this report.",
+                "raw_content": "The report names 0xabc.",
+            },
         ]
     }
     client.post.return_value = response
@@ -44,12 +59,16 @@ def test_search_deduplicates_results_and_persists_reported_mentions():
     assert result["evidence_ids"] == ["ev-1", "ev-2"]
     assert result["summary"]["claim_status"] == "reported"
     assert len(result["summary"]["citations"]) == 2
-    assert result["mentions"][0]["address_match_status"] == "query_match_unverified"
+    assert result["mentions"][0]["address_match_status"] == "exact_match"
+    assert result["mentions"][0]["address_match_verified"] is True
+    assert result["verification"]["status"] == "matches_found"
     assert client.post.call_args.kwargs["json"] == {
         "query": '"0xabc"',
         "max_results": 20,
         "search_depth": "basic",
         "topic": "general",
+        "include_raw_content": "text",
+        "include_answer": False,
     }
     assert client.post.call_args.kwargs["headers"]["Authorization"].startswith("Bearer ")
     assert all(call.kwargs["chain"] == "ethereum" for call in evidence.create_linked_record.call_args_list)
@@ -206,6 +225,7 @@ def test_tavily_results_map_content_domain_and_publish_date():
         "source_domain": "news.example",
         "published_at": "2025-01-02",
         "claim_status": "reported",
+        "verification_text": "",
     }]
 
 
@@ -281,16 +301,19 @@ def test_search_ranks_up_to_twenty_candidates_then_returns_requested_limit():
                 "title": "Unclassified wallet page",
                 "url": "https://unknown.example/wallet",
                 "content": "A wallet profile.",
+                "raw_content": "A wallet profile.",
             },
             {
                 "title": "Blockchain analysis",
                 "url": "https://nansen.ai/report",
-                "content": "Analysis of the queried address.",
+                "content": "Analysis of 0xabc.",
+                "raw_content": "Analysis of 0xabc.",
             },
             {
                 "title": "Official incident notice",
                 "url": "https://bitget.com/support/incident",
-                "content": "The queried address is referenced.",
+                "content": "The address 0xabc is referenced.",
+                "raw_content": "The address 0xabc is referenced.",
             },
         ]
     }
@@ -343,9 +366,9 @@ def test_fresh_persisted_mentions_are_reused_without_provider_call():
         "id": "ev-cached",
         "source_url": "https://news.example/article",
         "payload": {
-            "title": "Cached article",
+            "title": "Cached article mentioning 0xabc",
             "url": "https://news.example/article",
-            "snippet": "A saved source excerpt.",
+            "snippet": "A saved source excerpt with 0xabc.",
             "source_domain": "news.example",
         },
     }]
@@ -367,3 +390,148 @@ def test_fresh_persisted_mentions_are_reused_without_provider_call():
     assert result["evidence_ids"] == ["ev-cached"]
     client.get.assert_not_called()
     evidence.link_to_result.assert_called_once()
+
+
+def test_unverified_legacy_cache_rows_are_not_returned_as_mentions():
+    client = MagicMock()
+    evidence = MagicMock()
+    evidence.is_available.return_value = True
+    evidence.list_fresh_web_mentions.return_value = [{
+        "id": "ev-no-match",
+        "source_url": "https://unrelated.example/page",
+        "payload": {
+            "title": "Unrelated page",
+            "url": "https://unrelated.example/page",
+            "snippet": "The target address is absent from this snippet.",
+        },
+    }]
+    service = WebIntelligenceService(
+        endpoint="",
+        api_key="",
+        client=client,
+        evidence_store=evidence,
+    )
+
+    result = service.search_address(address="0xabc")
+
+    assert result["mentions"] == []
+    assert result["status"] == "not_configured"
+    client.post.assert_not_called()
+
+
+def test_search_filters_query_candidates_without_exact_address_in_source_text():
+    client = MagicMock()
+    response = MagicMock()
+    response.json.return_value = {
+        "results": [
+            {
+                "title": "Unrelated result returned for the query",
+                "url": "https://news.example/unrelated",
+                "content": "No wallet address in this excerpt.",
+                "raw_content": "This page does not mention the searched address.",
+            },
+            {
+                "title": "Unrelated without source text",
+                "url": "https://unknown.example/no-content",
+                "content": "",
+                "raw_content": "",
+            },
+        ]
+    }
+    client.post.return_value = response
+    evidence = MagicMock()
+    service = WebIntelligenceService(
+        endpoint="https://api.tavily.com/search",
+        api_key="secret",
+        client=client,
+        evidence_store=evidence,
+    )
+
+    result = service.search_address(address="0xabc")
+
+    assert result["mentions"] == []
+    assert result["evidence_ids"] == []
+    assert result["verification"] == {
+        "status": "incomplete",
+        "candidate_count": 2,
+        "unverifiable_candidate_count": 1,
+    }
+    evidence.create_record.assert_not_called()
+    evidence.create_linked_record.assert_not_called()
+
+
+def test_search_reports_no_exact_matches_only_when_candidate_content_was_checked():
+    client = MagicMock()
+    response = MagicMock()
+    response.json.return_value = {
+        "results": [{
+            "title": "Unrelated incident article",
+            "url": "https://reuters.com/article",
+            "content": "A complete relevant page excerpt without the wallet address.",
+            "raw_content": "The complete provider-returned source text has no target address.",
+        }]
+    }
+    client.post.return_value = response
+    service = WebIntelligenceService(
+        endpoint="https://api.tavily.com/search",
+        api_key="secret",
+        client=client,
+        evidence_store=MagicMock(),
+    )
+
+    result = service.search_address(address="0xabc")
+
+    assert result["status"] == "empty"
+    assert result["mentions"] == []
+    assert result["verification"] == {
+        "status": "no_exact_matches",
+        "candidate_count": 1,
+        "unverifiable_candidate_count": 0,
+    }
+
+
+def test_wallet_address_in_result_url_alone_does_not_qualify_as_a_mention():
+    mention = {
+        "title": "Wallet address explorer page",
+        "url": "https://explorer.example/address/0xabc",
+        "snippet": "No address is present in the captured excerpt.",
+        "verification_text": "Full page text also omits the queried address.",
+    }
+
+    assert WebIntelligenceService._verify_exact_address(mention, "0xabc") is None
+
+
+def test_search_accepts_exact_address_only_in_retrieved_source_content():
+    client = MagicMock()
+    response = MagicMock()
+    response.json.return_value = {
+        "results": [{
+            "title": "Wallet incident report",
+            "url": "https://nansen.ai/report",
+            "content": "General analysis with no exact address in this excerpt.",
+            "raw_content": "Full source text. Investigators traced 0xabc in this incident.",
+        }]
+    }
+    client.post.return_value = response
+    evidence = MagicMock()
+    evidence.create_linked_record.return_value = {"id": "ev-1"}
+    service = WebIntelligenceService(
+        endpoint="https://api.tavily.com/search",
+        api_key="secret",
+        client=client,
+        evidence_store=evidence,
+    )
+
+    result = service.search_address(
+        address="0xabc",
+        result_id="investigation:ethereum:0xabc",
+    )
+
+    assert len(result["mentions"]) == 1
+    mention = result["mentions"][0]
+    assert mention["address_match_basis"] == "source_content"
+    assert mention["address_match_verified"] is True
+    assert mention["relevance"]["code"] == "direct"
+    assert "traced 0xabc" in mention["address_match_excerpt"]
+    assert "verification_text" not in mention
+    assert evidence.create_linked_record.call_args.kwargs["payload"]["address_match_excerpt"] == mention["address_match_excerpt"]
