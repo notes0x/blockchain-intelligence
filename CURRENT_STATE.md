@@ -34,8 +34,9 @@ compact source cards with a report-details dialog, publisher-type labels, and ex
 direct/related/contextual/no-detail relevance categories. These are
 text-based heuristics, not credibility scores or claim verification.
 Search considers up to 20 Tavily results, then prioritizes classified Tier 1–6
-publisher domains over unclassified results and displays up to 10 by default.
-Tier identifies publisher category, not claim truth.
+publisher domains over unclassified results. It displays 10 initially and
+reveals five more per click, up to the 20-result ceiling. Tier identifies
+publisher category, not claim truth.
 Only results whose title, provider excerpt, or returned source text contains
 the exact target address are displayed and persisted. Candidates with no
 retrievable source text are suppressed; the UI reports verification as
@@ -58,6 +59,6 @@ separately.
 Historical “remaining” items from earlier sessions are not authoritative
 without verification against the current code and product roadmap.
 
-## Test count: 566 Python + 136 frontend
+## Test count: 567 Python + 139 frontend
 ## Build: `cd dashboard/frontend && npm run build` (NOT react-scripts)
 ## DB: UNIQUE(tx_hash) on signal_events

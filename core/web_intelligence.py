@@ -104,7 +104,7 @@ class WebIntelligenceService:
         *,
         endpoint: Optional[str] = None,
         api_key: Optional[str] = None,
-        max_results: int = 10,
+        max_results: int = PROVIDER_RESULT_CANDIDATE_LIMIT,
         client: Optional[httpx.Client] = None,
         evidence_store: Optional[EvidenceStore] = None,
         llm_enabled: Optional[bool] = None,

@@ -9,6 +9,11 @@ import {
   reviewWebMention,
   runWebIntelligence,
 } from "./graph/investigateResult.js";
+import {
+  INITIAL_WEB_MENTION_COUNT,
+  MAX_WEB_MENTION_COUNT,
+  getNextWebMentionCount,
+} from "./graph/webIntelligencePagination.js";
 
 /**
  * InvestigateIntelPanel
@@ -41,6 +46,7 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
   const [tried, setTried]     = useState(false);
   const [webState, setWebState] = useState(null);
   const [webLoading, setWebLoading] = useState(false);
+  const [visibleMentionCount, setVisibleMentionCount] = useState(INITIAL_WEB_MENTION_COUNT);
   const [webReviews, setWebReviews] = useState({});
   const [reviewError, setReviewError] = useState(null);
   const [caseAttachments, setCaseAttachments] = useState({});
@@ -51,6 +57,7 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
     setSummary(null);
     setTried(false);
     setWebState(null);
+    setVisibleMentionCount(INITIAL_WEB_MENTION_COUNT);
     setWebReviews({});
     setReviewError(null);
     setCaseAttachments({});
@@ -112,6 +119,7 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
     .slice(0, 50);
   async function handleWebResearch() {
     setWebLoading(true);
+    setVisibleMentionCount(INITIAL_WEB_MENTION_COUNT);
     try {
       const result = await runWebIntelligence({
         address: addr,
@@ -212,7 +220,11 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
           <span style={{ color: "var(--text-secondary)" }}>
             {webState.status}
             {webState.cache_status ? ` · cache ${webState.cache_status}` : ""}
-            {Array.isArray(webState.mentions) ? ` · ${webState.mentions.length} mentions` : ""}
+            {Array.isArray(webState.mentions) && (
+              webState.mentions.length > INITIAL_WEB_MENTION_COUNT
+                ? ` · ${Math.min(visibleMentionCount, webState.mentions.length, MAX_WEB_MENTION_COUNT)} of ${Math.min(webState.mentions.length, MAX_WEB_MENTION_COUNT)} mentions`
+                : ` · ${webState.mentions.length} mentions`
+            )}
           </span>
         )}
         {webState?.verification?.status === "no_exact_matches" && (
@@ -288,7 +300,7 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
       )}
       {webState?.mentions?.length > 0 && (
         <div style={{ display: "grid", gap: 7, marginBottom: 8 }}>
-          {webState.mentions.map((mention) => {
+          {webState.mentions.slice(0, visibleMentionCount).map((mention) => {
             const sourceType = mention.source_type || {
               label: "Unclassified",
               reason: "Publisher type was not classified.",
@@ -334,6 +346,18 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
             );
           })}
         </div>
+      )}
+      {webState?.mentions?.length > visibleMentionCount
+        && visibleMentionCount < MAX_WEB_MENTION_COUNT && (
+        <button
+          type="button"
+          onClick={() => setVisibleMentionCount((current) => (
+            getNextWebMentionCount(current, webState.mentions.length)
+          ))}
+          style={{ marginBottom: 8, padding: "6px 9px" }}
+        >
+          SHOW {Math.min(5, webState.mentions.length - visibleMentionCount)} MORE
+        </button>
       )}
       {webState?.llm_synthesis?.status && (
         <div style={{

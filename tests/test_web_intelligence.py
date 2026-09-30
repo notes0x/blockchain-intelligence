@@ -75,6 +75,35 @@ def test_search_deduplicates_results_and_persists_reported_mentions():
     assert all(call.kwargs["status"] == "reported" for call in evidence.create_linked_record.call_args_list)
 
 
+def test_search_returns_up_to_twenty_verified_mentions_by_default():
+    client = MagicMock()
+    response = MagicMock()
+    response.json.return_value = {
+        "results": [
+            {
+                "title": f"Report {index} mentioning 0xabc",
+                "url": f"https://news{index}.example/report",
+                "content": f"This report names 0xabc as a wallet of interest.",
+            }
+            for index in range(21)
+        ]
+    }
+    client.post.return_value = response
+    evidence = MagicMock()
+    evidence.is_available.return_value = False
+    service = WebIntelligenceService(
+        endpoint="https://api.tavily.com/search",
+        api_key="secret",
+        client=client,
+        evidence_store=evidence,
+    )
+
+    result = service.search_address(address="0xabc")
+
+    assert len(result["mentions"]) == 20
+    assert result["verification"]["candidate_count"] == 20
+
+
 def test_provider_failure_is_explicit():
     client = MagicMock()
     client.post.side_effect = TimeoutError("timed out")

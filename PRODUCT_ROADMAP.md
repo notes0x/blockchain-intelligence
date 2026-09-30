@@ -917,9 +917,11 @@ provenance-preserving case artifact.
 
 Search requests consider up to 20 Tavily candidates, rank recognized publisher
 types in the supplied authority tiers (1 through 6) ahead of unclassified
-domains, and display up to 10 by default. The publisher directory is an
-explicit, maintainable allowlist; tier assignment describes the publisher
-category and is not confirmation that an individual claim is accurate.
+domains, and display 10 initially. Analysts can reveal five more per click
+until all available results are shown or the 20-result ceiling is reached.
+The publisher directory is an explicit, maintainable allowlist; tier
+assignment describes the publisher category and is not confirmation that an
+individual claim is accurate.
 
 The result includes a deterministic citation-backed summary marked
 `reported`. Optional model-assisted excerpt selection is controlled by
