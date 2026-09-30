@@ -4,7 +4,7 @@
 - Watchlist system (watchlist.py singleton, watchlist.json, signal_engine
   floor score 75, chain_monitor hot-reload every 30 blocks, Flask CRUD API,
   WatchButton.jsx in SignalsTab, Watch + Label in TraceGraph context menu)
-- 566 Python tests and 136 frontend tests passing; Vite production build succeeds
+- 567 Python tests and 139 frontend tests passing; Vite production build succeeds
 - Graph enhancements: right-click menu, edge labels, category filters,
   node tooltips, risk indicators — all already built before this session
 
@@ -30,9 +30,11 @@ investigation CLI and does not perform identity confirmation.
 The service is now reachable from the Investigate UI through the explicit
 `PUBLIC INTELLIGENCE` action and the
 `POST /api/investigate/web-intelligence` route. It remains opt-in and displays
-compact source cards with a report-details dialog, publisher-type labels, and explainable
-direct/related/contextual/no-detail relevance categories. These are
-text-based heuristics, not credibility scores or claim verification.
+compact source cards with a report-details dialog, publisher-type labels, and
+explainable direct/related/contextual/no-detail relevance categories. The
+PUBLIC INTELLIGENCE action is styled as a prominent amber button. These
+relevance categories are text-based heuristics, not credibility scores or
+claim verification.
 Search considers up to 20 Tavily results, then prioritizes classified Tier 1–6
 publisher domains over unclassified results. It displays 10 initially and
 reveals five more per click, up to the 20-result ceiling. Tier identifies
@@ -43,11 +45,14 @@ retrievable source text are suppressed; the UI reports verification as
 incomplete instead of claiming no sources exist.
 Search results now include a deterministic citation-backed summary with
 `reported` claim status. Optional model-assisted excerpt selection is disabled
-by default and only permits exact quotes from persisted snippets with valid
-evidence IDs; excerpts remain `reported` and require analyst review. Fresh
-mentions are cached in PostgreSQL for six hours, with the UI clearly flagging
-when an exact address is absent from returned text. The UI can append relevant,
-not-relevant, and follow-up dispositions; these do not change identity labels.
+by default and only permits exact quotes from persisted snippets with valid evidence IDs;
+excerpts remain `reported` and require analyst review. Fresh mentions are
+cached in PostgreSQL for six hours. A mention is shown only when the exact
+address appears in its title, provider excerpt, or returned source text; an
+address appearing only in the URL does not qualify. The UI distinguishes
+checked searches with no exact matches from candidates whose source text could
+not be verified. It can append relevant, not-relevant, and follow-up
+dispositions; these do not change identity labels.
 Saved mentions can be attached to the active case as `web_evidence` artifacts,
 using the persisted source snapshot and linking evidence to the case. Model
 assistance remains limited to exact excerpt selection; contradiction

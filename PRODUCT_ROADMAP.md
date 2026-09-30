@@ -892,16 +892,18 @@ mention into an entity label or confirmed identity. It uses Tavily's REST
 `POST /search` endpoint by default; keyless Search mode is used when
 `WEB_SEARCH_API_KEY` is unset. Set `WEB_SEARCH_ENDPOINT` to an empty value to
 disable the provider.
-Fresh persisted mentions are cached for six hours; every item remains marked
-as a reported lead, with explicit indication when the address was not found
-in the returned title/snippet/URL.
+Fresh persisted mentions are cached for six hours and remain marked as
+reported leads. A result qualifies only when the exact address appears in its
+title, provider excerpt, or returned source text; an address appearing only in
+the URL does not qualify. The UI distinguishes checked searches with no exact
+matches from candidates whose source text could not be verified.
 The Tavily adapter sends a bounded JSON query and normalizes `results[]`,
 including Tavily's `content` and `published_date` fields.
 
 The first analyst-facing workflow is now available through
 `POST /api/investigate/web-intelligence` and the Investigate result panel.
-The action is explicit, shows provider state and cited mentions, and does not
-run automatically for every investigation.
+The prominent amber action is explicit, shows provider state and cited
+mentions, and does not run automatically for every investigation.
 
 Public-intelligence results now receive explainable, rule-based publisher-type
 and relevance labels. A search candidate is only displayed and persisted when
