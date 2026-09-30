@@ -266,30 +266,44 @@ class WebIntelligenceService:
         result_id: Optional[str],
     ) -> Optional[str]:
         try:
-            evidence_id = self.evidence_store.create_record(
-                evidence_type="web_mention",
-                source="web_search",
-                status="reported",
-                chain=chain,
-                address=address,
-                source_url=mention["url"],
-                fresh_until=datetime.now(timezone.utc) + timedelta(
-                    seconds=self.cache_ttl_seconds
-                ),
-                content_hash=hashlib.sha256(
-                    f'{mention["title"]}\n{mention["snippet"]}'.encode()
-                ).hexdigest(),
-                extraction_method="search_api",
-                payload=mention,
-            )["id"]
             if result_id:
-                self.evidence_store.link_to_result(
-                    evidence_id=str(evidence_id),
+                record = self.evidence_store.create_linked_record(
                     result_type="wallet_investigation",
                     result_id=result_id,
                     role="web_mention",
+                    evidence_type="web_mention",
+                    source="web_search",
+                    status="reported",
+                    chain=chain,
+                    address=address,
+                    source_url=mention["url"],
+                    fresh_until=datetime.now(timezone.utc) + timedelta(
+                        seconds=self.cache_ttl_seconds
+                    ),
+                    content_hash=hashlib.sha256(
+                        f'{mention["title"]}\n{mention["snippet"]}'.encode()
+                    ).hexdigest(),
+                    extraction_method="search_api",
+                    payload=mention,
                 )
-            return str(evidence_id)
+            else:
+                record = self.evidence_store.create_record(
+                    evidence_type="web_mention",
+                    source="web_search",
+                    status="reported",
+                    chain=chain,
+                    address=address,
+                    source_url=mention["url"],
+                    fresh_until=datetime.now(timezone.utc) + timedelta(
+                        seconds=self.cache_ttl_seconds
+                    ),
+                    content_hash=hashlib.sha256(
+                        f'{mention["title"]}\n{mention["snippet"]}'.encode()
+                    ).hexdigest(),
+                    extraction_method="search_api",
+                    payload=mention,
+                )
+            return str(record["id"])
         except Exception as exc:  # provider enrichment must never block investigation
             logger.warning("Web mention evidence persistence failed: %s", exc)
             return None

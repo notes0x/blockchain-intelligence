@@ -5,13 +5,20 @@ from unittest.mock import MagicMock
 from core.evidence import EvidenceStore
 
 
-def test_create_record_normalizes_subject_and_serializes_payload():
+def _database_with_cursor(row=None):
     database = MagicMock()
-    database.fetch_one.return_value = {
+    connection = database.get_connection.return_value.__enter__.return_value
+    cursor = connection.cursor.return_value.__enter__.return_value
+    cursor.fetchone.return_value = row
+    return database, connection, cursor
+
+
+def test_create_record_normalizes_subject_and_serializes_payload():
+    database, connection, cursor = _database_with_cursor({
         "id": "ev-1",
         "status": "verified",
         "address": "0xabc",
-    }
+    })
     store = EvidenceStore(database)
 
     result = store.create_record(
@@ -26,7 +33,7 @@ def test_create_record_normalizes_subject_and_serializes_payload():
     )
 
     assert result["id"] == "ev-1"
-    params = database.fetch_one.call_args.args[1]
+    params = cursor.execute.call_args.args[1]
     assert params[0:6] == (
         "transaction",
         "etherscan",
@@ -36,6 +43,7 @@ def test_create_record_normalizes_subject_and_serializes_payload():
         "0xtx",
     )
     assert params[12].adapted == {"amount": 1}
+    connection.commit.assert_called_once()
 
 
 @pytest.mark.parametrize("status", ["", "unknown", "confirmed"])
@@ -107,13 +115,65 @@ def test_is_available_returns_false_when_schema_is_not_installed():
     assert EvidenceStore(database).is_available() is False
 
 
+def test_create_linked_record_inserts_and_links_in_one_committed_transaction():
+    database, connection, cursor = _database_with_cursor({"id": "ev-123"})
+    store = EvidenceStore(database)
+
+    result = store.create_linked_record(
+        result_type="wallet_investigation",
+        result_id="investigation:ethereum:0xabc",
+        role="web_mention",
+        evidence_type="web_mention",
+        source="web_search",
+        status="reported",
+        chain="Ethereum",
+        address="0xABC",
+        source_url="https://source.example/report",
+        payload={"title": "Source"},
+    )
+
+    assert result["id"] == "ev-123"
+    assert cursor.execute.call_count == 2
+    link_sql, link_params = cursor.execute.call_args.args
+    assert "INSERT INTO evidence_links" in link_sql
+    assert link_params == (
+        "ev-123",
+        "wallet_investigation",
+        "investigation:ethereum:0xabc",
+        "web_mention",
+    )
+    connection.commit.assert_called_once()
+    connection.rollback.assert_not_called()
+
+
+def test_create_linked_record_rolls_back_when_link_insert_fails():
+    database, connection, cursor = _database_with_cursor({"id": "ev-123"})
+    cursor.execute.side_effect = [None, RuntimeError("link insert failed")]
+
+    with pytest.raises(RuntimeError, match="link insert failed"):
+        EvidenceStore(database).create_linked_record(
+            result_type="wallet_investigation",
+            result_id="investigation:ethereum:0xabc",
+            role="web_mention",
+            evidence_type="web_mention",
+            source="web_search",
+            status="reported",
+            chain="ethereum",
+            address="0xabc",
+        )
+
+    connection.commit.assert_not_called()
+    connection.rollback.assert_called_once()
+
+
 def test_persist_result_evidence_creates_and_links_record():
     database = MagicMock()
     database.fetch_one.side_effect = [
         {"available": True},
-        {"id": "ev-123"},
     ]
-    database.execute.return_value = 1
+    connection = database.get_connection.return_value.__enter__.return_value
+    cursor = connection.cursor.return_value.__enter__.return_value
+    cursor.fetchone.return_value = {"id": "ev-123"}
 
     result = __import__("core.evidence", fromlist=["persist_result_evidence"]).persist_result_evidence(
         result_type="wallet_investigation",
@@ -125,7 +185,8 @@ def test_persist_result_evidence_creates_and_links_record():
     )
 
     assert result == "ev-123"
-    assert database.execute.called is True
+    assert cursor.execute.call_count == 2
+    connection.commit.assert_called_once()
 
 
 def test_fresh_web_mentions_filter_by_subject_and_expiry():
@@ -145,8 +206,7 @@ def test_fresh_web_mentions_filter_by_subject_and_expiry():
 
 
 def test_record_web_mention_review_is_scoped_and_append_only():
-    database = MagicMock()
-    database.fetch_one.return_value = {"id": "review-1"}
+    database, connection, cursor = _database_with_cursor({"id": "review-1"})
 
     result = EvidenceStore(database).record_web_mention_review(
         evidence_id="ev-1",
@@ -157,7 +217,7 @@ def test_record_web_mention_review_is_scoped_and_append_only():
     )
 
     assert result == {"id": "review-1"}
-    sql, params = database.fetch_one.call_args.args
+    sql, params = cursor.execute.call_args.args
     assert "INSERT INTO evidence_reviews" in sql
     assert "evidence_type = 'web_mention'" in sql
     assert params == (
@@ -167,6 +227,7 @@ def test_record_web_mention_review_is_scoped_and_append_only():
         "ethereum",
         "0xabc",
     )
+    connection.commit.assert_called_once()
 
 
 def test_record_web_mention_review_rejects_unknown_disposition():

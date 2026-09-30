@@ -5,7 +5,7 @@ import logging
 from typing import Any, Optional
 
 import psycopg2
-from psycopg2.extras import Json
+from psycopg2.extras import Json, RealDictCursor
 
 from core.database import db
 
@@ -74,7 +74,108 @@ class EvidenceStore:
         normalized_chain = chain.strip().lower() if chain else None
         normalized_address = address.strip().lower() if address else None
         normalized_tx_hash = tx_hash.strip().lower() if tx_hash else None
-        row = self.db.fetch_one(
+        params = (
+            evidence_type.strip().lower(),
+            source.strip().lower(),
+            normalized_status,
+            normalized_chain,
+            normalized_address,
+            normalized_tx_hash,
+            source_url,
+            observed_at,
+            retrieved_at,
+            fresh_until,
+            content_hash,
+            extraction_method,
+            Json(payload or {}),
+            notes,
+        )
+        return self._insert_record_transaction(params)
+
+    def create_linked_record(
+        self,
+        *,
+        result_type: str,
+        result_id: str,
+        role: str,
+        evidence_type: str,
+        source: str,
+        status: str,
+        chain: Optional[str] = None,
+        address: Optional[str] = None,
+        tx_hash: Optional[str] = None,
+        source_url: Optional[str] = None,
+        observed_at: Optional[datetime] = None,
+        retrieved_at: Optional[datetime] = None,
+        fresh_until: Optional[datetime] = None,
+        content_hash: Optional[str] = None,
+        extraction_method: Optional[str] = None,
+        payload: Optional[dict[str, Any]] = None,
+        notes: Optional[str] = None,
+    ) -> dict:
+        """Insert evidence and its result link in one committed transaction."""
+        normalized_status = status.strip().lower()
+        if normalized_status not in EVIDENCE_STATUSES:
+            raise ValueError(f"Unsupported evidence status: {status}")
+        if (chain is None) != (address is None):
+            raise ValueError("chain and address must be provided together")
+        normalized_chain = chain.strip().lower() if chain else None
+        normalized_address = address.strip().lower() if address else None
+        params = (
+            evidence_type.strip().lower(),
+            source.strip().lower(),
+            normalized_status,
+            normalized_chain,
+            normalized_address,
+            tx_hash.strip().lower() if tx_hash else None,
+            source_url,
+            observed_at,
+            retrieved_at,
+            fresh_until,
+            content_hash,
+            extraction_method,
+            Json(payload or {}),
+            notes,
+        )
+        link_params = (
+            result_type.strip().lower(),
+            result_id,
+            role.strip().lower(),
+        )
+        with self.db.get_connection() as conn:
+            try:
+                with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+                    row = self._insert_record(cursor, params)
+                    cursor.execute(
+                        """
+                        INSERT INTO evidence_links
+                            (evidence_id, result_type, result_id, role)
+                        VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (evidence_id, result_type, result_id, role)
+                        DO NOTHING
+                        """,
+                        (row["id"], *link_params),
+                    )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        return row
+
+    def _insert_record_transaction(self, params: tuple) -> dict:
+        with self.db.get_connection() as conn:
+            try:
+                with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+                    row = self._insert_record(cursor, params)
+                conn.commit()
+                return row
+            except Exception:
+                conn.rollback()
+                raise
+
+    @staticmethod
+    def _insert_record(cursor, params: tuple) -> dict:
+        cursor.execute(
             """
             INSERT INTO evidence_records (
                 evidence_type, source, status, chain, address, tx_hash,
@@ -87,26 +188,25 @@ class EvidenceStore:
             )
             RETURNING *
             """,
-            (
-                evidence_type.strip().lower(),
-                source.strip().lower(),
-                normalized_status,
-                normalized_chain,
-                normalized_address,
-                normalized_tx_hash,
-                source_url,
-                observed_at,
-                retrieved_at,
-                fresh_until,
-                content_hash,
-                extraction_method,
-                Json(payload or {}),
-                notes,
-            ),
+            params,
         )
+        row = cursor.fetchone()
         if row is None:
             raise RuntimeError("Evidence insert returned no record")
         return dict(row)
+
+    def _fetch_one_write(self, sql: str, params: tuple) -> Optional[dict]:
+        """Run an INSERT/UPDATE ... RETURNING and commit on the same connection."""
+        with self.db.get_connection() as conn:
+            try:
+                with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+                    cursor.execute(sql, params)
+                    row = cursor.fetchone()
+                conn.commit()
+                return dict(row) if row else None
+            except Exception:
+                conn.rollback()
+                raise
 
     def link_to_result(
         self,
@@ -187,7 +287,7 @@ class EvidenceStore:
         """Append an analyst disposition only for this address's web evidence."""
         if disposition not in {"relevant", "not_relevant", "needs_follow_up"}:
             raise ValueError(f"Unsupported evidence disposition: {disposition}")
-        return self.db.fetch_one(
+        return self._fetch_one_write(
             """
             INSERT INTO evidence_reviews (evidence_id, disposition, notes)
             SELECT id, %s, %s
@@ -251,19 +351,16 @@ def persist_result_evidence(
     if not store.is_available():
         return None
     try:
-        record = store.create_record(
+        record = store.create_linked_record(
+            result_type=result_type,
+            result_id=result_id,
+            role="supporting",
             evidence_type=evidence_type,
             source=source,
             status=status,
             chain=chain,
             address=address,
             payload=payload or {},
-        )
-        store.link_to_result(
-            evidence_id=str(record["id"]),
-            result_type=result_type,
-            result_id=result_id,
-            role="supporting",
         )
         return str(record["id"])
     except Exception as exc:  # pragma: no cover - fail-safe boundary

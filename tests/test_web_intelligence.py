@@ -25,7 +25,7 @@ def test_search_deduplicates_results_and_persists_reported_mentions():
     client.post.return_value = response
     evidence = MagicMock()
     evidence.is_available.return_value = False
-    evidence.create_record.side_effect = [{"id": "ev-1"}, {"id": "ev-2"}]
+    evidence.create_linked_record.side_effect = [{"id": "ev-1"}, {"id": "ev-2"}]
     service = WebIntelligenceService(
         endpoint="https://search.example/api",
         api_key="secret",
@@ -53,9 +53,8 @@ def test_search_deduplicates_results_and_persists_reported_mentions():
     }
     assert client.post.call_args.kwargs["headers"]["Authorization"].startswith("Bearer ")
     assert client.post.call_args.kwargs["json"]["max_results"] == 10
-    assert all(call.kwargs["chain"] == "ethereum" for call in evidence.create_record.call_args_list)
-    assert all(call.kwargs["status"] == "reported" for call in evidence.create_record.call_args_list)
-    assert evidence.link_to_result.call_count == 2
+    assert all(call.kwargs["chain"] == "ethereum" for call in evidence.create_linked_record.call_args_list)
+    assert all(call.kwargs["status"] == "reported" for call in evidence.create_linked_record.call_args_list)
 
 
 def test_provider_failure_is_explicit():
