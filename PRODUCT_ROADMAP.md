@@ -879,6 +879,8 @@ quotes tied to two distinct evidence IDs and displays both source citations
 for analyst review. A candidate is not a verified contradiction; the model
 does not decide which source is correct or change entity labels. The setting
 enables both excerpt selection and contradiction screening.
+Both model tasks use required structured tool outputs; non-conforming output is
+rejected instead of being parsed as free-form JSON or treated as no conflict.
 
 Analyst decisions on candidate pairs are now append-only in
 `evidence_contradiction_reviews`, with the dispositions

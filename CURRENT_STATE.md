@@ -4,7 +4,7 @@
 - Watchlist system (watchlist.py singleton, watchlist.json, signal_engine
   floor score 75, chain_monitor hot-reload every 30 blocks, Flask CRUD API,
   WatchButton.jsx in SignalsTab, Watch + Label in TraceGraph context menu)
-- 580 Python tests and 140 frontend tests passing; Vite production build succeeds
+- 581 Python tests and 140 frontend tests passing; Vite production build succeeds
 - Graph enhancements: right-click menu, edge labels, category filters,
   node tooltips, risk indicators — all already built before this session
 
@@ -69,7 +69,9 @@ IDs, displays both source citations for analyst review, and cannot resolve the
 conflict or alter entity labels. It uses the existing
 `WEB_INTELLIGENCE_LLM_ENABLED=true` setting, which enables both excerpt
 selection and contradiction screening. This adds a second model call when
-enough persisted source snippets are available.
+enough persisted source snippets are available. Both model tasks now require
+Anthropic structured tool output; malformed responses are rejected, not
+treated as evidence that no conflict exists.
 
 Analyst decisions are stored append-only in
 `evidence_contradiction_reviews` with dispositions
@@ -88,6 +90,6 @@ separately.
 Historical “remaining” items from earlier sessions are not authoritative
 without verification against the current code and product roadmap.
 
-## Test count: 580 Python + 140 frontend
+## Test count: 581 Python + 140 frontend
 ## Build: `cd dashboard/frontend && npm run build` (NOT react-scripts)
 ## DB: UNIQUE(tx_hash) on signal_events
