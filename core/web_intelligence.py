@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 _SOURCE_GROUPS = (
     (
+        1,
         "primary_official",
         "Primary / official",
         (
@@ -27,6 +28,7 @@ _SOURCE_GROUPS = (
         ),
     ),
     (
+        2,
         "blockchain_intelligence",
         "Blockchain intelligence",
         (
@@ -36,6 +38,7 @@ _SOURCE_GROUPS = (
         ),
     ),
     (
+        3,
         "established_journalism",
         "Established journalism",
         (
@@ -45,11 +48,22 @@ _SOURCE_GROUPS = (
         ),
     ),
     (
+        4,
+        "specialist_independent_research",
+        "Specialist independent research",
+        (
+            "rekt.news", "samczsun.com", "immunefi.com",
+            "hacken.io", "paradigm.xyz",
+        ),
+    ),
+    (
+        5,
         "social_community",
         "Social / community",
         ("x.com", "twitter.com", "reddit.com", "t.me", "telegram.org", "discord.com"),
     ),
     (
+        6,
         "data_platform",
         "Data / portfolio platform",
         (
@@ -59,11 +73,14 @@ _SOURCE_GROUPS = (
         ),
     ),
     (
+        6,
         "publishing_platform",
         "Publishing platform (author unverified)",
         ("medium.com", "substack.com", "github.com", "mirror.xyz"),
     ),
 )
+
+PROVIDER_RESULT_CANDIDATE_LIMIT = 20
 
 
 @dataclass(frozen=True)
@@ -102,7 +119,7 @@ class WebIntelligenceService:
             getattr(config, "web_search_api_key", "")
             if api_key is None else api_key.strip()
         )
-        self.max_results = max(1, min(int(max_results), 20))
+        self.max_results = max(1, min(int(max_results), PROVIDER_RESULT_CANDIDATE_LIMIT))
         self.client = client or httpx.Client(timeout=10.0)
         self.evidence_store = evidence_store or EvidenceStore()
         self.llm_enabled = (
@@ -135,8 +152,9 @@ class WebIntelligenceService:
             result_id=result_id,
         )
         if cached:
+            cached = self._classify_mentions(cached, normalized_address, related)
             return self._build_result(
-                mentions=self._classify_mentions(cached, normalized_address, related),
+                mentions=self._prioritize_mentions(cached)[:self.max_results],
                 cache_status="fresh",
             )
         if not self.endpoint:
@@ -152,7 +170,7 @@ class WebIntelligenceService:
                 self.endpoint,
                 json={
                     "query": f'"{normalized_address}"',
-                    "max_results": self.max_results,
+                    "max_results": PROVIDER_RESULT_CANDIDATE_LIMIT,
                     "search_depth": "basic",
                     "topic": "general",
                 },
@@ -169,7 +187,9 @@ class WebIntelligenceService:
                     if normalized_address in searchable_text
                     else "query_match_unverified"
                 )
-            mentions = self._classify_mentions(mentions, normalized_address, related)
+            mentions = self._prioritize_mentions(
+                self._classify_mentions(mentions, normalized_address, related)
+            )[:self.max_results]
         except httpx.HTTPStatusError as exc:
             status = "rate_limited" if exc.response.status_code == 429 else "failed"
             logger.warning("Web search provider returned %s", exc.response.status_code)
@@ -283,7 +303,7 @@ class WebIntelligenceService:
             return []
         seen_urls = set()
         mentions = []
-        for item in raw_results[: self.max_results]:
+        for item in raw_results[:PROVIDER_RESULT_CANDIDATE_LIMIT]:
             if not isinstance(item, dict):
                 continue
             url = str(item.get("url") or item.get("link") or "").strip()
@@ -321,18 +341,44 @@ class WebIntelligenceService:
     def _classify_source(url: str) -> dict:
         host = urlparse(url).hostname or ""
         host = host.lower().removeprefix("www.")
-        for code, label, domains in _SOURCE_GROUPS:
+        if host.endswith((".gov", ".gov.uk", ".europa.eu")):
+            return {
+                "code": "primary_official",
+                "label": "Primary / official",
+                "tier": 1,
+                "tier_label": "Tier 1",
+                "reason": f"Government or public-institution domain: {host}.",
+            }
+        for tier, code, label, domains in _SOURCE_GROUPS:
             if any(host == domain or host.endswith("." + domain) for domain in domains):
                 return {
                     "code": code,
                     "label": label,
+                    "tier": tier,
+                    "tier_label": f"Tier {tier}",
                     "reason": f"Publisher domain matches {host}.",
                 }
         return {
             "code": "unclassified",
             "label": "Unclassified",
+            "tier": None,
+            "tier_label": None,
             "reason": "Publisher type is not in the maintained domain directory.",
         }
+
+    @staticmethod
+    def _prioritize_mentions(mentions: list[dict]) -> list[dict]:
+        """Rank recognized publisher tiers first; preserve provider order within a tier."""
+        return [
+            mention
+            for _, mention in sorted(
+                enumerate(mentions),
+                key=lambda item: (
+                    item[1].get("source_type", {}).get("tier") or 99,
+                    item[0],
+                ),
+            )
+        ]
 
     @classmethod
     def _classify_mentions(

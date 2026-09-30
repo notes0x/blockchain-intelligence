@@ -47,12 +47,11 @@ def test_search_deduplicates_results_and_persists_reported_mentions():
     assert result["mentions"][0]["address_match_status"] == "query_match_unverified"
     assert client.post.call_args.kwargs["json"] == {
         "query": '"0xabc"',
-        "max_results": 10,
+        "max_results": 20,
         "search_depth": "basic",
         "topic": "general",
     }
     assert client.post.call_args.kwargs["headers"]["Authorization"].startswith("Bearer ")
-    assert client.post.call_args.kwargs["json"]["max_results"] == 10
     assert all(call.kwargs["chain"] == "ethereum" for call in evidence.create_linked_record.call_args_list)
     assert all(call.kwargs["status"] == "reported" for call in evidence.create_linked_record.call_args_list)
 
@@ -247,6 +246,73 @@ def test_source_and_relevance_classification_explains_observable_signals():
     assert classified[2]["source_type"]["code"] == "unclassified"
     assert classified[2]["relevance"]["code"] == "contextual"
     assert classified[3]["relevance"]["code"] == "noise"
+    assert classified[0]["source_type"]["tier"] == 1
+    assert classified[1]["source_type"]["tier"] == 2
+
+
+def test_publisher_tiers_rank_before_unclassified_results_stably():
+    mentions = [
+        {"title": "Unlisted source", "source_type": {"tier": None}},
+        {"title": "News", "source_type": {"tier": 3}},
+        {"title": "Official", "source_type": {"tier": 1}},
+        {"title": "Analyst", "source_type": {"tier": 4}},
+        {"title": "Other news", "source_type": {"tier": 3}},
+        {"title": "Social", "source_type": {"tier": 5}},
+    ]
+
+    ranked = WebIntelligenceService._prioritize_mentions(mentions)
+
+    assert [mention["title"] for mention in ranked] == [
+        "Official",
+        "News",
+        "Other news",
+        "Analyst",
+        "Social",
+        "Unlisted source",
+    ]
+
+
+def test_search_ranks_up_to_twenty_candidates_then_returns_requested_limit():
+    client = MagicMock()
+    response = MagicMock()
+    response.json.return_value = {
+        "results": [
+            {
+                "title": "Unclassified wallet page",
+                "url": "https://unknown.example/wallet",
+                "content": "A wallet profile.",
+            },
+            {
+                "title": "Blockchain analysis",
+                "url": "https://nansen.ai/report",
+                "content": "Analysis of the queried address.",
+            },
+            {
+                "title": "Official incident notice",
+                "url": "https://bitget.com/support/incident",
+                "content": "The queried address is referenced.",
+            },
+        ]
+    }
+    client.post.return_value = response
+    evidence = MagicMock()
+    evidence.create_record.side_effect = [{"id": "ev-1"}, {"id": "ev-2"}]
+    service = WebIntelligenceService(
+        endpoint="https://api.tavily.com/search",
+        api_key="secret",
+        max_results=2,
+        client=client,
+        evidence_store=evidence,
+    )
+
+    result = service.search_address(address="0xabc")
+
+    assert client.post.call_args.kwargs["json"]["max_results"] == 20
+    assert [mention["source_type"]["tier"] for mention in result["mentions"]] == [1, 2]
+    assert [mention["title"] for mention in result["mentions"]] == [
+        "Official incident notice",
+        "Blockchain analysis",
+    ]
 
 
 def test_search_uses_tavily_keyless_mode_without_an_api_key():

@@ -909,6 +909,12 @@ up to 50 top investigation counterparties; it does not score credibility or
 confirm a claim. Analysts can attach a saved, reported web mention to the
 active case as a provenance-preserving case artifact.
 
+Search requests consider up to 20 Tavily candidates, rank recognized publisher
+types in the supplied authority tiers (1 through 6) ahead of unclassified
+domains, and display up to 10 by default. The publisher directory is an
+explicit, maintainable allowlist; tier assignment describes the publisher
+category and is not confirmation that an individual claim is accurate.
+
 The result includes a deterministic citation-backed summary marked
 `reported`. Optional model-assisted excerpt selection is controlled by
 `WEB_INTELLIGENCE_LLM_ENABLED=true`; it accepts only exact quotations from

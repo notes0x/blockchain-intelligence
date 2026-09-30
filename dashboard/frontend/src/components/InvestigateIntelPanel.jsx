@@ -223,7 +223,7 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
           fontSize: "0.58rem",
           marginBottom: 6,
         }}>
-          Source type describes the publisher, not its truthfulness. Relevance is a transparent text-match heuristic, not claim verification.
+          Recognized publisher tiers are prioritized ahead of unclassified sources. Source type is not proof of truthfulness; relevance is a text-match heuristic, not claim verification.
         </div>
       )}
       {webState?.warnings?.length > 0 && (
@@ -275,7 +275,7 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "5px 0" }}>
                   <span title={sourceType.reason} style={intelTagStyle("#60A5FA")}>
-                    SOURCE · {sourceType.label}
+                    {sourceType.tier_label ? `${sourceType.tier_label} · ` : ""}SOURCE · {sourceType.label}
                   </span>
                   <span title={relevance.reason} style={intelTagStyle("#FBBF24")}>
                     {relevance.label}
@@ -405,6 +405,8 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "12px 0" }}>
               <span style={intelTagStyle("#60A5FA")}>
+                {selectedMention.source_type?.tier_label
+                  ? `${selectedMention.source_type.tier_label} · ` : ""}
                 SOURCE · {selectedMention.source_type?.label || "Unclassified"}
               </span>
               <span style={intelTagStyle("#FBBF24")}>
