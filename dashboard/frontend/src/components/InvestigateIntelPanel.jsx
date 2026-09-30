@@ -402,6 +402,79 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
           </div>
         </div>
       )}
+      {webState?.contradiction_analysis?.status
+        && webState.contradiction_analysis.status !== "disabled"
+        && webState.contradiction_analysis.status !== "insufficient_evidence" && (
+        <section
+          aria-label="AI-screened potential source contradictions"
+          style={{
+            marginBottom: 8,
+            border: "1px solid var(--border-normal)",
+            padding: "8px 10px",
+            color: "var(--text-secondary)",
+            fontFamily: "var(--font-mono)",
+            fontSize: "0.65rem",
+          }}
+        >
+          <div style={{ fontWeight: 700, marginBottom: 5 }}>
+            CROSS-SOURCE SCREEN · CANDIDATES ONLY · ANALYST REVIEW REQUIRED
+          </div>
+          {webState.contradiction_analysis.status === "candidates_found" && (
+            <>
+              <div style={{ marginBottom: 7 }}>
+                AI flagged possible conflicts for review. This does not establish which source is
+                correct or confirm any claim.
+              </div>
+              {webState.contradiction_analysis.candidates.map((candidate, index) => (
+                <article
+                  key={`${candidate.evidence_a.evidence_id}:${candidate.evidence_b.evidence_id}:${index}`}
+                  style={{
+                    borderTop: "1px solid var(--border-normal)",
+                    paddingTop: 7,
+                    marginTop: 7,
+                  }}
+                >
+                  {[candidate.evidence_a, candidate.evidence_b].map((source) => (
+                    <blockquote
+                      key={source.evidence_id}
+                      style={{
+                        margin: "6px 0",
+                        paddingLeft: 8,
+                        borderLeft: "2px solid var(--accent-amber)",
+                      }}
+                    >
+                      “{source.quote}”
+                      {" — "}
+                      <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
+                      <div style={{ color: "var(--text-dim)", marginTop: 3 }}>
+                        Evidence: {source.evidence_id}
+                      </div>
+                    </blockquote>
+                  ))}
+                </article>
+              ))}
+            </>
+          )}
+          {webState.contradiction_analysis.status === "none_found" && (
+            <div>
+              No potential contradiction was flagged. This does not mean the sources agree or that
+              their claims are verified.
+            </div>
+          )}
+          {webState.contradiction_analysis.status === "not_configured" && (
+            <div>
+              AI screening is not configured. It requires WEB_INTELLIGENCE_LLM_ENABLED=true and an
+              Anthropic API key.
+            </div>
+          )}
+          {["failed", "rejected"].includes(webState.contradiction_analysis.status) && (
+            <div>
+              AI screening could not produce validated, source-cited candidate conflicts. The
+              evidence itself remains available for manual review.
+            </div>
+          )}
+        </section>
+      )}
       {webState?.llm_synthesis?.warnings?.length > 0 && (
         <div style={{
           marginBottom: 8,

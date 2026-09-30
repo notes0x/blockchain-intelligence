@@ -4,7 +4,7 @@ Python toolkit for on-chain wallet investigation, multi-hop fund tracing, and au
 
 Built for professional blockchain intelligence analysis, this system combines deep-dive forensic tools, an automated discovery platform, and an interactive **web dashboard** for graph analysis, exposure scoring, and case management.
 
-> **569 Python tests · 139 frontend tests · production frontend build verified.** See [`REFERENCE.md`](REFERENCE.md) for the full command reference and the v6 feature list.
+> **573 Python tests · 139 frontend tests · production frontend build verified.** See [`REFERENCE.md`](REFERENCE.md) for the full command reference and the v6 feature list.
 
 ---
 
@@ -139,7 +139,11 @@ disable the provider. Web search is manually triggered from an investigation
 and sends the wallet address as the query. Model-assisted extractive quotation
 is disabled by default; setting
 `WEB_INTELLIGENCE_LLM_ENABLED=true` uses the configured Anthropic key and only
-accepts exact quotations linked to persisted evidence IDs.
+accepts exact quotations linked to persisted evidence IDs. The same opt-in
+also screens persisted snippets for possible cross-source contradictions,
+requiring exact quotes from two cited sources and analyst review. It does not
+decide which source is correct or change identity labels; a search with enough
+persisted sources may make two model calls.
 
 ---
 

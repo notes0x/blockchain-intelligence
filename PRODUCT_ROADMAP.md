@@ -873,12 +873,18 @@ and adversarial regression tests verify that prompt-injection text cannot
 induce fabricated quotations or override persisted citations and `reported`
 claim status. Optional model assistance remains disabled by default.
 
-**Recommended next implementation task:** define and test a grounded
-cross-source contradiction model before enabling claim-level generation.
-Specify how claims are extracted, cited, compared, and marked as supporting,
-contradicting, or unresolved; preserve source-specific provenance and require
-analyst review. Do not let disagreement between sources silently resolve
-identity or entity labels.
+When `WEB_INTELLIGENCE_LLM_ENABLED=true`, the service also screens persisted
+snippets for possible cross-source contradictions. It accepts only exact
+quotes tied to two distinct evidence IDs and displays both source citations
+for analyst review. A candidate is not a verified contradiction; the model
+does not decide which source is correct or change entity labels. The setting
+enables both excerpt selection and contradiction screening.
+
+**Recommended next implementation task:** persist analyst decisions on
+candidate pairs as append-only, source-linked review records so decisions
+survive repeat searches and browser sessions. Define review statuses and case
+association before creating a migration. Candidate flags remain unverified
+and must not automatically affect identities.
 
 Phases 1–4 still need explicit acceptance-status reviews against their exit
 criteria; existing functionality alone is not proof that those phases are
@@ -954,10 +960,11 @@ The result includes a deterministic citation-backed summary marked
 persisted snippets with known evidence IDs. Each excerpt is server-marked
 `reported` and requires analyst review. Paraphrases and invalid citations are
 rejected, and model output never changes labels or entity resolution.
-Current model assistance is extractive only; it does not yet generate
-paraphrased claim narratives, evaluate source contradictions, or fetch full
-article bodies. Those require further grounding, legal/provider review, and
-acceptance tests before being enabled.
+Current model assistance is extractive and candidate-screening only; it does
+not generate paraphrased claim narratives, determine factual contradictions,
+resolve which source is correct, or fetch full article bodies. Those require
+further grounding, legal/provider review, and acceptance tests before being
+enabled.
 
 Analysts can append one of three evidence dispositions—`relevant`,
 `not_relevant`, or `needs_follow_up`—through the result panel. Dispositions are
