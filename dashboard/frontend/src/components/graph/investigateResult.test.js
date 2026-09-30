@@ -9,6 +9,7 @@ import {
   addWebEvidenceToCase,
   fetchInvestigationSummary,
   getResultMetadata,
+  reviewWebContradiction,
   reviewWebMention,
   runWebIntelligence,
 } from "./investigateResult.js";
@@ -216,6 +217,42 @@ describe("runWebIntelligence", () => {
         disposition: "relevant",
         notes: "",
       });
+    });
+  });
+
+  test("reviewWebContradiction posts a decision for both sources and case context", async () => {
+    let posted;
+    global.fetch = async (url, options) => {
+      posted = { url, body: JSON.parse(options.body) };
+      return {
+        ok: true,
+        json: async () => ({ disposition: "not_a_contradiction", case_id: 12 }),
+      };
+    };
+
+    const result = await reviewWebContradiction({
+      evidenceAId: "ev-a",
+      evidenceBId: "ev-b",
+      address: "0xabc",
+      chain: "ethereum",
+      disposition: "not_a_contradiction",
+      resultId: "investigation:ethereum:0xabc",
+      caseId: 12,
+    });
+
+    assert.equal(result.case_id, 12);
+    assert.equal(
+      posted.url,
+      "/api/investigate/web-intelligence/contradiction-review",
+    );
+    assert.deepEqual(posted.body, {
+      evidence_a_id: "ev-a",
+      evidence_b_id: "ev-b",
+      address: "0xabc",
+      chain: "ethereum",
+      disposition: "not_a_contradiction",
+      result_id: "investigation:ethereum:0xabc",
+      case_id: 12,
     });
   });
 });

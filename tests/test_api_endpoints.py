@@ -523,6 +523,52 @@ class TestErrorsAreJsonNotHtml:
         )
         assert resp.status_code == 404
 
+    def test_web_contradiction_review_validates_distinct_evidence_ids(self, client):
+        evidence_id = "00000000-0000-0000-0000-000000000001"
+        resp = client.post(
+            "/api/investigate/web-intelligence/contradiction-review",
+            json={
+                "evidence_a_id": evidence_id,
+                "evidence_b_id": evidence_id,
+                "address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911",
+                "disposition": "not_a_contradiction",
+            },
+        )
+        assert resp.status_code == 400
+        assert resp.get_json()["error"] == "two distinct evidence IDs are required"
+
+    def test_web_contradiction_review_records_case_scoped_decision(self, client, monkeypatch):
+        class FakeStore:
+            def record_web_contradiction_review(self, **kwargs):
+                assert kwargs["evidence_a"] == "00000000-0000-0000-0000-000000000001"
+                assert kwargs["evidence_b"] == "00000000-0000-0000-0000-000000000002"
+                assert kwargs["address"] == "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911"
+                assert kwargs["disposition"] == "possible_contradiction_confirmed"
+                assert kwargs["case_id"] == 12
+                return {
+                    "id": "review-1",
+                    "disposition": "possible_contradiction_confirmed",
+                    "case_id": 12,
+                }
+
+        monkeypatch.setattr("core.evidence.EvidenceStore", FakeStore)
+        monkeypatch.setattr("dashboard.app._case_exists", lambda case_id: case_id == 12)
+        resp = client.post(
+            "/api/investigate/web-intelligence/contradiction-review",
+            json={
+                "evidence_a_id": "00000000-0000-0000-0000-000000000001",
+                "evidence_b_id": "00000000-0000-0000-0000-000000000002",
+                "address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911",
+                "chain": "ethereum",
+                "disposition": "possible_contradiction_confirmed",
+                "result_id": "investigation:ethereum:0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911",
+                "case_id": 12,
+                "notes": "Reviewed source evidence.",
+            },
+        )
+        assert resp.status_code == 201
+        assert resp.get_json()["disposition"] == "possible_contradiction_confirmed"
+
     def test_web_intelligence_rejects_invalid_address(self, client):
         resp = client.post(
             "/api/investigate/web-intelligence",

@@ -4,7 +4,7 @@ Python toolkit for on-chain wallet investigation, multi-hop fund tracing, and au
 
 Built for professional blockchain intelligence analysis, this system combines deep-dive forensic tools, an automated discovery platform, and an interactive **web dashboard** for graph analysis, exposure scoring, and case management.
 
-> **573 Python tests · 139 frontend tests · production frontend build verified.** See [`REFERENCE.md`](REFERENCE.md) for the full command reference and the v6 feature list.
+> **580 Python tests · 140 frontend tests · production frontend build verified.** See [`REFERENCE.md`](REFERENCE.md) for the full command reference and the v6 feature list.
 
 ---
 
@@ -143,7 +143,9 @@ accepts exact quotations linked to persisted evidence IDs. The same opt-in
 also screens persisted snippets for possible cross-source contradictions,
 requiring exact quotes from two cited sources and analyst review. It does not
 decide which source is correct or change identity labels; a search with enough
-persisted sources may make two model calls.
+persisted sources may make two model calls. Analyst decisions on flagged pairs
+are stored append-only with optional investigation and active-case references,
+and reappear on later searches.
 
 ---
 

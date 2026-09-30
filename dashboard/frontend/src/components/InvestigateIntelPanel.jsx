@@ -6,6 +6,7 @@ import {
   addWebEvidenceToCase,
   fetchInvestigationSummary,
   getResultMetadata,
+  reviewWebContradiction,
   reviewWebMention,
   runWebIntelligence,
 } from "./graph/investigateResult.js";
@@ -48,6 +49,8 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
   const [webLoading, setWebLoading] = useState(false);
   const [visibleMentionCount, setVisibleMentionCount] = useState(INITIAL_WEB_MENTION_COUNT);
   const [webReviews, setWebReviews] = useState({});
+  const [contradictionReviews, setContradictionReviews] = useState({});
+  const [contradictionReviewError, setContradictionReviewError] = useState(null);
   const [reviewError, setReviewError] = useState(null);
   const [caseAttachments, setCaseAttachments] = useState({});
   const [selectedMention, setSelectedMention] = useState(null);
@@ -59,6 +62,8 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
     setWebState(null);
     setVisibleMentionCount(INITIAL_WEB_MENTION_COUNT);
     setWebReviews({});
+    setContradictionReviews({});
+    setContradictionReviewError(null);
     setReviewError(null);
     setCaseAttachments({});
     setSelectedMention(null);
@@ -133,6 +138,15 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
           .filter((mention) => mention.evidence_id && mention.analyst_review?.disposition)
           .map((mention) => [mention.evidence_id, mention.analyst_review.disposition]),
       ));
+      setContradictionReviews(Object.fromEntries(
+        (result.contradictions || [])
+          .filter((candidate) => candidate.analyst_review?.disposition)
+          .map((candidate) => [
+            getContradictionPairKey(candidate),
+            candidate.analyst_review,
+          ]),
+      ));
+      setContradictionReviewError(null);
     } catch (error) {
       setWebState({
         status: "failed",
@@ -155,6 +169,38 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
       setWebReviews((current) => ({ ...current, [evidenceId]: review.disposition }));
     } catch (error) {
       setReviewError(error.message);
+    }
+    async function handleContradictionReview(candidate, disposition) {
+      const pairKey = getContradictionPairKey(candidate);
+      setContradictionReviewError(null);
+      setContradictionReviews((current) => ({
+        ...current,
+        [pairKey]: { ...(current[pairKey] || {}), status: "saving" },
+      }));
+      try {
+        const review = await reviewWebContradiction({
+          evidenceAId: candidate.evidence_a.evidence_id,
+          evidenceBId: candidate.evidence_b.evidence_id,
+          address: addr,
+          chain,
+          disposition,
+          resultId: metadata?.resultId || undefined,
+          caseId: activeCaseId || undefined,
+        });
+        setContradictionReviews((current) => ({
+          ...current,
+          [pairKey]: review,
+        }));
+      } catch (error) {
+        setContradictionReviewError(error.message);
+        setContradictionReviews((current) => ({
+          ...current,
+          [pairKey]: {
+            ...(current[pairKey] || {}),
+            status: "error",
+          },
+        }));
+      }
     }
   }
   async function handleAddToCase(mention) {
@@ -426,32 +472,12 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
                 correct or confirm any claim.
               </div>
               {webState.contradiction_analysis.candidates.map((candidate, index) => (
-                <article
+                <ContradictionReviewCard
                   key={`${candidate.evidence_a.evidence_id}:${candidate.evidence_b.evidence_id}:${index}`}
-                  style={{
-                    borderTop: "1px solid var(--border-normal)",
-                    paddingTop: 7,
-                    marginTop: 7,
-                  }}
-                >
-                  {[candidate.evidence_a, candidate.evidence_b].map((source) => (
-                    <blockquote
-                      key={source.evidence_id}
-                      style={{
-                        margin: "6px 0",
-                        paddingLeft: 8,
-                        borderLeft: "2px solid var(--accent-amber)",
-                      }}
-                    >
-                      “{source.quote}”
-                      {" — "}
-                      <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
-                      <div style={{ color: "var(--text-dim)", marginTop: 3 }}>
-                        Evidence: {source.evidence_id}
-                      </div>
-                    </blockquote>
-                  ))}
-                </article>
+                  candidate={candidate}
+                  review={contradictionReviews[getContradictionPairKey(candidate)]}
+                  onReview={handleContradictionReview}
+                />
               ))}
             </>
           )}
@@ -474,6 +500,11 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
             </div>
           )}
         </section>
+      )}
+      {contradictionReviewError && (
+        <div role="alert" style={{ marginBottom: 8, color: "var(--accent-red)", fontSize: "0.65rem" }}>
+          Contradiction review not saved: {contradictionReviewError}
+        </div>
       )}
       {webState?.llm_synthesis?.warnings?.length > 0 && (
         <div style={{
@@ -692,6 +723,74 @@ function intelTagStyle(color) {
     lineHeight: 1.2,
     letterSpacing: "0.04em",
   };
+}
+
+function getContradictionPairKey(candidate) {
+  return [
+    candidate.evidence_a.evidence_id,
+    candidate.evidence_b.evidence_id,
+  ].sort().join(":");
+}
+
+function ContradictionReviewCard({ candidate, review, onReview }) {
+  const saving = review?.status === "saving";
+  const decisions = [
+    ["possible_contradiction_confirmed", "CONFIRM CONFLICT"],
+    ["not_a_contradiction", "NOT A CONTRADICTION"],
+    ["needs_follow_up", "FOLLOW UP"],
+  ];
+
+  return (
+    <article style={{
+      borderTop: "1px solid var(--border-normal)",
+      paddingTop: 7,
+      marginTop: 7,
+    }}>
+      {[candidate.evidence_a, candidate.evidence_b].map((source) => (
+        <blockquote
+          key={source.evidence_id}
+          style={{
+            margin: "6px 0",
+            paddingLeft: 8,
+            borderLeft: "2px solid var(--accent-amber)",
+          }}
+        >
+          “{source.quote}”
+          {" — "}
+          <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
+          <div style={{ color: "var(--text-dim)", marginTop: 3 }}>
+            Evidence: {source.evidence_id}
+          </div>
+        </blockquote>
+      ))}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+        {decisions.map(([disposition, label]) => (
+          <button
+            key={disposition}
+            type="button"
+            aria-pressed={review?.disposition === disposition}
+            disabled={saving || review?.disposition === disposition}
+            onClick={() => onReview(candidate, disposition)}
+            style={{ padding: "5px 7px", fontSize: "0.6rem" }}
+          >
+            {saving ? "SAVING…" : review?.disposition === disposition ? `✓ ${label}` : label}
+          </button>
+        ))}
+      </div>
+      {review?.disposition && (
+        <div style={{ color: "var(--text-dim)", marginTop: 6 }}>
+          Saved decision
+          {review.case_id ? ` · case #${review.case_id}` : ""}
+          {review.reviewed_at ? ` · ${review.reviewed_at}` : ""}.
+        </div>
+      )}
+      {review?.status === "error" && (
+        <div role="alert" style={{ color: "var(--accent-red)", marginTop: 6 }}>
+          Review could not be saved. Try again.
+        </div>
+      )}
+    </article>
+  );
 }
 
 const dialogSectionLabel = {

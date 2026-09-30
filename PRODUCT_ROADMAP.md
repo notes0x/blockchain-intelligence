@@ -859,7 +859,7 @@ summaries and multi-hop trace results while preserving legacy fields.
 
 The evidence foundation is in place: append-only evidence records, result
 links, freshness, review dispositions, and case-artifact persistence are
-implemented, with local migrations `001`–`003` applied.
+implemented, with local migrations `001`–`004` applied.
 
 Phase 5, on-demand web evidence, has a working initial release: exact-address
 matching, bounded source-tier-ranked results, citations, persistence, analyst
@@ -880,11 +880,18 @@ for analyst review. A candidate is not a verified contradiction; the model
 does not decide which source is correct or change entity labels. The setting
 enables both excerpt selection and contradiction screening.
 
-**Recommended next implementation task:** persist analyst decisions on
-candidate pairs as append-only, source-linked review records so decisions
-survive repeat searches and browser sessions. Define review statuses and case
-association before creating a migration. Candidate flags remain unverified
-and must not automatically affect identities.
+Analyst decisions on candidate pairs are now append-only in
+`evidence_contradiction_reviews`, with the dispositions
+`possible_contradiction_confirmed`, `not_a_contradiction`, and
+`needs_follow_up`. Each decision is scoped to the source pair and subject and
+may be associated with an investigation result and active case. The latest
+decision is restored on subsequent searches. Migration
+`db/migrations/004_web_contradiction_reviews.sql` is applied locally.
+
+**Recommended next step:** validate the complete opt-in contradiction and
+review loop in the dashboard with a controlled investigation and persisted
+sources. Then review Phases 1–4 against their acceptance criteria and select
+the next accuracy fix based on concrete gaps and regression fixtures.
 
 Phases 1–4 still need explicit acceptance-status reviews against their exit
 criteria; existing functionality alone is not proof that those phases are

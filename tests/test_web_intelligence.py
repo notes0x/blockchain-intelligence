@@ -438,6 +438,72 @@ def test_contradiction_screen_rejects_injected_or_uncited_quotes():
     assert result["warnings"][0]["code"] == "WEB_CONTRADICTION_VALIDATION_FAILED"
 
 
+def test_build_result_restores_latest_persisted_contradiction_review():
+    client = MagicMock()
+    contradiction_response = MagicMock()
+    contradiction_response.content = [MagicMock(
+        type="text",
+        text=(
+            '{"candidates":[{"evidence_id_a":"00000000-0000-0000-0000-000000000001",'
+            '"quote_a":"Funds were recovered.",'
+            '"evidence_id_b":"00000000-0000-0000-0000-000000000002",'
+            '"quote_b":"No funds were recovered."}]}'
+        ),
+    )]
+    synthesis_response = MagicMock()
+    synthesis_response.content = [MagicMock(
+        type="text",
+        text='{"excerpts":[]}',
+    )]
+    client.messages.create.side_effect = [contradiction_response, synthesis_response]
+    evidence = MagicMock()
+    evidence.list_latest_web_mention_reviews.return_value = []
+    evidence.list_latest_web_contradiction_reviews.return_value = [{
+        "id": "review-1",
+        "evidence_a": "00000000-0000-0000-0000-000000000001",
+        "evidence_b": "00000000-0000-0000-0000-000000000002",
+        "disposition": "not_a_contradiction",
+        "case_id": 12,
+    }]
+    service = WebIntelligenceService(
+        endpoint="https://search.example/api",
+        api_key="secret",
+        evidence_store=evidence,
+        llm_enabled=True,
+        llm_client=client,
+    )
+
+    result = service._build_result(
+        mentions=[
+            {
+                "evidence_id": "00000000-0000-0000-0000-000000000001",
+                "title": "Source A",
+                "url": "https://one.example/report",
+                "snippet": "Funds were recovered. Officials said so.",
+                "source_domain": "one.example",
+            },
+            {
+                "evidence_id": "00000000-0000-0000-0000-000000000002",
+                "title": "Source B",
+                "url": "https://two.example/report",
+                "snippet": "No funds were recovered. Filing says so.",
+                "source_domain": "two.example",
+            },
+        ],
+        cache_status="fresh",
+        chain="ethereum",
+        address="0xabc",
+    )
+
+    review_call = evidence.list_latest_web_contradiction_reviews.call_args.kwargs
+    assert review_call["evidence_pairs"] == [(
+        "00000000-0000-0000-0000-000000000001",
+        "00000000-0000-0000-0000-000000000002",
+    )]
+    assert result["contradictions"][0]["analyst_review"]["disposition"] == "not_a_contradiction"
+    assert result["contradictions"][0]["analyst_review"]["case_id"] == 12
+
+
 def test_search_rejects_unsafe_source_url_schemes():
     service = WebIntelligenceService(endpoint="", api_key="")
 

@@ -121,3 +121,32 @@ export async function reviewWebMention({
   }
   return payload;
 }
+
+export async function reviewWebContradiction({
+  evidenceAId,
+  evidenceBId,
+  address,
+  chain = "ethereum",
+  disposition,
+  resultId,
+  caseId,
+} = {}) {
+  const response = await fetch("/api/investigate/web-intelligence/contradiction-review", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      evidence_a_id: evidenceAId,
+      evidence_b_id: evidenceBId,
+      address,
+      chain,
+      disposition,
+      result_id: resultId,
+      case_id: caseId,
+    }),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(payload?.error || "Contradiction review could not be saved");
+  }
+  return payload;
+}

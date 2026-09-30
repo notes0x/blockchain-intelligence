@@ -4,7 +4,7 @@
 - Watchlist system (watchlist.py singleton, watchlist.json, signal_engine
   floor score 75, chain_monitor hot-reload every 30 blocks, Flask CRUD API,
   WatchButton.jsx in SignalsTab, Watch + Label in TraceGraph context menu)
-- 573 Python tests and 139 frontend tests passing; Vite production build succeeds
+- 580 Python tests and 140 frontend tests passing; Vite production build succeeds
 - Graph enhancements: right-click menu, edge labels, category filters,
   node tooltips, risk indicators — all already built before this session
 
@@ -15,8 +15,9 @@ in `core/contracts.py`, and now exposed by investigation summaries and
 multi-hop trace results without removing legacy dashboard fields. The next
 priority is making the new contradiction-review workflow durable. Migrations
 `db/migrations/001_canonical_evidence.sql`,
-`db/migrations/002_evidence_reviews.sql`, and
-`db/migrations/003_web_evidence_case_artifacts.sql` are applied to the local
+`db/migrations/002_evidence_reviews.sql`,
+`db/migrations/003_web_evidence_case_artifacts.sql`, and
+`db/migrations/004_web_contradiction_reviews.sql` are applied to the local
 database. The evidence store contains nine web mention records from the
 analyst's latest search. `core/evidence.py` provides result-linked,
 append-only persistence and analyst dispositions.
@@ -70,11 +71,16 @@ conflict or alter entity labels. It uses the existing
 selection and contradiction screening. This adds a second model call when
 enough persisted source snippets are available.
 
-The next recommended task is to persist analyst decisions on these candidate
-pairs as append-only, source-linked review records so decisions survive repeat
-searches and browser sessions. Define review statuses and case association
-before adding a database migration; candidate flags remain unverified and
-must not automatically affect identities.
+Analyst decisions are stored append-only in
+`evidence_contradiction_reviews` with dispositions
+`possible_contradiction_confirmed`, `not_a_contradiction`, and
+`needs_follow_up`. Decisions are scoped to the pair and subject and may
+reference the investigation result and active case. The latest decision is
+restored on subsequent searches.
+
+The next step is to validate the opt-in screen and durable review loop in the
+dashboard with controlled persisted sources, then review Phases 1–4 against
+their acceptance criteria before selecting another accuracy implementation.
 Tavily's POST REST adapter is the default, with keyless Search mode when
 `WEB_SEARCH_API_KEY` is unset; its live response shape was smoke-tested
 separately.
@@ -82,6 +88,6 @@ separately.
 Historical “remaining” items from earlier sessions are not authoritative
 without verification against the current code and product roadmap.
 
-## Test count: 573 Python + 139 frontend
+## Test count: 580 Python + 140 frontend
 ## Build: `cd dashboard/frontend && npm run build` (NOT react-scripts)
 ## DB: UNIQUE(tx_hash) on signal_events

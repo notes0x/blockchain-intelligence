@@ -23,6 +23,12 @@ EVIDENCE_STATUSES = frozenset({
     "contradicted",
 })
 
+CONTRADICTION_REVIEW_DISPOSITIONS = frozenset({
+    "possible_contradiction_confirmed",
+    "not_a_contradiction",
+    "needs_follow_up",
+})
+
 
 class EvidenceStore:
     """Write and retrieve append-only evidence records."""
@@ -306,6 +312,119 @@ class EvidenceStore:
                 address.strip().lower(),
             ),
         )
+
+    def record_web_contradiction_review(
+        self,
+        *,
+        evidence_a: str,
+        evidence_b: str,
+        chain: str,
+        address: str,
+        disposition: str,
+        result_id: Optional[str] = None,
+        case_id: Optional[int] = None,
+        notes: Optional[str] = None,
+    ) -> Optional[dict]:
+        """Append an analyst decision for two web mentions on one subject."""
+        normalized_disposition = disposition.strip().lower()
+        if normalized_disposition not in CONTRADICTION_REVIEW_DISPOSITIONS:
+            raise ValueError(
+                f"Unsupported contradiction review disposition: {disposition}"
+            )
+        normalized_evidence_a, normalized_evidence_b = sorted((
+            evidence_a.strip().lower(),
+            evidence_b.strip().lower(),
+        ))
+        if normalized_evidence_a == normalized_evidence_b:
+            raise ValueError("Contradiction review requires two distinct evidence records")
+        normalized_chain = chain.strip().lower()
+        normalized_address = address.strip().lower()
+        return self._fetch_one_write(
+            """
+            INSERT INTO evidence_contradiction_reviews (
+                chain, address, evidence_a, evidence_b, disposition,
+                result_id, case_id, notes
+            )
+            SELECT %s, %s, %s, %s, %s, %s, %s, %s
+            WHERE EXISTS (
+                SELECT 1
+                FROM evidence_records
+                WHERE id = %s
+                  AND evidence_type = 'web_mention'
+                  AND source = 'web_search'
+                  AND chain = %s
+                  AND address = %s
+            )
+              AND EXISTS (
+                SELECT 1
+                FROM evidence_records
+                WHERE id = %s
+                  AND evidence_type = 'web_mention'
+                  AND source = 'web_search'
+                  AND chain = %s
+                  AND address = %s
+            )
+            RETURNING *
+            """,
+            (
+                normalized_chain,
+                normalized_address,
+                normalized_evidence_a,
+                normalized_evidence_b,
+                normalized_disposition,
+                result_id,
+                case_id,
+                notes,
+                normalized_evidence_a,
+                normalized_chain,
+                normalized_address,
+                normalized_evidence_b,
+                normalized_chain,
+                normalized_address,
+            ),
+        )
+
+    def list_latest_web_contradiction_reviews(
+        self,
+        *,
+        evidence_pairs: list[tuple[str, str]],
+        chain: str,
+        address: str,
+    ) -> list[dict]:
+        """Return latest append-only decisions for requested source pairs."""
+        normalized_pairs = [
+            tuple(sorted((evidence_a.strip().lower(), evidence_b.strip().lower())))
+            for evidence_a, evidence_b in evidence_pairs
+            if evidence_a.strip() and evidence_b.strip()
+        ]
+        if not normalized_pairs:
+            return []
+        rows = self.db.fetch_all(
+            """
+            WITH requested_pairs AS (
+                SELECT *
+                FROM unnest(%s::uuid[], %s::uuid[])
+                    AS pair(evidence_a, evidence_b)
+            )
+            SELECT DISTINCT ON (review.evidence_a, review.evidence_b)
+                review.*
+            FROM evidence_contradiction_reviews AS review
+            JOIN requested_pairs
+              ON requested_pairs.evidence_a = review.evidence_a
+             AND requested_pairs.evidence_b = review.evidence_b
+            WHERE review.chain = %s
+              AND review.address = %s
+            ORDER BY review.evidence_a, review.evidence_b,
+                     review.reviewed_at DESC, review.id DESC
+            """,
+            (
+                [pair[0] for pair in normalized_pairs],
+                [pair[1] for pair in normalized_pairs],
+                chain.strip().lower(),
+                address.strip().lower(),
+            ),
+        )
+        return [dict(row) for row in rows]
 
     def list_latest_web_mention_reviews(
         self,

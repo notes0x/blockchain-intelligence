@@ -156,6 +156,8 @@ class WebIntelligenceService:
             return self._build_result(
                 mentions=self._prioritize_mentions(cached)[:self.max_results],
                 cache_status="fresh",
+                chain=normalized_chain,
+                address=normalized_address,
             )
         if not self.endpoint:
             return self._state("not_configured")
@@ -226,6 +228,8 @@ class WebIntelligenceService:
         return self._build_result(
             mentions=mentions_with_evidence,
             cache_status="miss",
+            chain=normalized_chain,
+            address=normalized_address,
             verification={
                 "status": verification_state,
                 "candidate_count": candidate_count,
@@ -238,6 +242,8 @@ class WebIntelligenceService:
         *,
         mentions: list[dict],
         cache_status: str,
+        chain: str = "",
+        address: str = "",
         verification: Optional[dict] = None,
     ) -> dict:
         evidence_ids = [
@@ -262,13 +268,47 @@ class WebIntelligenceService:
                 }
                 for mention in mentions
             ]
-        contradiction_analysis = self._detect_contradictions(mentions)
         warnings = []
         if mentions and len(evidence_ids) != len(mentions):
             warnings.append({
                 "code": "WEB_EVIDENCE_PERSISTENCE_INCOMPLETE",
                 "message": "Some search results could not be persisted as evidence",
             })
+        contradiction_analysis = self._detect_contradictions(mentions)
+        candidate_pairs = [
+            (
+                candidate["evidence_a"]["evidence_id"],
+                candidate["evidence_b"]["evidence_id"],
+            )
+            for candidate in contradiction_analysis["candidates"]
+        ]
+        if candidate_pairs and chain and address:
+            try:
+                reviews = self.evidence_store.list_latest_web_contradiction_reviews(
+                    evidence_pairs=candidate_pairs,
+                    chain=chain,
+                    address=address,
+                )
+                review_by_pair = {
+                    tuple(sorted((
+                        str(review["evidence_a"]).lower(),
+                        str(review["evidence_b"]).lower(),
+                    ))): review
+                    for review in reviews
+                }
+                for candidate in contradiction_analysis["candidates"]:
+                    pair = tuple(sorted((
+                        candidate["evidence_a"]["evidence_id"].lower(),
+                        candidate["evidence_b"]["evidence_id"].lower(),
+                    )))
+                    if pair in review_by_pair:
+                        candidate["analyst_review"] = review_by_pair[pair]
+            except Exception as exc:
+                logger.warning("Contradiction review lookup failed: %s", exc)
+                warnings.append({
+                    "code": "WEB_CONTRADICTION_REVIEW_LOOKUP_FAILED",
+                    "message": "Saved analyst decisions for source conflicts could not be loaded",
+                })
         return {
             "status": "available" if mentions else "empty",
             "provider": "web_search",
@@ -816,6 +856,9 @@ class WebIntelligenceService:
                 if pair_key in seen:
                     continue
                 seen.add(pair_key)
+                if evidence_id_a > evidence_id_b:
+                    evidence_id_a, evidence_id_b = evidence_id_b, evidence_id_a
+                    quote_a, quote_b = quote_b, quote_a
                 mention_a = cited_mentions[evidence_id_a]
                 mention_b = cited_mentions[evidence_id_b]
                 candidates.append({

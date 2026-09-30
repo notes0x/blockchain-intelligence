@@ -1528,6 +1528,80 @@ def api_review_web_mention():
     return jsonify(review), 201
 
 
+@app.post("/api/investigate/web-intelligence/contradiction-review")
+def api_review_web_contradiction():
+    """Append a review decision for two persisted public sources."""
+    data = request.get_json(silent=True) or {}
+    address = str(data.get("address") or "").strip()
+    chain = str(data.get("chain") or "ethereum").strip().lower()
+    evidence_a = str(data.get("evidence_a_id") or "").strip()
+    evidence_b = str(data.get("evidence_b_id") or "").strip()
+    disposition = str(data.get("disposition") or "").strip().lower()
+    result_id = str(data.get("result_id") or "").strip() or None
+    notes = str(data.get("notes") or "").strip() or None
+    raw_case_id = data.get("case_id")
+
+    if not is_valid_eth_address(address):
+        return jsonify({"error": "invalid address format"}), 400
+    if not chain:
+        return jsonify({"error": "chain is required"}), 400
+    if not evidence_a or not evidence_b:
+        return jsonify({"error": "two evidence IDs are required"}), 400
+    try:
+        evidence_a = str(uuid.UUID(evidence_a))
+        evidence_b = str(uuid.UUID(evidence_b))
+    except ValueError:
+        return jsonify({"error": "evidence IDs must be UUIDs"}), 400
+    if evidence_a == evidence_b:
+        return jsonify({"error": "two distinct evidence IDs are required"}), 400
+    if disposition not in {
+        "possible_contradiction_confirmed",
+        "not_a_contradiction",
+        "needs_follow_up",
+    }:
+        return jsonify({"error": "invalid contradiction review disposition"}), 400
+    if result_id and len(result_id) > 255:
+        return jsonify({"error": "result_id must be 255 characters or fewer"}), 400
+    if notes and len(notes) > 2000:
+        return jsonify({"error": "notes must be 2000 characters or fewer"}), 400
+
+    case_id = None
+    if raw_case_id is not None:
+        if isinstance(raw_case_id, bool) or not (
+            isinstance(raw_case_id, int)
+            or isinstance(raw_case_id, str) and _re.fullmatch(r"[1-9][0-9]*", raw_case_id)
+        ):
+            return jsonify({"error": "case_id must be a positive integer"}), 400
+        case_id = int(raw_case_id)
+        try:
+            if not _case_exists(case_id):
+                return jsonify({"error": "case not found"}), 404
+        except Exception as exc:
+            app.logger.warning("[web-intelligence/contradiction-review] case lookup failed: %s", exc)
+            return jsonify({"error": "case lookup unavailable"}), 503
+
+    try:
+        from core.evidence import EvidenceStore
+        review = EvidenceStore().record_web_contradiction_review(
+            evidence_a=evidence_a,
+            evidence_b=evidence_b,
+            chain=chain,
+            address=address,
+            disposition=disposition,
+            result_id=result_id,
+            case_id=case_id,
+            notes=notes,
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        app.logger.warning("[web-intelligence/contradiction-review] failed: %s", exc)
+        return jsonify({"error": "contradiction review storage unavailable"}), 503
+    if review is None:
+        return jsonify({"error": "source pair not found for this address"}), 404
+    return jsonify(review), 201
+
+
 # NEW: DurableInvestigateResult — investigation_summary.json is written to
 # disk keyed by address (PROJECT_DIR/{short}/investigation_summary.json),
 # but api_investigate_result() above gates on the in-memory `jobs` dict,

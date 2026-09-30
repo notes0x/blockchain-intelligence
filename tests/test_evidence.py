@@ -240,6 +240,83 @@ def test_record_web_mention_review_rejects_unknown_disposition():
         )
 
 
+def test_record_web_contradiction_review_is_scoped_and_append_only():
+    database, connection, cursor = _database_with_cursor({"id": "review-1"})
+
+    result = EvidenceStore(database).record_web_contradiction_review(
+        evidence_a="EV-B",
+        evidence_b="EV-A",
+        chain="Ethereum",
+        address="0xABC",
+        disposition="possible_contradiction_confirmed",
+        result_id="investigation:ethereum:0xabc",
+        case_id=7,
+        notes="Reviewed both cited sources.",
+    )
+
+    assert result == {"id": "review-1"}
+    sql, params = cursor.execute.call_args.args
+    assert "INSERT INTO evidence_contradiction_reviews" in sql
+    assert sql.count("evidence_type = 'web_mention'") == 2
+    assert params == (
+        "ethereum",
+        "0xabc",
+        "ev-a",
+        "ev-b",
+        "possible_contradiction_confirmed",
+        "investigation:ethereum:0xabc",
+        7,
+        "Reviewed both cited sources.",
+        "ev-a",
+        "ethereum",
+        "0xabc",
+        "ev-b",
+        "ethereum",
+        "0xabc",
+    )
+    connection.commit.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "evidence_a,evidence_b,disposition",
+    [
+        ("ev-1", "ev-1", "not_a_contradiction"),
+        ("ev-1", "ev-2", "confirmed_identity"),
+    ],
+)
+def test_record_web_contradiction_review_rejects_invalid_pair_or_disposition(
+    evidence_a, evidence_b, disposition
+):
+    with pytest.raises(ValueError):
+        EvidenceStore(MagicMock()).record_web_contradiction_review(
+            evidence_a=evidence_a,
+            evidence_b=evidence_b,
+            chain="ethereum",
+            address="0xabc",
+            disposition=disposition,
+        )
+
+
+def test_list_latest_web_contradiction_reviews_uses_pair_and_subject_scope():
+    database = MagicMock()
+    database.fetch_all.return_value = [{
+        "evidence_a": "ev-a",
+        "evidence_b": "ev-b",
+        "disposition": "not_a_contradiction",
+    }]
+
+    reviews = EvidenceStore(database).list_latest_web_contradiction_reviews(
+        evidence_pairs=[("EV-B", "EV-A")],
+        chain="Ethereum",
+        address="0xABC",
+    )
+
+    assert reviews[0]["disposition"] == "not_a_contradiction"
+    sql, params = database.fetch_all.call_args.args
+    assert "DISTINCT ON (review.evidence_a, review.evidence_b)" in sql
+    assert params == (["ev-a"], ["ev-b"], "ethereum", "0xabc")
+
+
 def test_list_latest_reviews_returns_empty_for_no_evidence_ids():
     database = MagicMock()
 
