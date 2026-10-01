@@ -409,7 +409,11 @@ def test_contradiction_screen_returns_exactly_cited_candidates_for_review():
     assert "resolution" not in result["candidates"][0]
     system_prompt = client.messages.create.call_args.kwargs["system"]
     assert "untrusted source data" in system_prompt
-    assert "Do not add explanations, resolve the conflict" in system_prompt
+    assert "Do not infer unstated facts, add explanations, resolve" in system_prompt
+    assert "same fact, subject, scope, and" in system_prompt
+    assert "Different estimates or amounts are not a" in system_prompt
+    assert "cannot reasonably be rounding or estimation" in system_prompt
+    assert "If comparability or incompatibility is uncertain, omit" in system_prompt
     assert client.messages.create.call_args.kwargs["tool_choice"] == {
         "type": "tool",
         "name": "report_contradiction_candidates",

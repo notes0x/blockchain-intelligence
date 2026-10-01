@@ -898,9 +898,26 @@ results load. The change is merged into local `main` as `d353be1`; automated
 backend/frontend tests and the production build pass. The user has confirmed
 that the live Public Intelligence search and manual comparison both work.
 
-**Recommended next step:** test controlled corroborating, rounded-estimate,
-duplicate-report, and genuinely conflicting source pairs. Improve comparison
-precision from those fixtures before treating candidates as useful
+The comparison prompt has since been tightened to require explicit
+incompatibility over the same fact, subject, metric, scope, units, and
+timeframe; it directs the model to omit mere corroboration, different event
+stages, or amount differences that may be rounding or estimation. This is a
+conservative prompt-level guardrail, not a deterministic truth check.
+
+In the latest live retest of the same address, comparison displayed a
+failed/rejected screening message rather than candidates. This is not evidence
+that no conflicts were found, and it is not yet clear whether the prompt
+refinement caused it. The local dashboard log has no matching entry. The
+current UI collapses failed, rejected, and unavailable-evidence statuses into
+one message, preventing the analyst from seeing which failure occurred.
+
+**Recommended next step:** expose the analysis status and warning in the UI,
+distinguishing model/API failure, invalid or non-exact citations, and
+unavailable persisted evidence. Capture the precise cause on the next live
+comparison, then evaluate the refined prompt with controlled
+corroborating, rounded-estimate, duplicate-report, different-stage, and
+genuinely conflicting source pairs. Add regression fixtures for diagnosed
+failure modes and assess precision before treating candidates as useful
 investigative leads.
 Afterward, review Phases 1–4 against their acceptance criteria and select the
 next accuracy fix based on verified gaps.

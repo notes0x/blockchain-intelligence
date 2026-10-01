@@ -3,8 +3,11 @@
 ## Handoff summary — October 1, 2026
 
 The feature branch `agents/system-capabilities-and-results` was fast-forward
-merged into local `main`. Latest commit: `d353be1 feat: make source comparison
-manual`. The local `main` worktree is clean. No remote push was performed.
+merged into local `main`; its comparison change is `d353be1 feat: make source
+comparison manual`. Latest committed progress update: `90af397 docs: record
+live comparison validation`. No remote push was performed. Current comparison
+prompt refinement and its documentation are modified but uncommitted in the
+local `main` worktree.
 
 The latest product change makes cross-source AI comparison manual: run
 **PUBLIC INTELLIGENCE** to retrieve and persist mentions, then click the
@@ -27,12 +30,38 @@ flow works on `main`: Public Intelligence results load, comparison is not
 automatic, and the user-triggered comparison works. This closes the
 outstanding live-validation item for this feature.
 
+The source titles in extracted quotations and comparison cards are already
+clickable links to their reports; this was verified in the existing frontend
+code, so no duplicate link implementation was needed. The latest precision
+refinement makes the comparison prompt more conservative: it tells the model
+to require explicit incompatible claims about the same fact, scope, metric,
+units, and timeframe, and to omit differences explainable by rounding,
+estimation, corroboration, or different event stages. This is prompt guidance,
+not deterministic fact verification; its effect still needs controlled live
+evaluation.
+
+In the user's latest live run on the same address, **RUN AI COMPARISON** was
+clicked but the UI displayed “AI screening could not produce validated,
+source-cited candidate conflicts.” This is a failed/rejected screening result,
+not a verified “no conflicts” result. The user had previously seen candidates
+for this address. It is not established whether the changed prompt caused the
+difference; the latest response's exact analysis status/warning and matching
+server log have not yet been captured. The local `logs/dashboard.log` was
+checked and contains no matching comparison entry, so this environment cannot
+recover the exact run status from that file. The UI currently maps `failed`,
+`rejected`, and `evidence_unavailable` to the same generic text, hiding that
+distinction. Do not claim comparison precision improved until the rejection is
+diagnosed and controlled examples are tested.
+
 ## Next actions
-1. Improve comparison precision using regression fixtures for corroborating
-   reports, rounded figures, duplicate coverage, and genuinely incompatible
-   claims. Keep the analyst as the decision-maker; candidates are not verified
-   conflicts.
-2. Review roadmap Phases 1–4 against their exit criteria, then select the next
+1. Update the comparison UI to show the returned status and warning, while
+   distinguishing model/API failure, rejected exact citations, and unavailable
+   persisted evidence. Then use the next live run to capture the actual cause.
+2. Evaluate the conservative prompt with controlled corroborating reports,
+   rounded figures, duplicate coverage, different event stages, and genuinely
+   incompatible claims. Add fixtures for observed failure modes; preserve the
+   analyst as the decision-maker.
+3. Review roadmap Phases 1–4 against their exit criteria, then select the next
    accuracy-focused implementation from verified gaps.
 
 To resume in a new chat, read `CURRENT_STATE.md`, `PRODUCT_ROADMAP.md`,
@@ -53,6 +82,10 @@ verified.
 - 586 Python tests and 141 frontend tests passing; Vite production build succeeds
 - Manual Public Intelligence and comparison workflow confirmed working live by
   the user after merge to `main`
+- Source links in extracted quotations and comparison candidates point to the
+  original report
+- Comparison prompt has conservative same-fact/scope/timeframe criteria;
+  automated suite passes, but live precision impact remains unverified
 - Graph enhancements: right-click menu, edge labels, category filters,
   node tooltips, risk indicators — all already built before this session
 
@@ -131,10 +164,11 @@ Analyst decisions are stored append-only in
 reference the investigation result and active case. The latest decision is
 restored on subsequent searches.
 
-The manual comparison control has passed live validation on local `main`.
-The next priority is precision evaluation using controlled examples, followed
-by a review of Phases 1–4 against their acceptance criteria before selecting
-another accuracy implementation.
+The manual comparison control has passed live validation on local `main`. A
+conservative prompt refinement is in place and all 586 Python tests pass; it
+has not yet been evaluated against real model responses on controlled source
+pairs. The next priority is that precision evaluation, followed by review of
+Phases 1–4 against their acceptance criteria.
 Tavily's POST REST adapter is the default, with keyless Search mode when
 `WEB_SEARCH_API_KEY` is unset; its live response shape was smoke-tested
 separately.
