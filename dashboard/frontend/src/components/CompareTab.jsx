@@ -10,6 +10,7 @@ import CollapsiblePane from "./panes/CollapsiblePane.jsx";
 import usePhasePanes from "./panes/usePhasePanes.js";
 // NEW: HomeDispatcher — compares appear in Home's Resume lane
 import { recordActivity } from "./home/recentActivity.js";
+import { abbrevAddr } from "./graph/formatters.js";
 
 /**
  * CompareTab — "show two addresses' intelligence side by side, with
@@ -281,10 +282,6 @@ function MatchCell({ result, fmt, mismatchIsUrgent = false }) {
       </span>
     </span>
   );
-}
-
-function abbrevAddr(a) {
-  return !a || a.length < 12 ? a : `${a.slice(0, 6)}···${a.slice(-4)}`;
 }
 
 // NEW: CompareEmptyState — shown per-side when neither data source (an

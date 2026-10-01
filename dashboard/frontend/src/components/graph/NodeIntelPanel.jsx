@@ -1,5 +1,6 @@
 import { useState, useEffect, Fragment } from "react";
 import { formatExposurePct, formatExposureAmount } from "./exposureEngine.js";
+import { formatEth, formatUsd, formatDate, abbrev } from "./formatters.js";
 // NEW: NodeTxAnnotations — notes + tags on this address, persisted as a
 // Phase-10 note case artifact (ref_id = address). Purely additive: a new
 // Section below, nothing existing changes.
@@ -68,34 +69,6 @@ const CATEGORY_COLORS = {
 const PRIORITY_COLORS = {
   CRITICAL: "#EF4444", HIGH: "#EF4444", ELEVATED: "#F97316", REVIEW: "#FBBF24", LOW: "#22C55E",
 };
-
-// ── Format helpers ──────────────────────────────────────────────────
-function fmtEth(v) {
-  if (!v && v !== 0) return "—";
-  return v >= 1000 ? `${(v / 1000).toFixed(2)}K ETH`
-       : v >= 1    ? `${v.toFixed(2)} ETH`
-       :             `${v.toFixed(4)} ETH`;
-}
-
-function fmtUsd(v) {
-  if (!v && v !== 0) return "—";
-  return v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(2)}M`
-       : v >= 1_000     ? `$${(v / 1_000).toFixed(2)}K`
-       :                  `$${v.toFixed(2)}`;
-}
-
-function fmtDate(iso) {
-  if (!iso) return null;
-  const d = new Date(iso);
-  return isNaN(d) ? null
-    : d.toLocaleString("en-US", { month: "short", day: "numeric",
-                                  hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
-function abbrev(addr) {
-  if (!addr) return "—";
-  return addr.length > 12 ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : addr;
-}
 
 // ── Reusable building blocks ────────────────────────────────────────
 const Section = ({ title, children }) => (
@@ -416,18 +389,18 @@ export default function NodeIntelPanel({
       {/* ACTIVITY */}
       <Section title={activityTitle}>
         <Row label="Inflow"
-             value={volume.inflowUsd != null ? `${fmtUsd(volume.inflowUsd)} (${fmtEth(volume.inflowEth)})` : fmtEth(volume.inflowEth)} />
+             value={volume.inflowUsd != null ? `${formatUsd(volume.inflowUsd, 2)} (${formatEth(volume.inflowEth)})` : formatEth(volume.inflowEth)} />
         <Row label="Outflow"
-             value={volume.outflowUsd != null ? `${fmtUsd(volume.outflowUsd)} (${fmtEth(volume.outflowEth)})` : fmtEth(volume.outflowEth)} />
+             value={volume.outflowUsd != null ? `${formatUsd(volume.outflowUsd, 2)} (${formatEth(volume.outflowEth)})` : formatEth(volume.outflowEth)} />
         <Row label="Balance"
              value={volume.balanceEth != null
-               ? `${volume.balanceEth >= 0 ? "+" : ""}${fmtEth(Math.abs(volume.balanceEth)).replace("ETH", "").trim()} ETH`
+               ? `${volume.balanceEth >= 0 ? "+" : ""}${formatEth(Math.abs(volume.balanceEth)).replace("ETH", "").trim()} ETH`
                : "—"} />
         <Row label="Tx count" value={activity.txCount} />
         <Row label="In-degree"  value={activity.inDegree != null ? `${activity.inDegree} senders` : "—"} />
         <Row label="Out-degree" value={activity.outDegree != null ? `${activity.outDegree} receivers` : "—"} />
-        <Row label="First seen" value={fmtDate(activity.firstSeen) || "—"} />
-        <Row label="Last seen"  value={fmtDate(activity.lastSeen) || "—"} />
+        <Row label="First seen" value={formatDate(activity.firstSeen) || "—"} />
+        <Row label="Last seen"  value={formatDate(activity.lastSeen) || "—"} />
       </Section>
 
       {/* COUNTERPARTIES — NEW: InvestigateIntelPanel. Summary-only today
@@ -442,7 +415,7 @@ export default function NodeIntelPanel({
               {counterparties.funders.map((f, i) => (
                 <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, marginBottom: 3 }}>
                   <span style={{ color: C.textP }}>{f.label || abbrev(f.address)}</span>
-                  <span style={{ color: "#60A5FA" }}>{fmtEth(f.eth)} ({f.txs} txs)</span>
+                  <span style={{ color: "#60A5FA" }}>{formatEth(f.eth)} ({f.txs} txs)</span>
                 </div>
               ))}
             </div>
@@ -453,7 +426,7 @@ export default function NodeIntelPanel({
               {counterparties.recipients.map((r, i) => (
                 <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, marginBottom: 3 }}>
                   <span style={{ color: C.textP }}>{r.label || abbrev(r.address)}</span>
-                  <span style={{ color: "#F97316" }}>{fmtEth(r.eth)} ({r.txs} txs)</span>
+                  <span style={{ color: "#F97316" }}>{formatEth(r.eth)} ({r.txs} txs)</span>
                 </div>
               ))}
             </div>
@@ -483,7 +456,7 @@ export default function NodeIntelPanel({
                   <span style={{ color: scoreColor, fontSize: 11, fontWeight: 700 }}>{s.score}</span>
                 </div>
                 <div style={{ color: C.textS, fontSize: 10, marginTop: 3 }}>
-                  {fmtDate(s.block_time) || "—"} · {amt} · {(s.severity || "").toUpperCase()}
+                  {formatDate(s.block_time) || "—"} · {amt} · {(s.severity || "").toUpperCase()}
                 </div>
                 {s.tx_hash && (
                   <div style={{ color: C.textS, fontSize: 10, marginTop: 2 }}>{abbrev(s.tx_hash)}</div>

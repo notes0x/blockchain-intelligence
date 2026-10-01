@@ -4,6 +4,7 @@ import { resolveDefaultCase } from "./resolveDefaultCase.js";
 // NEW: ActiveCase — the case selector now defaults to the active case when
 // set, falling back to the existing per-browser last-picked case.
 import { useActiveCase } from "../../ActiveCaseContext.jsx";
+import { formatDate } from "./formatters.js";
 
 /**
  * AnnotationEditor — "add notes + tags to a specific address or transaction,
@@ -36,12 +37,6 @@ const C = {
   amber:   "var(--accent-amber, #E89820)",
   mono:    "var(--font-mono, monospace)",
 };
-
-function fmtDate(iso) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return isNaN(d) ? "" : d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
-}
 
 export default function AnnotationEditor({ refId, targetType }) {
   const { activeCaseId } = useActiveCase();
@@ -161,7 +156,7 @@ export default function AnnotationEditor({ refId, targetType }) {
                         <span key={t} style={{ fontSize: 9, color: C.cyan, border: `1px solid ${C.cyan}`,
                           borderRadius: 2, padding: "1px 5px" }}>{t}</span>
                       ))}
-                      <span style={{ fontSize: 9, color: C.textS, marginLeft: "auto" }}>{fmtDate(a.created_at)}</span>
+                      <span style={{ fontSize: 9, color: C.textS, marginLeft: "auto" }}>{formatDate(a.created_at) || ""}</span>
                     </div>
                   </div>
                 );

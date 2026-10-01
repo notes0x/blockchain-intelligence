@@ -3,6 +3,7 @@ import CopyAddress from "./CopyAddress.jsx";
 import { FolderIcon } from "./Icons.jsx";
 // NEW: ActiveCase — "Set active" affordance on the case list + detail view
 import { useActiveCase } from "../ActiveCaseContext.jsx";
+import { abbrevAddr } from "./graph/formatters.js";
 
 const PRIORITY_COLOR = {
   CRITICAL: { bg: "rgba(229,57,53,0.15)",  color: "#ef9a9a", border: "rgba(229,57,53,0.4)" },
@@ -15,10 +16,6 @@ const PRIORITY_COLOR = {
 const PRIORITIES = ["CRITICAL", "HIGH", "ELEVATED", "REVIEW", "LOW"];
 const STATUSES   = ["open", "awaiting_action", "closed"];
 const M = { fontFamily: "var(--font-mono)" };
-
-function abbrevAddr(a) {
-  return !a || a.length < 12 ? a : `${a.slice(0, 6)}···${a.slice(-4)}`;
-}
 
 function Badge({ priority, onClick }) {
   const c = PRIORITY_COLOR[priority] || PRIORITY_COLOR.REVIEW;

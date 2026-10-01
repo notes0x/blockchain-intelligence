@@ -2,24 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 // NEW: NodeTxAnnotations — notes + tags on this transaction, persisted as a
 // Phase-10 note case artifact (ref_id = tx_hash). Purely additive.
 import AnnotationEditor from "./AnnotationEditor.jsx";
-import { formatEdgeAmount } from "./formatters.js";
-
-// ── Helpers ─────────────────────────────────────────────────────────
-// formatEdgeAmount shared from graph/formatters.js; formatUsd and abbrev kept
-// local to EdgeInvestigationPanel.jsx as they are not duplicated elsewhere.
-function formatUsd(v) {
-  if (v == null) return "—";
-  const n = Number(v);
-  if (!Number.isFinite(n)) return "—";
-  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
-  if (n >= 1_000)     return `$${(n / 1_000).toFixed(1)}K`;
-  return `$${n.toFixed(2)}`;
-}
-
-function abbrev(addr) {
-  if (!addr) return "—";
-  return addr.length > 12 ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : addr;
-}
+import { formatEdgeAmount, formatUsd, abbrev } from "./formatters.js";
 
 // "MMM DD HH:MM" — block number is not available, so show "No timestamp" when empty.
 function formatTimestamp(blockTime) {
