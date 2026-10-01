@@ -904,26 +904,18 @@ timeframe; it directs the model to omit mere corroboration, different event
 stages, or amount differences that may be rounding or estimation. This is a
 conservative prompt-level guardrail, not a deterministic truth check.
 
-In the latest live retest of the same address, comparison displayed a
-failed/rejected screening message rather than candidates. This is not evidence
-that no conflicts were found, and it is not yet clear whether the prompt
-refinement caused it. The local dashboard log has no matching entry. The
-current UI collapses failed, rejected, and unavailable-evidence statuses into
-one message, preventing the analyst from seeing which failure occurred. The UI
-has now been updated to distinguish these statuses and display the returned
-warning code/message. Frontend tests and the production build pass; live
-diagnostic validation remains outstanding.
+In a live retest of the same address, comparison displayed a failed/rejected
+screening message rather than candidates. This is not evidence that no
+conflicts were found, and it is not established whether the prompt refinement
+caused the difference. The UI now distinguishes failure, citation rejection,
+and unavailable-evidence statuses and displays the returned warning. The user
+considers the AI-comparison feature complete and wants to move on; leave the
+failed/rejected run documented as a limitation and do not schedule more
+comparison work unless the user reopens the feature.
 
-**Recommended next step:** rerun comparison on the same address, recording
-the displayed status/warning. If the status is `failed`, use the matching
-server log to diagnose the model/API issue. Then evaluate the refined prompt
-with controlled
-corroborating, rounded-estimate, duplicate-report, different-stage, and
-genuinely conflicting source pairs. Add regression fixtures for diagnosed
-failure modes and assess precision before treating candidates as useful
-investigative leads.
-Afterward, review Phases 1–4 against their acceptance criteria and select the
-next accuracy fix based on verified gaps.
+**Recommended next step:** review Phases 1–4 against their acceptance
+criteria, identify the highest-impact accuracy gap outside AI comparison, and
+select the next bounded implementation based on verified gaps.
 
 Phases 1–4 still need explicit acceptance-status reviews against their exit
 criteria; existing functionality alone is not proof that those phases are

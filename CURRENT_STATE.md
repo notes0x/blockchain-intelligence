@@ -7,7 +7,9 @@ merged into local `main`; its comparison change is `d353be1 feat: make source
 comparison manual`. The conservative comparison criteria were committed as
 `66c550d fix: tighten source comparison criteria`; status-specific comparison
 diagnostics were committed as `590c05d fix: clarify comparison failure
-diagnostics`. No remote push was performed.
+diagnostics`. The progress update was committed as
+`bd70b1a docs: update comparison diagnostics handoff`. No remote push was
+performed.
 
 The latest product change makes cross-source AI comparison manual: run
 **PUBLIC INTELLIGENCE** to retrieve and persist mentions, then click the
@@ -52,21 +54,17 @@ comparison entry.
 The UI has now been updated to distinguish `failed`, `rejected`,
 `evidence_unavailable`, and `insufficient_evidence`, explain what each means,
 and display returned warning codes/messages. Frontend tests and the production
-build pass for this diagnostic change. The next live comparison should expose
-whether this is an API/model failure, citation validation rejection, or
-missing persisted evidence. Do not claim comparison precision improved until
-the rejection is diagnosed and controlled examples are tested.
+build pass for this diagnostic change. The user considers the AI-comparison
+feature complete and wants to move on. Do not make further comparison changes
+or require another comparison retest unless the user reopens this area. Keep
+the rejected run documented as a known limitation, not a “no conflicts” result
+or proof of improved precision.
 
 ## Next actions
-1. Rerun comparison on the same address and record the displayed
-   status/warning. Check server logs only for the matching run if the status is
-   `failed`.
-2. Evaluate the conservative prompt with controlled corroborating reports,
-   rounded figures, duplicate coverage, different event stages, and genuinely
-   incompatible claims. Add fixtures for observed failure modes; preserve the
-   analyst as the decision-maker.
-3. Review roadmap Phases 1–4 against their exit criteria, then select the next
-   accuracy-focused implementation from verified gaps.
+1. Move on from AI comparison. Review roadmap Phases 1–4 against their exit
+   criteria and identify the highest-impact accuracy gap outside comparison.
+2. Propose or begin the next bounded implementation based on that audit, with
+   tests and progress-document updates.
 
 To resume in a new chat, read `CURRENT_STATE.md`, `PRODUCT_ROADMAP.md`,
 `CANONICAL_CONTRACTS.md`, and `INVESTIGATION_OUTPUT_SPEC.md`; verify the
