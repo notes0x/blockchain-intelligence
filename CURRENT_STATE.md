@@ -1,10 +1,60 @@
-# Current State — September 30, 2026
+# Current State — October 1, 2026
+
+## Handoff summary — October 1, 2026
+
+The feature branch `agents/system-capabilities-and-results` was fast-forward
+merged into local `main`. Latest commit: `d353be1 feat: make source comparison
+manual`. The local `main` worktree is clean. No remote push was performed.
+
+The latest product change makes cross-source AI comparison manual: run
+**PUBLIC INTELLIGENCE** to retrieve and persist mentions, then click the
+prominent amber **RUN AI COMPARISON** button if you want to spend AI credits
+screening the snippets. Search-time exact-quote selection is a separate AI
+call and can still run during search if `WEB_INTELLIGENCE_LLM_ENABLED=true`.
+Comparison inputs are persisted evidence IDs; the server reloads their source
+snippets and never trusts browser-provided quote text.
+
+Validation on merged `main`: **586 Python tests passed**, **141 frontend tests
+passed**, and the Vite production build succeeded. There is one existing
+websockets deprecation warning and a non-blocking Vite large-bundle warning.
+
+Before the manual trigger was implemented, the user tested Public Intelligence
+and saw eight mentions plus many possible-contradiction candidates. Some
+appeared to be corroborating or differently rounded reports rather than real
+conflicts. This is the reason the comparison was made analyst-triggered; AI
+candidates still require human verification. The manual-comparison flow has
+passed automated tests and build on `main`, but still needs a live UI check
+after restarting the dashboard from the main project folder.
+
+## Next actions
+1. Restart the dashboard from `/home/digitalhub/work/notebooks/py_analysis`
+   and hard-refresh the browser. Confirm Public Intelligence still works and
+   comparison does not run until **RUN AI COMPARISON** is clicked.
+2. Click the comparison button once on a result with at least two persisted
+   mentions; check candidates and citations, and record analyst dispositions.
+   Do not treat AI candidates as verified conflicts.
+3. If comparison precision remains poor, improve the candidate criteria and
+   add regression fixtures for corroborating reports, rounded figures,
+   duplicate coverage, and genuinely incompatible claims.
+4. Review roadmap Phases 1–4 against their exit criteria, then select the next
+   accuracy-focused implementation from verified gaps.
+
+To resume in a new chat, read `CURRENT_STATE.md`, `PRODUCT_ROADMAP.md`,
+`CANONICAL_CONTRACTS.md`, and `INVESTIGATION_OUTPUT_SPEC.md`; verify the
+current branch and worktree before editing. Continue on local `main` unless a
+new feature branch is explicitly requested.
+
+**Progress-maintenance instruction:** update this handoff section and the
+relevant roadmap status after each implementation turn/result—include commit
+or merge state, tests/builds actually run, current validation gaps, and the
+next concrete action. Never describe a change as merged or pushed unless
+verified.
 
 ## Just completed
 - Watchlist system (watchlist.py singleton, watchlist.json, signal_engine
   floor score 75, chain_monitor hot-reload every 30 blocks, Flask CRUD API,
   WatchButton.jsx in SignalsTab, Watch + Label in TraceGraph context menu)
-- 581 Python tests and 140 frontend tests passing; Vite production build succeeds
+- 586 Python tests and 141 frontend tests passing; Vite production build succeeds
 - Graph enhancements: right-click menu, edge labels, category filters,
   node tooltips, risk indicators — all already built before this session
 
@@ -12,8 +62,9 @@
 The scope audit and live PostgreSQL reconciliation are complete. Canonical
 contracts are documented in `CANONICAL_CONTRACTS.md`, implemented additively
 in `core/contracts.py`, and now exposed by investigation summaries and
-multi-hop trace results without removing legacy dashboard fields. The next
-priority is making the new contradiction-review workflow durable. Migrations
+multi-hop trace results without removing legacy dashboard fields. The
+contradiction-review workflow is durable, including append-only analyst
+decisions. Migrations
 `db/migrations/001_canonical_evidence.sql`,
 `db/migrations/002_evidence_reviews.sql`,
 `db/migrations/003_web_evidence_case_artifacts.sql`, and
@@ -82,10 +133,10 @@ Analyst decisions are stored append-only in
 reference the investigation result and active case. The latest decision is
 restored on subsequent searches.
 
-The next step is to validate the manually triggered comparison and durable
-review loop in the dashboard with controlled persisted sources, then review
-Phases 1–4 against their acceptance criteria before selecting another accuracy
-implementation.
+The immediate next step is live validation of the manual comparison control
+on local `main`, followed by precision improvements if controlled examples
+show excessive false-positive candidates. Then review Phases 1–4 against
+their acceptance criteria before selecting another accuracy implementation.
 Tavily's POST REST adapter is the default, with keyless Search mode when
 `WEB_SEARCH_API_KEY` is unset; its live response shape was smoke-tested
 separately.
@@ -93,6 +144,6 @@ separately.
 Historical “remaining” items from earlier sessions are not authoritative
 without verification against the current code and product roadmap.
 
-## Test count: 581 Python + 140 frontend
+## Test count: 586 Python + 141 frontend
 ## Build: `cd dashboard/frontend && npm run build` (NOT react-scripts)
 ## DB: UNIQUE(tx_hash) on signal_events

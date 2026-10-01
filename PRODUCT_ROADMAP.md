@@ -892,10 +892,19 @@ may be associated with an investigation result and active case. The latest
 decision is restored on subsequent searches. Migration
 `db/migrations/004_web_contradiction_reviews.sql` is applied locally.
 
-**Recommended next step:** validate the complete opt-in contradiction and
-review loop in the dashboard with a controlled investigation and persisted
-sources. Then review Phases 1–4 against their acceptance criteria and select
-the next accuracy fix based on concrete gaps and regression fixtures.
+**Current implementation status (October 1, 2026):** source comparison is
+manual and available through **RUN AI COMPARISON** after Public Intelligence
+results load. The change is merged into local `main` as `d353be1`; automated
+backend/frontend tests and the production build pass. A live UI validation of
+the manual trigger remains outstanding.
+
+**Recommended next step:** verify in the live dashboard that searching does
+not invoke contradiction screening and that clicking **RUN AI COMPARISON**
+does. Then test controlled corroborating, rounded-estimate, duplicate-report,
+and genuinely conflicting source pairs. Improve comparison precision from
+those fixtures before treating candidates as useful investigative leads.
+Afterward, review Phases 1–4 against their acceptance criteria and select the
+next accuracy fix based on verified gaps.
 
 Phases 1–4 still need explicit acceptance-status reviews against their exit
 criteria; existing functionality alone is not proof that those phases are
