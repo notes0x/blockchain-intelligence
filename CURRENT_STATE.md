@@ -5,10 +5,9 @@
 The feature branch `agents/system-capabilities-and-results` was fast-forward
 merged into local `main`; its comparison change is `d353be1 feat: make source
 comparison manual`. The conservative comparison criteria were committed as
-`66c550d fix: tighten source comparison criteria`. No remote push was
-performed. The current comparison-status UI diagnostics and handoff updates
-are implemented and verified by frontend tests/build, and are being committed
-separately.
+`66c550d fix: tighten source comparison criteria`; status-specific comparison
+diagnostics were committed as `590c05d fix: clarify comparison failure
+diagnostics`. No remote push was performed.
 
 The latest product change makes cross-source AI comparison manual: run
 **PUBLIC INTELLIGENCE** to retrieve and persist mentions, then click the
@@ -59,9 +58,9 @@ missing persisted evidence. Do not claim comparison precision improved until
 the rejection is diagnosed and controlled examples are tested.
 
 ## Next actions
-1. After the comparison-status UI diagnostics are committed, rerun comparison
-   on the same address and record the displayed status/warning. Check server
-   logs only for the matching run if the status is `failed`.
+1. Rerun comparison on the same address and record the displayed
+   status/warning. Check server logs only for the matching run if the status is
+   `failed`.
 2. Evaluate the conservative prompt with controlled corroborating reports,
    rounded figures, duplicate coverage, different event stages, and genuinely
    incompatible claims. Add fixtures for observed failure modes; preserve the
