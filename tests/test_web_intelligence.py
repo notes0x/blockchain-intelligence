@@ -492,7 +492,7 @@ def test_contradiction_screen_rejects_unstructured_model_text_without_failing_se
     assert result["warnings"][0]["code"] == "WEB_CONTRADICTION_VALIDATION_FAILED"
 
 
-def test_build_result_restores_latest_persisted_contradiction_review():
+def test_manual_comparison_restores_latest_persisted_contradiction_review():
     client = MagicMock()
     contradiction_response = MagicMock()
     contradiction_response.content = [_tool_use("report_contradiction_candidates", {
@@ -503,13 +503,24 @@ def test_build_result_restores_latest_persisted_contradiction_review():
             "quote_b": "No funds were recovered.",
         }],
     })]
-    synthesis_response = MagicMock()
-    synthesis_response.content = [_tool_use(
-        "select_exact_source_excerpts", {"excerpts": []}
-    )]
-    client.messages.create.side_effect = [contradiction_response, synthesis_response]
+    client.messages.create.return_value = contradiction_response
     evidence = MagicMock()
-    evidence.list_latest_web_mention_reviews.return_value = []
+    evidence.list_web_mentions.return_value = [
+        {
+            "evidence_id": "00000000-0000-0000-0000-000000000001",
+            "title": "Source A",
+            "url": "https://one.example/report",
+            "snippet": "Funds were recovered. Officials said so.",
+            "source_domain": "one.example",
+        },
+        {
+            "evidence_id": "00000000-0000-0000-0000-000000000002",
+            "title": "Source B",
+            "url": "https://two.example/report",
+            "snippet": "No funds were recovered. Filing says so.",
+            "source_domain": "two.example",
+        },
+    ]
     evidence.list_latest_web_contradiction_reviews.return_value = [{
         "id": "review-1",
         "evidence_a": "00000000-0000-0000-0000-000000000001",
@@ -525,24 +536,11 @@ def test_build_result_restores_latest_persisted_contradiction_review():
         llm_client=client,
     )
 
-    result = service._build_result(
-        mentions=[
-            {
-                "evidence_id": "00000000-0000-0000-0000-000000000001",
-                "title": "Source A",
-                "url": "https://one.example/report",
-                "snippet": "Funds were recovered. Officials said so.",
-                "source_domain": "one.example",
-            },
-            {
-                "evidence_id": "00000000-0000-0000-0000-000000000002",
-                "title": "Source B",
-                "url": "https://two.example/report",
-                "snippet": "No funds were recovered. Filing says so.",
-                "source_domain": "two.example",
-            },
+    result = service.compare_persisted_mentions(
+        evidence_ids=[
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000002",
         ],
-        cache_status="fresh",
         chain="ethereum",
         address="0xabc",
     )
@@ -552,8 +550,54 @@ def test_build_result_restores_latest_persisted_contradiction_review():
         "00000000-0000-0000-0000-000000000001",
         "00000000-0000-0000-0000-000000000002",
     )]
-    assert result["contradictions"][0]["analyst_review"]["disposition"] == "not_a_contradiction"
-    assert result["contradictions"][0]["analyst_review"]["case_id"] == 12
+    assert result["candidates"][0]["analyst_review"]["disposition"] == "not_a_contradiction"
+    assert result["candidates"][0]["analyst_review"]["case_id"] == 12
+
+
+def test_build_result_does_not_run_contradiction_screen_automatically():
+    service = WebIntelligenceService(
+        endpoint="",
+        llm_enabled=True,
+        llm_client=MagicMock(),
+    )
+    service._detect_contradictions = MagicMock()
+    service._synthesize_excerpts = lambda mentions: {
+        "status": "disabled",
+        "excerpts": [],
+        "warnings": [],
+    }
+
+    result = service._build_result(
+        mentions=[{
+            "evidence_id": "00000000-0000-0000-0000-000000000001",
+            "title": "Source A",
+            "url": "https://one.example/report",
+            "snippet": "Source A text.",
+        }],
+        cache_status="fresh",
+    )
+
+    service._detect_contradictions.assert_not_called()
+    assert result["contradiction_analysis"]["status"] == "not_run"
+
+
+def test_manual_comparison_rejects_unavailable_persisted_sources():
+    evidence = MagicMock()
+    evidence.list_web_mentions.return_value = []
+    service = WebIntelligenceService(
+        endpoint="",
+        evidence_store=evidence,
+        llm_enabled=True,
+        llm_client=MagicMock(),
+    )
+
+    result = service.compare_persisted_mentions(
+        evidence_ids=["00000000-0000-0000-0000-000000000001"],
+        chain="ethereum",
+        address="0xabc",
+    )
+
+    assert result["status"] == "evidence_unavailable"
 
 
 def test_search_rejects_unsafe_source_url_schemes():

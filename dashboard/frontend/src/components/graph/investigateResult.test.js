@@ -7,6 +7,7 @@ import { test, describe, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
   addWebEvidenceToCase,
+  compareWebIntelligence,
   fetchInvestigationSummary,
   getResultMetadata,
   reviewWebContradiction,
@@ -253,6 +254,28 @@ describe("runWebIntelligence", () => {
       disposition: "not_a_contradiction",
       result_id: "investigation:ethereum:0xabc",
       case_id: 12,
+    });
+  });
+
+  test("compareWebIntelligence only posts selected persisted evidence IDs", async () => {
+    let posted;
+    global.fetch = async (url, options) => {
+      posted = { url, body: JSON.parse(options.body) };
+      return { ok: true, json: async () => ({ status: "none_found" }) };
+    };
+
+    const result = await compareWebIntelligence({
+      evidenceIds: ["ev-a", "ev-b"],
+      address: "0xabc",
+      chain: "ethereum",
+    });
+
+    assert.equal(result.status, "none_found");
+    assert.equal(posted.url, "/api/investigate/web-intelligence/compare");
+    assert.deepEqual(posted.body, {
+      evidence_ids: ["ev-a", "ev-b"],
+      address: "0xabc",
+      chain: "ethereum",
     });
   });
 });

@@ -100,6 +100,30 @@ def test_list_for_result_returns_plain_dicts():
     ) == [{"id": "ev-1"}]
 
 
+def test_list_web_mentions_limits_records_to_requested_subject():
+    database = MagicMock()
+    database.fetch_all.return_value = [{
+        "id": "ev-1",
+        "payload": {"title": "Report", "snippet": "Address mentioned"},
+    }]
+
+    mentions = EvidenceStore(database).list_web_mentions(
+        evidence_ids=["EV-1"],
+        chain="Ethereum",
+        address="0xABC",
+    )
+
+    assert mentions == [{
+        "evidence_id": "ev-1",
+        "title": "Report",
+        "snippet": "Address mentioned",
+    }]
+    sql, params = database.fetch_all.call_args.args
+    assert "id = ANY(%s::uuid[])" in sql
+    assert "evidence_type = 'web_mention'" in sql
+    assert params == (["ev-1"], "ethereum", "0xabc")
+
+
 def test_is_available_checks_both_evidence_tables():
     database = MagicMock()
     database.fetch_one.return_value = {"available": True}

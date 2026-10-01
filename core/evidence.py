@@ -281,6 +281,37 @@ class EvidenceStore:
             )
         ]
 
+    def list_web_mentions(
+        self,
+        *,
+        evidence_ids: list[str],
+        chain: str,
+        address: str,
+    ) -> list[dict]:
+        """Return requested persisted public mentions for the investigated address."""
+        if not evidence_ids:
+            return []
+        rows = self.db.fetch_all(
+            """
+            SELECT id, payload
+            FROM evidence_records
+            WHERE id = ANY(%s::uuid[])
+              AND evidence_type = 'web_mention'
+              AND source = 'web_search'
+              AND chain = %s
+              AND address = %s
+            """,
+            (
+                [evidence_id.strip().lower() for evidence_id in evidence_ids],
+                chain.strip().lower(),
+                address.strip().lower(),
+            ),
+        )
+        return [
+            {**(row.get("payload") or {}), "evidence_id": str(row["id"])}
+            for row in rows
+        ]
+
     def record_web_mention_review(
         self,
         *,

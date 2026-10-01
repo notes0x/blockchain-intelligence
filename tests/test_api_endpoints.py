@@ -619,6 +619,49 @@ class TestErrorsAreJsonNotHtml:
         assert resp.status_code == 400
         assert "related_addresses" in resp.get_json()["error"]
 
+    def test_web_intelligence_comparison_requires_valid_evidence_ids(self, client):
+        resp = client.post(
+            "/api/investigate/web-intelligence/compare",
+            json={
+                "address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911",
+                "evidence_ids": ["not-a-uuid", "also-not-a-uuid"],
+            },
+        )
+        assert resp.status_code == 400
+        assert resp.get_json()["error"] == "evidence_ids must contain valid UUIDs"
+
+    def test_web_intelligence_comparison_is_explicit_and_passes_persisted_ids(
+        self, client, monkeypatch
+    ):
+        class FakeService:
+            def compare_persisted_mentions(self, **kwargs):
+                assert kwargs == {
+                    "evidence_ids": [
+                        "00000000-0000-0000-0000-000000000001",
+                        "00000000-0000-0000-0000-000000000002",
+                    ],
+                    "chain": "ethereum",
+                    "address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911",
+                }
+                return {"status": "none_found", "candidates": [], "warnings": []}
+
+        monkeypatch.setattr(
+            "core.web_intelligence.WebIntelligenceService",
+            FakeService,
+        )
+        resp = client.post(
+            "/api/investigate/web-intelligence/compare",
+            json={
+                "address": "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911",
+                "evidence_ids": [
+                    "00000000-0000-0000-0000-000000000001",
+                    "00000000-0000-0000-0000-000000000002",
+                ],
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.get_json()["status"] == "none_found"
+
     def test_trace_result_includes_canonical_metadata(self, client, monkeypatch, tmp_path):
         job_id = "trace-contract-1"
         address = "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911"

@@ -1489,6 +1489,40 @@ def api_investigate_web_intelligence():
         }), 200
 
 
+@app.post("/api/investigate/web-intelligence/compare")
+def api_compare_web_intelligence():
+    """Manually compare selected, persisted public mentions using the LLM."""
+    data = request.get_json(silent=True) or {}
+    address = str(data.get("address") or "").strip()
+    chain = str(data.get("chain") or "ethereum").strip().lower()
+    evidence_ids = data.get("evidence_ids")
+    if not is_valid_eth_address(address):
+        return jsonify({"error": "invalid address format"}), 400
+    if not chain:
+        return jsonify({"error": "chain is required"}), 400
+    if not isinstance(evidence_ids, list) or not 2 <= len(evidence_ids) <= 20:
+        return jsonify({"error": "evidence_ids must contain between 2 and 20 IDs"}), 400
+    try:
+        normalized_ids = [str(uuid.UUID(value)) for value in evidence_ids]
+    except (ValueError, TypeError, AttributeError):
+        return jsonify({"error": "evidence_ids must contain valid UUIDs"}), 400
+    if len(set(normalized_ids)) != len(normalized_ids):
+        return jsonify({"error": "evidence_ids must be distinct"}), 400
+    try:
+        from core.web_intelligence import WebIntelligenceService
+        analysis = WebIntelligenceService().compare_persisted_mentions(
+            evidence_ids=normalized_ids,
+            chain=chain,
+            address=address,
+        )
+        if analysis["status"] == "evidence_unavailable":
+            return jsonify(analysis), 404
+        return jsonify(analysis)
+    except Exception as exc:
+        app.logger.warning("[investigate/web-intelligence/compare] failed: %s", exc)
+        return jsonify({"error": "source comparison could not be completed"}), 503
+
+
 @app.post("/api/investigate/web-intelligence/review")
 def api_review_web_mention():
     """Append a relevance disposition for a persisted web mention."""

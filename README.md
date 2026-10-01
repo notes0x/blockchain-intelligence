@@ -138,16 +138,17 @@ enables authenticated quota. Set `WEB_SEARCH_ENDPOINT` to an empty value to
 disable the provider. Web search is manually triggered from an investigation
 and sends the wallet address as the query. Model-assisted extractive quotation
 is disabled by default; setting
-`WEB_INTELLIGENCE_LLM_ENABLED=true` uses the configured Anthropic key and only
-accepts exact quotations linked to persisted evidence IDs. The same opt-in
-also screens persisted snippets for possible cross-source contradictions,
-requiring exact quotes from two cited sources and analyst review. It does not
-decide which source is correct or change identity labels; a search with enough
-persisted sources may make two model calls. Analyst decisions on flagged pairs
-are stored append-only with optional investigation and active-case references,
-and reappear on later searches. Both AI features require Anthropic structured
-tool outputs; malformed or uncited output is rejected rather than interpreted
-as a no-conflict result.
+`WEB_INTELLIGENCE_LLM_ENABLED=true` enables optional Anthropic assistance.
+Public Intelligence search may select exact quotations linked to persisted
+evidence IDs. Cross-source comparison is a separate, explicit **RUN AI
+COMPARISON** action after results load; it sends selected persisted snippets
+to the model only when clicked. Comparison candidates require exact quotes
+from two cited sources and analyst review. The model does not decide which
+source is correct or change identity labels. Analyst decisions on flagged
+pairs are stored append-only with optional investigation and active-case
+references, and reappear on later comparisons. Both AI features require
+Anthropic structured tool outputs; malformed or uncited output is rejected
+rather than interpreted as a no-conflict result.
 
 ---
 

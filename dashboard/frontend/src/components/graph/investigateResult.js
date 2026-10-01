@@ -69,6 +69,27 @@ export async function runWebIntelligence({
   return payload;
 }
 
+export async function compareWebIntelligence({
+  evidenceIds = [],
+  address,
+  chain = "ethereum",
+} = {}) {
+  const response = await fetch("/api/investigate/web-intelligence/compare", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      evidence_ids: evidenceIds,
+      address,
+      chain,
+    }),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(payload?.error || "Source comparison could not be completed");
+  }
+  return payload;
+}
+
 export async function addWebEvidenceToCase({ caseId, address, chain = "ethereum", mention } = {}) {
   const response = await fetch(`/api/cases/${caseId}/artifacts`, {
     method: "POST",

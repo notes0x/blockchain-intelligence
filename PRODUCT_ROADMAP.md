@@ -873,14 +873,16 @@ and adversarial regression tests verify that prompt-injection text cannot
 induce fabricated quotations or override persisted citations and `reported`
 claim status. Optional model assistance remains disabled by default.
 
-When `WEB_INTELLIGENCE_LLM_ENABLED=true`, the service also screens persisted
-snippets for possible cross-source contradictions. It accepts only exact
-quotes tied to two distinct evidence IDs and displays both source citations
-for analyst review. A candidate is not a verified contradiction; the model
-does not decide which source is correct or change entity labels. The setting
-enables both excerpt selection and contradiction screening.
-Both model tasks use required structured tool outputs; non-conforming output is
-rejected instead of being parsed as free-form JSON or treated as no conflict.
+When `WEB_INTELLIGENCE_LLM_ENABLED=true`, an analyst can explicitly trigger a
+separate comparison of persisted snippets with **RUN AI COMPARISON**; public
+mention search does not automatically invoke contradiction screening. The
+comparison accepts only exact quotes tied to two distinct evidence IDs and
+displays both source citations for analyst review. A candidate is not a
+verified contradiction; the model does not decide which source is correct or
+change entity labels. Search-time exact excerpt selection remains a separate
+model call. Both model tasks use required structured tool outputs;
+non-conforming output is rejected instead of being parsed as free-form JSON
+or treated as no conflict.
 
 Analyst decisions on candidate pairs are now append-only in
 `evidence_contradiction_reviews`, with the dispositions

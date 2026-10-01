@@ -237,6 +237,67 @@ class WebIntelligenceService:
             },
         )
 
+    def compare_persisted_mentions(
+        self,
+        *,
+        evidence_ids: list[str],
+        chain: str,
+        address: str,
+    ) -> dict:
+        """Manually screen persisted public mentions for possible conflicts."""
+        if not self.llm_enabled:
+            return {"status": "disabled", "candidates": [], "warnings": []}
+        mentions = self.evidence_store.list_web_mentions(
+            evidence_ids=evidence_ids,
+            chain=chain,
+            address=address,
+        )
+        if len(mentions) != len(set(evidence_ids)):
+            return {
+                "status": "evidence_unavailable",
+                "candidates": [],
+                "warnings": [{
+                    "code": "WEB_EVIDENCE_NOT_FOUND",
+                    "message": "One or more selected public sources are unavailable for comparison",
+                }],
+            }
+        analysis = self._detect_contradictions(mentions)
+        candidate_pairs = [
+            (
+                candidate["evidence_a"]["evidence_id"],
+                candidate["evidence_b"]["evidence_id"],
+            )
+            for candidate in analysis["candidates"]
+        ]
+        if candidate_pairs:
+            try:
+                reviews = self.evidence_store.list_latest_web_contradiction_reviews(
+                    evidence_pairs=candidate_pairs,
+                    chain=chain,
+                    address=address,
+                )
+                review_by_pair = {
+                    tuple(sorted((
+                        str(review["evidence_a"]).lower(),
+                        str(review["evidence_b"]).lower(),
+                    ))): review
+                    for review in reviews
+                }
+                for candidate in analysis["candidates"]:
+                    pair = tuple(sorted((
+                        candidate["evidence_a"]["evidence_id"].lower(),
+                        candidate["evidence_b"]["evidence_id"].lower(),
+                    )))
+                    if pair in review_by_pair:
+                        candidate["analyst_review"] = review_by_pair[pair]
+            except Exception as exc:
+                logger.warning("Contradiction review lookup failed: %s", exc)
+                analysis["warnings"].append({
+                    "code": "WEB_CONTRADICTION_REVIEW_LOOKUP_FAILED",
+                    "message": "Saved analyst decisions for source conflicts could not be loaded",
+                })
+        return analysis
+
     def _build_result(
         self,
         *,
@@ -274,41 +335,11 @@ class WebIntelligenceService:
                 "code": "WEB_EVIDENCE_PERSISTENCE_INCOMPLETE",
                 "message": "Some search results could not be persisted as evidence",
             })
-        contradiction_analysis = self._detect_contradictions(mentions)
-        candidate_pairs = [
-            (
-                candidate["evidence_a"]["evidence_id"],
-                candidate["evidence_b"]["evidence_id"],
-            )
-            for candidate in contradiction_analysis["candidates"]
-        ]
-        if candidate_pairs and chain and address:
-            try:
-                reviews = self.evidence_store.list_latest_web_contradiction_reviews(
-                    evidence_pairs=candidate_pairs,
-                    chain=chain,
-                    address=address,
-                )
-                review_by_pair = {
-                    tuple(sorted((
-                        str(review["evidence_a"]).lower(),
-                        str(review["evidence_b"]).lower(),
-                    ))): review
-                    for review in reviews
-                }
-                for candidate in contradiction_analysis["candidates"]:
-                    pair = tuple(sorted((
-                        candidate["evidence_a"]["evidence_id"].lower(),
-                        candidate["evidence_b"]["evidence_id"].lower(),
-                    )))
-                    if pair in review_by_pair:
-                        candidate["analyst_review"] = review_by_pair[pair]
-            except Exception as exc:
-                logger.warning("Contradiction review lookup failed: %s", exc)
-                warnings.append({
-                    "code": "WEB_CONTRADICTION_REVIEW_LOOKUP_FAILED",
-                    "message": "Saved analyst decisions for source conflicts could not be loaded",
-                })
+        contradiction_analysis = {
+            "status": "not_run",
+            "candidates": [],
+            "warnings": [],
+        }
         return {
             "status": "available" if mentions else "empty",
             "provider": "web_search",

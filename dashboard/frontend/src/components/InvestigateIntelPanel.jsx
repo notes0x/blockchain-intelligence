@@ -4,6 +4,7 @@ import { useActiveCase } from "../ActiveCaseContext.jsx";
 import { normalizeSummaryIntel } from "./graph/nodeIntelNormalize.js";
 import {
   addWebEvidenceToCase,
+  compareWebIntelligence,
   fetchInvestigationSummary,
   getResultMetadata,
   reviewWebContradiction,
@@ -47,6 +48,7 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
   const [tried, setTried]     = useState(false);
   const [webState, setWebState] = useState(null);
   const [webLoading, setWebLoading] = useState(false);
+  const [comparisonLoading, setComparisonLoading] = useState(false);
   const [visibleMentionCount, setVisibleMentionCount] = useState(INITIAL_WEB_MENTION_COUNT);
   const [webReviews, setWebReviews] = useState({});
   const [contradictionReviews, setContradictionReviews] = useState({});
@@ -60,6 +62,7 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
     setSummary(null);
     setTried(false);
     setWebState(null);
+    setComparisonLoading(false);
     setVisibleMentionCount(INITIAL_WEB_MENTION_COUNT);
     setWebReviews({});
     setContradictionReviews({});
@@ -124,6 +127,7 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
     .slice(0, 50);
   async function handleWebResearch() {
     setWebLoading(true);
+    setComparisonLoading(false);
     setVisibleMentionCount(INITIAL_WEB_MENTION_COUNT);
     try {
       const result = await runWebIntelligence({
@@ -133,6 +137,7 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
         relatedAddresses,
       });
       setWebState(result);
+      setComparisonLoading(false);
       setWebReviews(Object.fromEntries(
         (result.mentions || [])
           .filter((mention) => mention.evidence_id && mention.analyst_review?.disposition)
@@ -157,6 +162,43 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
       setWebLoading(false);
     }
   }
+  async function handleCompareSources() {
+    setComparisonLoading(true);
+    setContradictionReviewError(null);
+    try {
+      const analysis = await compareWebIntelligence({
+        evidenceIds: (webState?.mentions || [])
+          .map((mention) => mention.evidence_id)
+          .filter(Boolean),
+        address: addr,
+        chain,
+      });
+      setWebState((current) => current ? {
+        ...current,
+        contradictions: analysis.candidates || [],
+        contradiction_analysis: analysis,
+      } : current);
+      setContradictionReviews(Object.fromEntries(
+        (analysis.candidates || [])
+          .filter((candidate) => candidate.analyst_review?.disposition)
+          .map((candidate) => [
+            getContradictionPairKey(candidate),
+            candidate.analyst_review,
+          ]),
+      ));
+    } catch (error) {
+      setWebState((current) => current ? {
+        ...current,
+        contradiction_analysis: {
+          status: "failed",
+          candidates: [],
+          warnings: [{ message: error.message }],
+        },
+      } : current);
+    } finally {
+      setComparisonLoading(false);
+    }
+  }
   async function handleMentionReview(evidenceId, disposition) {
     setReviewError(null);
     try {
@@ -170,37 +212,37 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
     } catch (error) {
       setReviewError(error.message);
     }
-    async function handleContradictionReview(candidate, disposition) {
-      const pairKey = getContradictionPairKey(candidate);
-      setContradictionReviewError(null);
+  }
+  async function handleContradictionReview(candidate, disposition) {
+    const pairKey = getContradictionPairKey(candidate);
+    setContradictionReviewError(null);
+    setContradictionReviews((current) => ({
+      ...current,
+      [pairKey]: { ...(current[pairKey] || {}), status: "saving" },
+    }));
+    try {
+      const review = await reviewWebContradiction({
+        evidenceAId: candidate.evidence_a.evidence_id,
+        evidenceBId: candidate.evidence_b.evidence_id,
+        address: addr,
+        chain,
+        disposition,
+        resultId: metadata?.resultId || undefined,
+        caseId: activeCaseId || undefined,
+      });
       setContradictionReviews((current) => ({
         ...current,
-        [pairKey]: { ...(current[pairKey] || {}), status: "saving" },
+        [pairKey]: review,
       }));
-      try {
-        const review = await reviewWebContradiction({
-          evidenceAId: candidate.evidence_a.evidence_id,
-          evidenceBId: candidate.evidence_b.evidence_id,
-          address: addr,
-          chain,
-          disposition,
-          resultId: metadata?.resultId || undefined,
-          caseId: activeCaseId || undefined,
-        });
-        setContradictionReviews((current) => ({
-          ...current,
-          [pairKey]: review,
-        }));
-      } catch (error) {
-        setContradictionReviewError(error.message);
-        setContradictionReviews((current) => ({
-          ...current,
-          [pairKey]: {
-            ...(current[pairKey] || {}),
-            status: "error",
-          },
-        }));
-      }
+    } catch (error) {
+      setContradictionReviewError(error.message);
+      setContradictionReviews((current) => ({
+        ...current,
+        [pairKey]: {
+          ...(current[pairKey] || {}),
+          status: "error",
+        },
+      }));
     }
   }
   async function handleAddToCase(mention) {
@@ -341,6 +383,9 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
           marginBottom: 6,
         }}>
           Recognized publisher tiers are prioritized ahead of unclassified sources. Source type is not proof of truthfulness; relevance is a text-match heuristic, not claim verification.
+          <div style={{ marginTop: 3 }}>
+            If AI is enabled, search also runs exact-quote selection; source comparison is separate and manual.
+          </div>
         </div>
       )}
       {webState?.warnings?.length > 0 && (
@@ -448,11 +493,9 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
           </div>
         </div>
       )}
-      {webState?.contradiction_analysis?.status
-        && webState.contradiction_analysis.status !== "disabled"
-        && webState.contradiction_analysis.status !== "insufficient_evidence" && (
+      {webState?.mentions?.length > 0 && (
         <section
-          aria-label="AI-screened potential source contradictions"
+          aria-label="Cross-source AI comparison controls and analyst review"
           style={{
             marginBottom: 8,
             border: "1px solid var(--border-normal)",
@@ -465,7 +508,32 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
           <div style={{ fontWeight: 700, marginBottom: 5 }}>
             CROSS-SOURCE SCREEN · CANDIDATES ONLY · ANALYST REVIEW REQUIRED
           </div>
-          {webState.contradiction_analysis.status === "candidates_found" && (
+          <div style={{ marginBottom: 7 }}>
+            Run this comparison only when you choose; it sends the current persisted source snippets
+            to the configured AI model and may use AI credits.
+          </div>
+          <button
+            type="button"
+            className="intel-compare-button"
+            onClick={handleCompareSources}
+            disabled={comparisonLoading
+              || webState.mentions.filter((mention) => mention.evidence_id).length < 2
+              || ["disabled", "not_configured"].includes(webState.llm_synthesis?.status)}
+          >
+            {comparisonLoading ? "COMPARING SOURCES..." : "RUN AI COMPARISON"}
+          </button>
+          {webState.mentions.filter((mention) => mention.evidence_id).length < 2 && (
+            <div style={{ marginBottom: 8 }}>
+              At least two persisted source mentions are required for comparison.
+            </div>
+          )}
+          {webState.contradiction_analysis?.status === "not_run" && (
+            <div>Not run. Select RUN AI COMPARISON to spend AI credits and screen these sources.</div>
+          )}
+          {webState.contradiction_analysis?.status === "disabled" && (
+            <div>AI comparison is disabled. Enable WEB_INTELLIGENCE_LLM_ENABLED and configure an Anthropic API key.</div>
+          )}
+          {webState.contradiction_analysis?.status === "candidates_found" && (
             <>
               <div style={{ marginBottom: 7 }}>
                 AI flagged possible conflicts for review. This does not establish which source is
@@ -481,19 +549,19 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
               ))}
             </>
           )}
-          {webState.contradiction_analysis.status === "none_found" && (
+          {webState.contradiction_analysis?.status === "none_found" && (
             <div>
               No potential contradiction was flagged. This does not mean the sources agree or that
               their claims are verified.
             </div>
           )}
-          {webState.contradiction_analysis.status === "not_configured" && (
+          {webState.contradiction_analysis?.status === "not_configured" && (
             <div>
               AI screening is not configured. It requires WEB_INTELLIGENCE_LLM_ENABLED=true and an
               Anthropic API key.
             </div>
           )}
-          {["failed", "rejected"].includes(webState.contradiction_analysis.status) && (
+          {["failed", "rejected", "evidence_unavailable"].includes(webState.contradiction_analysis?.status) && (
             <div>
               AI screening could not produce validated, source-cited candidate conflicts. The
               evidence itself remains available for manual review.

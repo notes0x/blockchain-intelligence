@@ -64,12 +64,14 @@ Adversarial tests verify that prompt-injection text cannot induce fabricated
 quotes or override source citations and `reported` claim status.
 
 The opt-in AI screen flags *possible* cross-source contradictions from
-persisted snippets. It requires exact quotes tied to two distinct evidence
-IDs, displays both source citations for analyst review, and cannot resolve the
-conflict or alter entity labels. It uses the existing
-`WEB_INTELLIGENCE_LLM_ENABLED=true` setting, which enables both excerpt
-selection and contradiction screening. This adds a second model call when
-enough persisted source snippets are available. Both model tasks now require
+persisted snippets. It now runs only after the analyst explicitly clicks
+**RUN AI COMPARISON**; public mention search does not trigger that comparison.
+The endpoint accepts persisted evidence IDs and reloads the source snippets
+server-side. It requires exact quotes tied to two distinct evidence IDs,
+displays both citations for analyst review, and cannot resolve the conflict or
+alter entity labels. `WEB_INTELLIGENCE_LLM_ENABLED=true` enables the model
+features, while comparison remains a separate user action. Search-time exact
+excerpt selection is still a separate model call. Both model tasks require
 Anthropic structured tool output; malformed responses are rejected, not
 treated as evidence that no conflict exists.
 
@@ -80,9 +82,10 @@ Analyst decisions are stored append-only in
 reference the investigation result and active case. The latest decision is
 restored on subsequent searches.
 
-The next step is to validate the opt-in screen and durable review loop in the
-dashboard with controlled persisted sources, then review Phases 1–4 against
-their acceptance criteria before selecting another accuracy implementation.
+The next step is to validate the manually triggered comparison and durable
+review loop in the dashboard with controlled persisted sources, then review
+Phases 1–4 against their acceptance criteria before selecting another accuracy
+implementation.
 Tavily's POST REST adapter is the default, with keyless Search mode when
 `WEB_SEARCH_API_KEY` is unset; its live response shape was smoke-tested
 separately.
