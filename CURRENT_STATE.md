@@ -22,21 +22,17 @@ Before the manual trigger was implemented, the user tested Public Intelligence
 and saw eight mentions plus many possible-contradiction candidates. Some
 appeared to be corroborating or differently rounded reports rather than real
 conflicts. This is the reason the comparison was made analyst-triggered; AI
-candidates still require human verification. The manual-comparison flow has
-passed automated tests and build on `main`, but still needs a live UI check
-after restarting the dashboard from the main project folder.
+candidates still require human verification. The user has confirmed the live
+flow works on `main`: Public Intelligence results load, comparison is not
+automatic, and the user-triggered comparison works. This closes the
+outstanding live-validation item for this feature.
 
 ## Next actions
-1. Restart the dashboard from `/home/digitalhub/work/notebooks/py_analysis`
-   and hard-refresh the browser. Confirm Public Intelligence still works and
-   comparison does not run until **RUN AI COMPARISON** is clicked.
-2. Click the comparison button once on a result with at least two persisted
-   mentions; check candidates and citations, and record analyst dispositions.
-   Do not treat AI candidates as verified conflicts.
-3. If comparison precision remains poor, improve the candidate criteria and
-   add regression fixtures for corroborating reports, rounded figures,
-   duplicate coverage, and genuinely incompatible claims.
-4. Review roadmap Phases 1–4 against their exit criteria, then select the next
+1. Improve comparison precision using regression fixtures for corroborating
+   reports, rounded figures, duplicate coverage, and genuinely incompatible
+   claims. Keep the analyst as the decision-maker; candidates are not verified
+   conflicts.
+2. Review roadmap Phases 1–4 against their exit criteria, then select the next
    accuracy-focused implementation from verified gaps.
 
 To resume in a new chat, read `CURRENT_STATE.md`, `PRODUCT_ROADMAP.md`,
@@ -55,6 +51,8 @@ verified.
   floor score 75, chain_monitor hot-reload every 30 blocks, Flask CRUD API,
   WatchButton.jsx in SignalsTab, Watch + Label in TraceGraph context menu)
 - 586 Python tests and 141 frontend tests passing; Vite production build succeeds
+- Manual Public Intelligence and comparison workflow confirmed working live by
+  the user after merge to `main`
 - Graph enhancements: right-click menu, edge labels, category filters,
   node tooltips, risk indicators — all already built before this session
 
@@ -133,10 +131,10 @@ Analyst decisions are stored append-only in
 reference the investigation result and active case. The latest decision is
 restored on subsequent searches.
 
-The immediate next step is live validation of the manual comparison control
-on local `main`, followed by precision improvements if controlled examples
-show excessive false-positive candidates. Then review Phases 1–4 against
-their acceptance criteria before selecting another accuracy implementation.
+The manual comparison control has passed live validation on local `main`.
+The next priority is precision evaluation using controlled examples, followed
+by a review of Phases 1–4 against their acceptance criteria before selecting
+another accuracy implementation.
 Tavily's POST REST adapter is the default, with keyless Search mode when
 `WEB_SEARCH_API_KEY` is unset; its live response shape was smoke-tested
 separately.

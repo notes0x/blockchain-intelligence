@@ -895,14 +895,13 @@ decision is restored on subsequent searches. Migration
 **Current implementation status (October 1, 2026):** source comparison is
 manual and available through **RUN AI COMPARISON** after Public Intelligence
 results load. The change is merged into local `main` as `d353be1`; automated
-backend/frontend tests and the production build pass. A live UI validation of
-the manual trigger remains outstanding.
+backend/frontend tests and the production build pass. The user has confirmed
+that the live Public Intelligence search and manual comparison both work.
 
-**Recommended next step:** verify in the live dashboard that searching does
-not invoke contradiction screening and that clicking **RUN AI COMPARISON**
-does. Then test controlled corroborating, rounded-estimate, duplicate-report,
-and genuinely conflicting source pairs. Improve comparison precision from
-those fixtures before treating candidates as useful investigative leads.
+**Recommended next step:** test controlled corroborating, rounded-estimate,
+duplicate-report, and genuinely conflicting source pairs. Improve comparison
+precision from those fixtures before treating candidates as useful
+investigative leads.
 Afterward, review Phases 1–4 against their acceptance criteria and select the
 next accuracy fix based on verified gaps.
 
