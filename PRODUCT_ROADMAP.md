@@ -915,9 +915,13 @@ screening message rather than candidates. This is not evidence that no
 conflicts were found, and it is not established whether the prompt refinement
 caused the difference. The UI now distinguishes failure, citation rejection,
 and unavailable-evidence statuses and displays the returned warning. The user
-considers the AI-comparison feature complete and wants to move on; leave the
-failed/rejected run documented as a limitation and do not schedule more
-comparison work unless the user reopens the feature.
+later showed a successful run for the same address with cited candidates and
+an analyst decision saved. These differing runs show variable outcomes, not
+that every candidate is correct or that a rejected run found no conflicts.
+“Excerpt selection: rejected” is a separate search-time quotation feature.
+The user considers AI comparison complete and wants to move on; retain these
+outcomes as limitations and do not schedule further comparison work unless
+the user reopens the feature.
 
 **Recommended next step:** review Phases 1–4 against their acceptance
 criteria, identify the highest-impact accuracy gap outside AI comparison, and

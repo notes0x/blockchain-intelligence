@@ -49,7 +49,10 @@ not a verified “no conflicts” result. The user had previously seen candidate
 for this address. It is not established whether the changed prompt caused the
 difference; the response's exact analysis status/warning and matching server
 log were not captured. The local `logs/dashboard.log` has no matching
-comparison entry.
+comparison entry. A later screenshot from the user shows a successful manual
+comparison on that address with cited candidates rendered and a saved analyst
+decision. This confirms the action can produce candidates; it does not
+establish consistent behavior or candidate correctness.
 
 The UI has now been updated to distinguish `failed`, `rejected`,
 `evidence_unavailable`, and `insufficient_evidence`, explain what each means,
@@ -57,8 +60,10 @@ and display returned warning codes/messages. Frontend tests and the production
 build pass for this diagnostic change. The user considers the AI-comparison
 feature complete and wants to move on. Do not make further comparison changes
 or require another comparison retest unless the user reopens this area. Keep
-the rejected run documented as a known limitation, not a “no conflicts” result
-or proof of improved precision.
+both the rejected and successful runs documented as variable live outcomes;
+the rejected run is not a “no conflicts” result, and the successful candidates
+are not verified contradictions. The separate “Excerpt selection: rejected”
+message applies to search-time quotation selection, not comparison.
 
 ## Next actions
 1. Move on from AI comparison. Review roadmap Phases 1–4 against their exit
