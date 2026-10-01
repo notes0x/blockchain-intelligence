@@ -4,10 +4,11 @@
 
 The feature branch `agents/system-capabilities-and-results` was fast-forward
 merged into local `main`; its comparison change is `d353be1 feat: make source
-comparison manual`. Latest committed progress update: `90af397 docs: record
-live comparison validation`. No remote push was performed. Current comparison
-prompt refinement and its documentation are modified but uncommitted in the
-local `main` worktree.
+comparison manual`. The conservative comparison criteria were committed as
+`66c550d fix: tighten source comparison criteria`. No remote push was
+performed. The current comparison-status UI diagnostics and handoff updates
+are implemented and verified by frontend tests/build, and are being committed
+separately.
 
 The latest product change makes cross-source AI comparison manual: run
 **PUBLIC INTELLIGENCE** to retrieve and persist mentions, then click the
@@ -45,18 +46,22 @@ clicked but the UI displayed “AI screening could not produce validated,
 source-cited candidate conflicts.” This is a failed/rejected screening result,
 not a verified “no conflicts” result. The user had previously seen candidates
 for this address. It is not established whether the changed prompt caused the
-difference; the latest response's exact analysis status/warning and matching
-server log have not yet been captured. The local `logs/dashboard.log` was
-checked and contains no matching comparison entry, so this environment cannot
-recover the exact run status from that file. The UI currently maps `failed`,
-`rejected`, and `evidence_unavailable` to the same generic text, hiding that
-distinction. Do not claim comparison precision improved until the rejection is
-diagnosed and controlled examples are tested.
+difference; the response's exact analysis status/warning and matching server
+log were not captured. The local `logs/dashboard.log` has no matching
+comparison entry.
+
+The UI has now been updated to distinguish `failed`, `rejected`,
+`evidence_unavailable`, and `insufficient_evidence`, explain what each means,
+and display returned warning codes/messages. Frontend tests and the production
+build pass for this diagnostic change. The next live comparison should expose
+whether this is an API/model failure, citation validation rejection, or
+missing persisted evidence. Do not claim comparison precision improved until
+the rejection is diagnosed and controlled examples are tested.
 
 ## Next actions
-1. Update the comparison UI to show the returned status and warning, while
-   distinguishing model/API failure, rejected exact citations, and unavailable
-   persisted evidence. Then use the next live run to capture the actual cause.
+1. After the comparison-status UI diagnostics are committed, rerun comparison
+   on the same address and record the displayed status/warning. Check server
+   logs only for the matching run if the status is `failed`.
 2. Evaluate the conservative prompt with controlled corroborating reports,
    rounded figures, duplicate coverage, different event stages, and genuinely
    incompatible claims. Add fixtures for observed failure modes; preserve the

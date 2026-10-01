@@ -555,16 +555,51 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
               their claims are verified.
             </div>
           )}
+          {webState.contradiction_analysis?.status === "insufficient_evidence" && (
+            <div>
+              Comparison did not run: at least two persisted source snippets with citations are
+              required.
+            </div>
+          )}
           {webState.contradiction_analysis?.status === "not_configured" && (
             <div>
               AI screening is not configured. It requires WEB_INTELLIGENCE_LLM_ENABLED=true and an
               Anthropic API key.
             </div>
           )}
-          {["failed", "rejected", "evidence_unavailable"].includes(webState.contradiction_analysis?.status) && (
-            <div>
-              AI screening could not produce validated, source-cited candidate conflicts. The
-              evidence itself remains available for manual review.
+          {webState.contradiction_analysis?.status === "failed" && (
+            <div role="alert">
+              AI comparison failed before it could return a validated result. This is not a
+              no-conflicts finding. Check the server log for the underlying model/API error.
+            </div>
+          )}
+          {webState.contradiction_analysis?.status === "rejected" && (
+            <div role="alert">
+              The model response was rejected because its source IDs or quotations did not pass
+              exact-evidence validation. This is not a no-conflicts finding.
+            </div>
+          )}
+          {webState.contradiction_analysis?.status === "evidence_unavailable" && (
+            <div role="alert">
+              One or more selected source records could not be loaded for this address. Run Public
+              Intelligence again to persist current evidence before comparing.
+            </div>
+          )}
+          {webState.contradiction_analysis?.warnings?.length > 0 && (
+            <div
+              role="status"
+              style={{
+                marginTop: 5,
+                color: "var(--text-dim)",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {webState.contradiction_analysis.warnings.map((warning, index) => (
+                <div key={`${warning.code || "comparison-warning"}-${index}`}>
+                  {warning.code ? `${warning.code}: ` : ""}
+                  {warning.message || "No additional diagnostic details were returned."}
+                </div>
+              ))}
             </div>
           )}
         </section>

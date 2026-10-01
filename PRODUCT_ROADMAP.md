@@ -909,12 +909,15 @@ failed/rejected screening message rather than candidates. This is not evidence
 that no conflicts were found, and it is not yet clear whether the prompt
 refinement caused it. The local dashboard log has no matching entry. The
 current UI collapses failed, rejected, and unavailable-evidence statuses into
-one message, preventing the analyst from seeing which failure occurred.
+one message, preventing the analyst from seeing which failure occurred. The UI
+has now been updated to distinguish these statuses and display the returned
+warning code/message. Frontend tests and the production build pass; live
+diagnostic validation remains outstanding.
 
-**Recommended next step:** expose the analysis status and warning in the UI,
-distinguishing model/API failure, invalid or non-exact citations, and
-unavailable persisted evidence. Capture the precise cause on the next live
-comparison, then evaluate the refined prompt with controlled
+**Recommended next step:** rerun comparison on the same address, recording
+the displayed status/warning. If the status is `failed`, use the matching
+server log to diagnose the model/API issue. Then evaluate the refined prompt
+with controlled
 corroborating, rounded-estimate, duplicate-report, different-stage, and
 genuinely conflicting source pairs. Add regression fixtures for diagnosed
 failure modes and assess precision before treating candidates as useful
