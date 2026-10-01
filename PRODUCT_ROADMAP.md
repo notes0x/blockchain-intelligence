@@ -898,6 +898,12 @@ results load. The change is merged into local `main` as `d353be1`; automated
 backend/frontend tests and the production build pass. The user has confirmed
 that the live Public Intelligence search and manual comparison both work.
 
+Signal calibration now has an analyst feedback loop: the Signals detail panel
+records append-only `useful` / `noisy` reviews, and restores the latest choice
+when signals are loaded again. Feedback does not change a signal's score.
+Migration `db/migrations/005_signal_reviews.sql` must be applied to an existing
+database before using the feedback controls.
+
 The comparison prompt has since been tightened to require explicit
 incompatibility over the same fact, subject, metric, scope, units, and
 timeframe; it directs the model to omit mere corroboration, different event

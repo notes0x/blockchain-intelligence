@@ -65,6 +65,7 @@ cd dashboard/frontend && npx vite build
 - **Case files** — attach trace snapshots, notes, address labels, and signals; an **active-case** header context; **connected-investigation** lookups ("this address also appears in case #12"); and a **case activity timeline**.
 - **Side-by-side compare** of two wallets/entities with a field-level difference view.
 - **Entity intelligence panel** — label, category, risk score, **confidence**, **aliases**, sanctioned status, and exposure, from a structured API (no terminal-scraping).
+- **Signal calibration feedback** — mark a detected signal useful or noisy from its detail panel; feedback is saved as review history without changing its score.
 - **Durable state** — investigate history, node positions, cluster state, and cases persist server-side (survive a browser cache clear).
 
 ---
@@ -101,9 +102,11 @@ psql -h localhost -U postgres -d onchain_intel -f db/seeds/known_exchanges.sql
 psql -h localhost -U postgres -d onchain_intel -f db/migrations/001_canonical_evidence.sql
 psql -h localhost -U postgres -d onchain_intel -f db/migrations/002_evidence_reviews.sql
 psql -h localhost -U postgres -d onchain_intel -f db/migrations/003_web_evidence_case_artifacts.sql
+psql -h localhost -U postgres -d onchain_intel -f db/migrations/004_web_contradiction_reviews.sql
+psql -h localhost -U postgres -d onchain_intel -f db/migrations/005_signal_reviews.sql
 ```
 > The dashboard works without a database (Layer 2 routes degrade gracefully),
-> but case management, entity intelligence, and signals require it.
+> but case management, entity intelligence, signal feedback, and signals require it.
 
 ---
 

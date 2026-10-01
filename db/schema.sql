@@ -174,6 +174,21 @@ CREATE INDEX idx_signals_entity_from ON signal_events(from_entity_id);
 CREATE INDEX idx_signals_entity_to   ON signal_events(to_entity_id);
 
 -- ─────────────────────────────────────────────
+-- SIGNAL ANALYST FEEDBACK
+-- Append-only usefulness assessments for signal calibration
+-- ─────────────────────────────────────────────
+CREATE TABLE signal_reviews (
+    id              SERIAL       PRIMARY KEY,
+    signal_id       INTEGER      NOT NULL REFERENCES signal_events(id) ON DELETE RESTRICT,
+    disposition     VARCHAR(20)  NOT NULL CHECK (disposition IN ('useful', 'noisy')),
+    reviewer        VARCHAR(120) NOT NULL DEFAULT 'local_analyst',
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_signal_reviews_latest
+    ON signal_reviews(signal_id, created_at DESC, id DESC);
+
+-- ─────────────────────────────────────────────
 -- ENTITY ACTIVITY LOG  
 -- Permanent record of all entity actions
 -- Enables: "entity has been accumulating since X" statements

@@ -1812,10 +1812,18 @@ def api_signals():
                 COALESCE(a.best_label, se.to_address) AS receiver_label,
                 a.is_cex_wallet,
                 e.name AS from_entity_name_full,
-                e.confidence AS from_entity_confidence
+                e.confidence AS from_entity_confidence,
+                sr.disposition AS analyst_feedback
             FROM signal_events se
             LEFT JOIN addresses a ON se.to_address = a.address
             LEFT JOIN entities e ON se.from_entity_id = e.id
+            LEFT JOIN LATERAL (
+                SELECT disposition, created_at
+                FROM signal_reviews
+                WHERE signal_id = se.id
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+            ) sr ON TRUE
             WHERE se.tweet_status NOT IN ('ignored', 'published')
             ORDER BY se.score DESC, se.created_at DESC
             LIMIT %s OFFSET %s
@@ -1979,6 +1987,38 @@ def api_signals_ignore(signal_id: int):
         return jsonify({"signal_id": signal_id, "status": "ignored"})
     except Exception as e:
         app.logger.error(f"[api_signals_ignore] signal {signal_id}: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.post("/api/signals/<int:signal_id>/review")
+def api_signals_review(signal_id: int):
+    """Append an analyst usefulness/noise assessment without changing the score."""
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+
+    data = request.get_json(silent=True)
+    disposition = data.get("disposition") if isinstance(data, dict) else None
+    if not isinstance(disposition, str) or disposition not in {"useful", "noisy"}:
+        return jsonify({"error": "disposition must be 'useful' or 'noisy'"}), 400
+
+    try:
+        signal = l2_db.fetch_one(
+            "SELECT id FROM signal_events WHERE id = %s",
+            (signal_id,),
+        )
+        if not signal:
+            return jsonify({"error": f"Signal {signal_id} not found"}), 404
+
+        l2_db.execute(
+            "INSERT INTO signal_reviews (signal_id, disposition) VALUES (%s, %s)",
+            (signal_id, disposition),
+        )
+        return jsonify({
+            "signal_id": signal_id,
+            "disposition": disposition,
+        })
+    except Exception as e:
+        app.logger.error(f"[api_signals_review] signal {signal_id}: {e}")
         return jsonify({"error": str(e)}), 500
 
 

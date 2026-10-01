@@ -540,7 +540,7 @@ function AggregateStats({ signals }) {
 
 // ── Signal detail (right panel, row selected) ─────────────────────────
 
-function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, generating, showNotes, notes, onNotesChange, onGenerateWithNotes, onSkipNotes, lifecycle }) {
+function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, generating, showNotes, notes, onNotesChange, onGenerateWithNotes, onSkipNotes, lifecycle, onReview, reviewing }) {
   const [copiedTweet, setCopiedTweet] = useState(false);
   const [revealText, setRevealText]   = useState("");
   const [revealing, setRevealing]     = useState(false);
@@ -631,6 +631,40 @@ function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, gener
         {signal.amount && signal.token_symbol && (
           <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-secondary)", marginTop: "4px" }}>
             {Number(signal.amount).toLocaleString(undefined, { maximumFractionDigits: 2 })} {signal.token_symbol}
+          </div>
+        )}
+      </div>
+
+      <div>
+        <SectionLabel text="Analyst feedback" />
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.62rem", color: "var(--text-dim)", marginBottom: "8px" }}>
+          Record signal quality for calibration. This does not change the score.
+        </div>
+        <div style={{ display: "flex", gap: "6px" }}>
+          {[
+            { value: "useful", label: "✓ USEFUL", color: "var(--accent-green, #22c55e)", background: "rgba(34,197,94,0.10)" },
+            { value: "noisy", label: "⚠ NOISY", color: "var(--accent-red, #ef4444)", background: "rgba(239,68,68,0.10)" },
+          ].map(({ value, label, color, background }) => {
+            const selected = signal.analyst_feedback === value;
+            return (
+              <button key={value} type="button" disabled={reviewing}
+                aria-pressed={selected}
+                onClick={() => onReview(value)}
+                style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", letterSpacing: "0.06em",
+                  color: selected ? color : "var(--text-secondary)",
+                  background: selected ? background : "transparent",
+                  border: `1px solid ${selected ? color : "var(--border-normal)"}`,
+                  borderRadius: "2px", padding: "5px 9px", cursor: reviewing ? "wait" : "pointer",
+                  opacity: reviewing ? 0.6 : 1 }}>
+                {reviewing ? "SAVING…" : label}
+              </button>
+            );
+          })}
+        </div>
+        {signal._feedbackError && (
+          <div role="alert" style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem",
+            color: "var(--accent-red, #ef4444)", marginTop: "6px" }}>
+            {signal._feedbackError}
           </div>
         )}
       </div>
@@ -1394,6 +1428,7 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
   const [loading, setLoading]           = useState(true);
   const [error, setError]               = useState(null);
   const [generatingId, setGeneratingId] = useState(null);
+  const [reviewingId, setReviewingId] = useState(null);
   const [selectedId, setSelectedId]     = useState(null);
   const [expandedId, setExpandedId]     = useState(null);
   const [fadingIds, setFadingIds]       = useState(new Set());
@@ -1588,6 +1623,35 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
       }, 250);
     } catch {
       setFadingIds((prev) => { const n = new Set(prev); n.delete(signal.id); return n; });
+    }
+  }
+
+  async function handleReview(signal, disposition) {
+    setReviewingId(signal.id);
+    setSignals((prev) => prev.map((s) =>
+      s.id === signal.id ? { ...s, _feedbackError: null } : s
+    ));
+    try {
+      const response = await fetch(`/api/signals/${signal.id}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ disposition }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not save feedback");
+      setSignals((prev) => prev.map((s) =>
+        s.id === signal.id
+          ? { ...s, analyst_feedback: data.disposition, _feedbackError: null }
+          : s
+      ));
+    } catch (error) {
+      setSignals((prev) => prev.map((s) =>
+        s.id === signal.id
+          ? { ...s, _feedbackError: error.message || "Could not save feedback" }
+          : s
+      ));
+    } finally {
+      setReviewingId(null);
     }
   }
 
@@ -1964,6 +2028,8 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
               onGenerateWithNotes={() => doGenerate(selectedSignal, notesById[selectedSignal.id] || "")}
               onSkipNotes={() => handleSkipNotes(selectedSignal)}
               lifecycle={lifecycleByWallet[walletOf(selectedSignal)]}
+              onReview={(disposition) => handleReview(selectedSignal, disposition)}
+              reviewing={reviewingId === selectedSignal.id}
             />
           ) : (
             <AggregateStats signals={visibleSignals} />

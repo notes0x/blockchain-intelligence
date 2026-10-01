@@ -143,6 +143,20 @@ class TestSignalsEndpoint:
         assert isinstance(row["context_json"], dict)
         assert row["amount_usd"] == 2_500_000.46  # rounded to 2dp
 
+    def test_latest_analyst_feedback_is_returned(self, client, monkeypatch):
+        fetch_all = MagicMock(return_value=[_signal_row(analyst_feedback="noisy")])
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
+        monkeypatch.setattr(
+            app_module.l2_db,
+            "fetch_one",
+            MagicMock(return_value={"total_count": 1}),
+        )
+        response = client.get("/api/signals")
+        assert response.status_code == 200
+        assert response.get_json()["results"][0]["analyst_feedback"] == "noisy"
+        assert "LEFT JOIN LATERAL" in fetch_all.call_args.args[0]
+        assert "FROM signal_reviews" in fetch_all.call_args.args[0]
+
     def test_min_score_filter(self, client, monkeypatch):
         # NEW: SignalsPagination — extract results from envelope
         _patch_l2(monkeypatch, fetch_all=[
@@ -234,6 +248,70 @@ class TestSignalIgnoreEndpoint:
             app_module.l2_db, "execute",
             MagicMock(side_effect=RuntimeError("db down")))
         resp = client.post("/api/signals/123/ignore")
+        assert resp.status_code == 500
+        assert resp.is_json
+
+
+class TestSignalReviewEndpoint:
+    def test_useful_feedback_is_appended(self, client, monkeypatch):
+        execute = _patch_l2(monkeypatch, fetch_one={"id": 123})
+        resp = client.post("/api/signals/123/review", json={"disposition": "useful"})
+        assert resp.status_code == 200
+        assert resp.get_json() == {"signal_id": 123, "disposition": "useful"}
+        execute.assert_called_once()
+        assert "INSERT INTO signal_reviews" in execute.call_args.args[0]
+        assert execute.call_args.args[1] == (123, "useful")
+
+    def test_noisy_feedback_is_appended(self, client, monkeypatch):
+        execute = _patch_l2(monkeypatch, fetch_one={"id": 123})
+        resp = client.post("/api/signals/123/review", json={"disposition": "noisy"})
+        assert resp.status_code == 200
+        assert resp.get_json()["disposition"] == "noisy"
+        execute.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {},
+            {"disposition": "ignore"},
+            {"disposition": []},
+            {"disposition": {}},
+            None,
+            [],
+        ],
+    )
+    def test_invalid_disposition_returns_400_without_database_write(
+        self, client, monkeypatch, payload
+    ):
+        execute = _patch_l2(monkeypatch, fetch_one={"id": 123})
+        resp = client.post("/api/signals/123/review", json=payload)
+        assert resp.status_code == 400
+        assert "disposition" in resp.get_json()["error"]
+        execute.assert_not_called()
+
+    def test_missing_signal_returns_404(self, client, monkeypatch):
+        execute = _patch_l2(monkeypatch, fetch_one=None)
+        resp = client.post("/api/signals/999/review", json={"disposition": "useful"})
+        assert resp.status_code == 404
+        execute.assert_not_called()
+
+    def test_layer2_unavailable_returns_503_without_database_access(
+        self, client, monkeypatch
+    ):
+        monkeypatch.setattr(app_module, "L2_AVAILABLE", False)
+        fetch_one = MagicMock()
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", fetch_one)
+        resp = client.post("/api/signals/123/review", json={"disposition": "useful"})
+        assert resp.status_code == 503
+        fetch_one.assert_not_called()
+
+    def test_database_error_returns_json_500(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one={"id": 123})
+        monkeypatch.setattr(
+            app_module.l2_db, "execute",
+            MagicMock(side_effect=RuntimeError("database unavailable")),
+        )
+        resp = client.post("/api/signals/123/review", json={"disposition": "noisy"})
         assert resp.status_code == 500
         assert resp.is_json
 
