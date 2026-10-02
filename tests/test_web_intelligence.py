@@ -1,7 +1,14 @@
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from core.web_intelligence import WebIntelligenceService
+import httpx
+
+from core.web_intelligence import (
+    TavilySearchProvider,
+    WebIntelligenceService,
+)
 
 
 def _tool_use(name, input_data):
@@ -80,6 +87,65 @@ def test_search_deduplicates_results_and_persists_reported_mentions():
     assert all(call.kwargs["status"] == "reported" for call in evidence.create_linked_record.call_args_list)
 
 
+def test_search_accepts_a_provider_implementation_without_tavily_details():
+    provider = MagicMock()
+    provider.is_configured = True
+    provider.rate_limit_key = "test-provider"
+    provider.search_address.return_value = [{
+        "title": "Report",
+        "url": "https://news.example/report",
+        "snippet": "A report about 0xabc.",
+        "source_domain": "news.example",
+        "verification_text": "The report mentions 0xabc.",
+    }]
+    evidence = MagicMock()
+    evidence.create_record.return_value = {"id": "ev-1"}
+    service = WebIntelligenceService(
+        endpoint="",
+        provider=provider,
+        evidence_store=evidence,
+    )
+
+    result = service.search_address(address="0xabc")
+
+    provider.search_address.assert_called_once_with("0xabc")
+    assert result["mentions"][0]["evidence_id"] == "ev-1"
+    assert result["mentions"][0]["address_match_verified"] is True
+
+
+def test_tavily_provider_owns_request_and_normalizes_response():
+    client = MagicMock()
+    response = MagicMock()
+    response.json.return_value = {
+        "results": [{
+            "title": "Report",
+            "url": "https://news.example/report",
+            "content": "Source text",
+        }]
+    }
+    client.post.return_value = response
+    provider = TavilySearchProvider(
+        endpoint="https://api.tavily.com/search",
+        api_key="secret",
+        client=client,
+    )
+
+    mentions = provider.search_address("0xabc")
+
+    assert provider.is_configured is True
+    assert provider.rate_limit_key == "https://api.tavily.com/search"
+    assert mentions == [{
+        "title": "Report",
+        "url": "https://news.example/report",
+        "snippet": "Source text",
+        "source_domain": "news.example",
+        "published_at": None,
+        "claim_status": "reported",
+        "verification_text": "",
+    }]
+    assert client.post.call_args.kwargs["headers"]["Authorization"] == "Bearer secret"
+
+
 def test_search_returns_up_to_twenty_verified_mentions_by_default():
     client = MagicMock()
     response = MagicMock()
@@ -122,6 +188,64 @@ def test_provider_failure_is_explicit():
 
     assert result["status"] == "failed"
     assert result["mentions"] == []
+
+
+def test_provider_rate_limit_honors_retry_after_and_suppresses_repeat_requests(monkeypatch):
+    monkeypatch.setattr("core.web_intelligence._provider_cooldown_until", {})
+    client = MagicMock()
+    client.post.return_value = httpx.Response(
+        429,
+        headers={"Retry-After": "30"},
+        request=httpx.Request("POST", "https://search.example/api"),
+    )
+    evidence = MagicMock()
+    evidence.is_available.return_value = False
+    service = WebIntelligenceService(
+        endpoint="https://search.example/api",
+        api_key="secret",
+        client=client,
+        evidence_store=evidence,
+    )
+
+    first_result = service.search_address(address="0xabc")
+    second_result = service.search_address(address="0xdef")
+
+    assert first_result["status"] == "rate_limited"
+    assert first_result["retry_after_seconds"] > 0
+    assert first_result["retry_after_seconds"] <= 30
+    assert first_result["warnings"][0]["code"] == "WEB_SEARCH_RATE_LIMITED"
+    assert second_result["status"] == "rate_limited"
+    assert second_result["retry_after_seconds"] > 0
+    assert client.post.call_count == 1
+
+    evidence.is_available.return_value = True
+    evidence.list_fresh_web_mentions.return_value = [{
+        "id": "cached-id",
+        "source_url": "https://news.example/report",
+        "payload": {
+            "title": "Report about 0xabc",
+            "url": "https://news.example/report",
+            "snippet": "The report mentions 0xabc.",
+            "source_domain": "news.example",
+        },
+    }]
+    cached_result = service.search_address(address="0xabc")
+
+    assert cached_result["cache_status"] == "fresh"
+    assert cached_result["mentions"][0]["evidence_id"] == "cached-id"
+    assert client.post.call_count == 1
+
+
+def test_retry_after_parses_http_dates_and_bounds_provider_values():
+    service = WebIntelligenceService(endpoint="https://search.example/api")
+    retry_at = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=45))
+    date_response = httpx.Response(429, headers={"Retry-After": retry_at})
+    excessive_response = httpx.Response(429, headers={"Retry-After": "99999"})
+    invalid_response = httpx.Response(429, headers={"Retry-After": "not-a-date"})
+
+    assert 1 <= service._parse_retry_after(date_response) <= 45
+    assert service._parse_retry_after(excessive_response) == 3600
+    assert service._parse_retry_after(invalid_response) == 60
 
 
 def test_empty_search_has_no_claim_summary():

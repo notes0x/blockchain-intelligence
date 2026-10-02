@@ -662,6 +662,14 @@ Exit criteria:
 - trace results distinguish facts from inferred relationships;
 - output remains useful when enrichment providers fail.
 
+**Trace safety fixtures (October 2, 2026):** regression tests now verify that
+known exchanges, bridges, and mixers halt expansion before volume probes;
+unlabeled contracts remain traceable without an identity claim; failed volume
+probes do not falsely classify a wallet as high-volume infrastructure; and a
+successful high-volume probe still halts as expected. This improves coverage
+for false-positive and provider-failure paths but does not by itself complete
+the Phase 3 exit criteria.
+
 ### Phase 4 — Signal calibration and monitoring ✅ COMPLETE
 
 #### Implementation — Analyst feedback loop (October 1, 2026)
@@ -881,9 +889,32 @@ implemented, with local migrations `001`–`004` applied.
 
 Phase 5, on-demand web evidence, has a working initial release: exact-address
 matching, bounded source-tier-ranked results, citations, persistence, analyst
-reviews, and case attachments. It remains incomplete against the roadmap exit
-criteria. Phase 6 also has review and attachment capabilities, while broader
-reporting, chain-of-custody, and export goals remain future work.
+reviews, and case attachments. The initial implementation covers the four
+Phase 5 exit criteria: generated summaries/excerpts retain source citations,
+mentions remain `reported` rather than changing identity, failures are
+non-blocking and visible, and prompt-injection/unsupported-output tests are in
+place. The search service now uses a provider interface with a Tavily adapter;
+provider-specific requests and response normalization are isolated from
+address verification, persistence, and caching. Only Tavily is currently
+implemented, so adding a second provider remains future work.
+
+**Provider rate-limit handling (October 2, 2026):** when a search provider
+returns HTTP 429, the service now honors `Retry-After` (seconds or HTTP date),
+uses a 60-second fallback when absent or invalid, and caps cooldowns at one
+hour. Repeated requests to that endpoint are suppressed during the
+process-local cooldown, while fresh cached evidence is still served. The
+Investigate panel explains when the provider is throttling requests and when
+to retry. This is intentionally a per-process guard; deployments with multiple
+Flask workers do not yet share cooldown state.
+
+**Provider abstraction (October 2, 2026):** `WebSearchProvider` defines the
+normalized address-search contract, and `TavilySearchProvider` owns the
+current endpoint's request/authentication and response parsing. Existing
+endpoint/key configuration and result behavior are preserved; another provider
+can be injected without changing evidence verification or persistence.
+
+Phase 6 also has review and attachment capabilities, while broader reporting,
+chain-of-custody, and export goals remain future work.
 
 **Public-intelligence hardening completed in the current implementation:**
 the excerpt-selection prompt treats titles and snippets as untrusted data,

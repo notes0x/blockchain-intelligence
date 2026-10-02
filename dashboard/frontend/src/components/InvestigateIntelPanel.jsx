@@ -333,6 +333,18 @@ export default function InvestigateIntelPanel({ jobId, streamDone, address, chai
             )}
           </span>
         )}
+        {webState?.status === "rate_limited" && (
+          <div role="status" style={{
+            marginBottom: 8,
+            color: "var(--text-secondary)",
+            fontFamily: "var(--font-mono)",
+            fontSize: "0.65rem",
+          }}>
+            Public intelligence search is temporarily paused by the provider.
+            Try again in about {Math.max(1, webState.retry_after_seconds || 60)} seconds.
+            Cached results remain available.
+          </div>
+        )}
         {webState?.verification?.status === "no_exact_matches" && (
           <div role="status" style={{
             marginBottom: 8,
