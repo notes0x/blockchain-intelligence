@@ -36,7 +36,8 @@ from `5e851a9`. Migration 006 has now been applied to the configured local
 - A private pre-migration database dump was saved under session storage; it was
   not added to the repository.
 - One existing `websockets.legacy` deprecation warning appears in Python tests.
-- The merge and final documentation commits are being published to `origin/main`.
+- The merge and documentation commits were pushed to `origin/main` at
+  `9597b62`.
 
 **Current roadmap status:** Phase 5's four safety exit criteria have coverage
 for citations, non-promotion of reported leads, non-blocking visible failures,
@@ -75,7 +76,8 @@ increment, not a declaration that every feature is multi-chain.
 Vite production build succeeds with its existing large-bundle advisory.
 Modified Python modules compile and `git diff --check` passes. The identity
 implementation is included in merge commit `200ac0e` on local `main`; the
-branch has not yet been pushed.
+merge and migration documentation were pushed to `origin/main` in
+`9597b62`.
 
 **Migration record:** target was local `onchain_intel` on PostgreSQL 16.15.
 Migration 006 was tested on a disposable restored clone and then applied to the

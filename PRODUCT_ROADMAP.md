@@ -653,7 +653,8 @@ local PostgreSQL 16.15 `onchain_intel` database. Row counts and key/FK
 constraints were verified after application. All 625 Python tests and 144
 frontend tests pass, and the production frontend build succeeds. The code is
 included in local merge commit `200ac0e`; push status is tracked in
-`CURRENT_STATE.md`. The file-backed watchlist and some Layer 1 supplemental
+`CURRENT_STATE.md` (pushed to `origin/main` in `9597b62`). The file-backed
+watchlist and some Layer 1 supplemental
 label sources still need a separate chain-scope review, so this does not yet
 claim complete multi-chain identity.
 
