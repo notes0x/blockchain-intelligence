@@ -670,6 +670,12 @@ successful high-volume probe still halts as expected. This improves coverage
 for false-positive and provider-failure paths but does not by itself complete
 the Phase 3 exit criteria.
 
+Exchange-route results now explicitly mark their summed native amount as gross
+edge volume and leave fund continuity unverified; the CLI states this is not an
+amount proven to reach the exchange. Peel-chain detection is documented as a
+topology candidate only, not proof of intent. These interpretation safeguards
+do not by themselves complete the Phase 3 exit criteria.
+
 ### Phase 4 — Signal calibration and monitoring
 
 Implement or improve:

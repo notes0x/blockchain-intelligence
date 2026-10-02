@@ -331,6 +331,11 @@ class TestExchangePathEvidence:
         assert len(paths) == 1
         assert paths[0]["path"] == ["seed", "intermediate", "exchange"]
         assert paths[0]["destination_label"] == "Known Exchange"
+        assert paths[0]["total_eth"] == 9.0
+        assert paths[0]["gross_edge_eth"] == paths[0]["total_eth"]
+        assert paths[0]["amount_basis"] == "gross_sum_of_native_transfer_amounts_across_edges"
+        assert paths[0]["fund_continuity"] == "unverified"
+        assert "does not prove" in paths[0]["interpretation"]
         assert paths[0]["path"][0] != paths[0]["destination"]
         assert [
             graph.edges[paths[0]["path"][index], paths[0]["path"][index + 1]]

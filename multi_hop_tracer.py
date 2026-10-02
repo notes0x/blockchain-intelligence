@@ -1105,6 +1105,8 @@ class MultiHopTracer:
     # ── PEEL CHAIN DETECTOR ──────────────────────────────────────
 
     def detect_peel_chain(self, G, hops_df, min_length=3):
+        # NEW: PeelChainEvidence — graph topology alone does not establish intent.
+        """Return linear topology candidates; this is not proof of peel activity."""
         chains           = []
         peel_candidates  = []
         visited_in_chain = set()
@@ -1194,6 +1196,10 @@ class MultiHopTracer:
                         "hops":              len(path) - 1,
                         "path":              path,
                         "total_eth":         total_eth,
+                        "gross_edge_eth":    total_eth,  # NEW: RouteEvidenceSemantics
+                        "amount_basis":      "gross_sum_of_native_transfer_amounts_across_edges",  # NEW: RouteEvidenceSemantics
+                        "fund_continuity":   "unverified",  # NEW: RouteEvidenceSemantics
+                        "interpretation":    "Directed address path; does not prove the same funds moved through every hop.",  # NEW: RouteEvidenceSemantics
                     })
             except (nx.NetworkXNoPath, nx.NodeNotFound):
                 continue
@@ -1499,6 +1505,8 @@ class MultiHopTracer:
                 print(f"\n  → {p['destination_label']}  "
                       f"({p['hops']} hops, {p['total_eth']:.5f} {token})")
                 print(f"    Path: {' → '.join([a[:10] for a in p['path']])}")
+            # NEW: RouteEvidenceSemantics — sums can count related funds at multiple hops.
+            print("    Amount is gross transfer volume across route edges, not funds proven to reach the exchange.")
 
         print(f"\n{'═'*60}\n")
 
