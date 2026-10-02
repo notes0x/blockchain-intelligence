@@ -524,6 +524,72 @@ class TestPeelChainEvidence:
         assert assessments[0]["transaction_evidence_status"] == "missing_edge_transaction_hash"
         assert assessments[0]["edges"][0]["transaction_hash_observed"] is False
 
+    def test_trace_assessment_excludes_cycle_nodes_and_keeps_linear_candidates(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge("source", "forwarder-a", transactions=[{"hash": "0x1"}])
+        graph.add_edge("forwarder-a", "forwarder-b", transactions=[{"hash": "0x2"}])
+        graph.add_edge("forwarder-b", "destination", transactions=[{"hash": "0x3"}])
+        graph.add_edge("cycle-a", "cycle-b")
+        graph.add_edge("cycle-b", "cycle-a")
+        hops = pd.DataFrame([
+            {"address": "forwarder-a", "tx_count": 25},
+            {"address": "forwarder-b", "tx_count": 3},
+        ])
+
+        result = self._bare_tracer()._assess_trace_peel_chains(graph, hops)
+
+        assert result["cycles_excluded"] == 2
+        assert len(result["assessments"]) == 1
+        assert result["assessments"][0]["chain"] == [
+            "forwarder-a",
+            "forwarder-b",
+            "destination",
+        ]
+        assert result["assessments"][0]["cycle_nodes_excluded"] is False
+        assert result["assessments"][0]["activity_status"] == "above_threshold"
+
+    def test_print_trace_surfaces_candidate_evidence_as_advisory(self, capsys):
+        import networkx as nx
+
+        tracer = self._bare_tracer()
+        tracer.chain = "ethereum"
+        tracer.chain_cfg = {"native_token": "ETH"}
+        graph = nx.DiGraph()
+        assessment = {
+            "chain": ["source-address", "service-wallet", "exchange-address"],
+            "activity_status": "above_threshold",
+            "transaction_evidence_status": "at_least_one_hash_per_edge",
+            "cycle_nodes_excluded": False,
+            "edges": [{
+                "from": "source-address",
+                "to": "service-wallet",
+                "transactions": [{
+                    "tx_hash": "0xfirst",
+                    "block_time": "2026-01-01T00:00:00Z",
+                    "amount": 2.0,
+                    "asset": "ETH",
+                }],
+            }],
+        }
+
+        tracer.print_trace({
+            "seed": "source-address",
+            "direction": "forward",
+            "hops": pd.DataFrame(columns=["depth", "cluster_id", "sanctioned_hit"]),
+            "graph": graph,
+            "summary": {},
+            "peel_chain_evidence": [assessment],
+        })
+
+        output = capsys.readouterr().out
+        assert "PEEL-CHAIN TOPOLOGY CANDIDATES" in output
+        assert "not proof of peel intent" in output
+        assert "above_threshold" in output
+        assert "2.0 ETH" in output
+        assert "0xfirst" in output
+
 
 class TestNativeEdgeWeight:
     """Regression tests for the find_paths_to_exchanges cross-denomination

@@ -681,8 +681,13 @@ availability, per-edge amount/asset fields, and intermediate-wallet activity
 against the detector's existing low-activity threshold. Above-threshold
 forwarders and edges without observed hashes are made explicit; hash presence
 does not imply complete transaction coverage or peel intent. The assessor is
-not yet integrated into CLI output, so user-facing peel-chain validation
-remains open.
+integrated into multi-hop trace results and CLI output. It exposes cycle-safe
+candidate assessments, forwarding-wallet activity, and per-edge transaction
+evidence while explicitly disclaiming intent and fund continuity. Cyclic
+strongly connected components are excluded from the legacy detector invocation
+to avoid unbounded predecessor walks; the result reports excluded cycle counts.
+This closes the evidence-display gap, but Phase 3 still needs broader fixtures
+for routing noise, path quality, and other false-positive classes.
 
 **Temporal route assessment (October 2, 2026):** exchange routes now include a
 chronology status based on whether observed edge-transaction timestamps admit

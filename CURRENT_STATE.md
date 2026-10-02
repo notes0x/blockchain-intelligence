@@ -1,4 +1,4 @@
-# Current State — October 2, 2026 (Trace Chronology)
+# Current State — October 2, 2026 (Trace Evidence)
 
 ## Latest implementation — Exchange route chronology
 
@@ -37,16 +37,24 @@ against the existing 10-transaction threshold. A synthetic service-wallet
 fixture confirms that an above-threshold intermediate is explicitly surfaced
 even when the path is linear. Hash presence is reported as evidence availability,
 not completeness; neither this helper nor the detector establishes intent or
-fund continuity. The helper is not yet wired into CLI output.
+fund continuity.
 
-**Validation:** all 45 tests in `tests/test_multi_hop_tracer.py` pass, and
-`multi_hop_tracer.py` compiles. Changes are uncommitted on
-`agents/i-want-you-to-take-a-look-at`; no recent route or peel-chain increment
-has been merged or pushed.
+The trace result now carries `peel_chain_evidence` and the count of excluded
+cyclic nodes. CLI output displays each candidate's path, intermediate activity
+status, edge transaction records (up to three per edge), and an explicit
+warning that topology does not prove intent or continuous fund identity.
+Strongly connected components are excluded before invoking the existing
+detector so cycles cannot cause its predecessor walk to loop indefinitely.
+Excluded cycle count is surfaced; candidates adjacent to removed cyclic nodes
+are individually marked. The legacy detector remains unchanged.
 
-**Next step:** determine a cycle-safe way to surface peel-chain evidence in
-trace output without changing the existing detector's behavior or return
-contract.
+**Validation:** all 47 tests in `tests/test_multi_hop_tracer.py` pass, and
+`multi_hop_tracer.py` compiles. The implementation is committed on
+`agents/i-want-you-to-take-a-look-at`; it has not been merged or pushed.
+
+**Next step:** review Phase 1 and Phase 2 exit criteria against current
+implementations and tests, then implement the highest-impact verified gap
+outside trace work.
 
 ## Background implementation notes
 
