@@ -643,18 +643,19 @@ Exit criteria:
 - contradictory labels are visible;
 - analyst decisions are durable and auditable.
 
-**Status — chain-aware identity in progress (October 2, 2026):** the audited
-address-only primary key is being replaced with `(chain, address)`. Chain is
-being propagated through entity/address access, enrichment, signals, activity
-history, dashboard lookups and writes, and chain-bearing CEX/DEX registries.
-Migration `db/migrations/006_chain_aware_address_identity.sql` is prepared but
-has not been applied to a live database. Focused Python regressions and the
-full 625-test Python suite, 144 frontend tests, and production frontend build
-pass. Implementation is committed as `5e851a9`, but database migration
-validation remains before this increment is considered complete. The
-file-backed watchlist and some Layer 1 supplemental label sources still need a
-separate chain-scope review, so this work does not yet claim complete
-multi-chain identity.
+**Status — chain-aware identity implemented (October 2, 2026):** the audited
+address-only primary key is now `(chain, address)`. Chain is propagated
+through entity/address access, enrichment, signals, activity history,
+dashboard lookups and writes, and chain-bearing CEX/DEX registries. Migration
+`db/migrations/006_chain_aware_address_identity.sql` passed on a disposable
+clone restored from a pre-migration backup and was applied to the configured
+local PostgreSQL 16.15 `onchain_intel` database. Row counts and key/FK
+constraints were verified after application. All 625 Python tests and 144
+frontend tests pass, and the production frontend build succeeds. The code is
+included in local merge commit `200ac0e`; push status is tracked in
+`CURRENT_STATE.md`. The file-backed watchlist and some Layer 1 supplemental
+label sources still need a separate chain-scope review, so this does not yet
+claim complete multi-chain identity.
 
 ### Phase 3 — Trace and path-quality hardening
 

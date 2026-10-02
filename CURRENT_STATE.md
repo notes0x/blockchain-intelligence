@@ -19,19 +19,24 @@ Merge `b3894d2` brings in three earlier commits from the feature branch:
   for known infrastructure halts, unknown contracts, volume-probe failure,
   and successful high-volume classification.
 
-The roadmap conflict during merge was resolved by retaining Phase 4's completed
-status and adding the Phase 3 coverage note and Phase 5 provider updates to
-`PRODUCT_ROADMAP.md`. Chain-aware identity commit `5e851a9` is being merged
-into local `main`; migration 006 remains unapplied.
+The roadmap merge conflict was resolved by retaining Phase 4's completed
+status and incorporating the Phase 3 trace evidence and chain-aware identity
+updates. Merge commit `200ac0e` includes the chain-aware identity implementation
+from `5e851a9`. Migration 006 has now been applied to the configured local
+`onchain_intel` database after a backup and successful disposable-clone test.
 
 **Validation actually run:**
-- On merged `main`, all 41 tests in `tests/test_multi_hop_tracer.py` passed.
-- Before the latest test-only merge, 292 tests passed across the trace,
-  web-intelligence, and API test files; the two additional route cases now
-  bring that combined count to 294.
-- Before merge, all 144 frontend tests passed and `npm run build` succeeded.
-  The build reports the existing non-blocking large-bundle warning.
+- After merge, all 625 Python tests passed; all 144 frontend tests passed and
+  `npm run build` succeeded. The build reports the existing non-blocking
+  large-bundle warning.
+- Migration 006 succeeded on a disposable clone restored from the backup and
+  on the configured local PostgreSQL 16.15 database. Verification confirmed
+  the new composite primary/unique keys and chain-aware label foreign key, with
+  existing table row counts retained.
+- A private pre-migration database dump was saved under session storage; it was
+  not added to the repository.
 - One existing `websockets.legacy` deprecation warning appears in Python tests.
+- The merge and final documentation commits are being published to `origin/main`.
 
 **Current roadmap status:** Phase 5's four safety exit criteria have coverage
 for citations, non-promotion of reported leads, non-blocking visible failures,
@@ -60,23 +65,22 @@ does not leak to a same-address node on another chain.
 
 The migration preserves existing rows, backfills legacy label/job chains,
 normalizes chain names, and replaces address-only keys and transaction
-deduplication constraints. It has **not** been run against the local database.
-Chain scoping is not yet complete for the file-backed watchlist or all
+deduplication constraints. It passed on a disposable restored clone and is
+applied to the configured local database. Chain scoping is not yet complete
+for the file-backed watchlist or all
 Layer 1 supplemental label lookups, so this is an identity-foundation
 increment, not a declaration that every feature is multi-chain.
 
 **Validation:** all 625 Python tests pass. All 144 frontend tests pass and the
 Vite production build succeeds with its existing large-bundle advisory.
-Modified Python modules compile and `git diff --check` passes. The migration
-was reviewed but has not been executed against the local PostgreSQL 16
-database. The implementation is committed as `5e851a9`; merge and push are
-currently in progress.
+Modified Python modules compile and `git diff --check` passes. The identity
+implementation is included in merge commit `200ac0e` on local `main`; the
+branch has not yet been pushed.
 
-**Migration preflight:** the configured target resolves to local database
-`onchain_intel` on PostgreSQL 16.15. Before applying migration 006, create a
-database backup and validate the migration against a disposable clone; inspect
-legacy key/constraint dependencies and duplicate data. Do not run it against
-the live database until the clone succeeds.
+**Migration record:** target was local `onchain_intel` on PostgreSQL 16.15.
+Migration 006 was tested on a disposable restored clone and then applied to the
+configured database. A pre-migration dump is retained in private session
+storage for recovery; no remote/production database was touched.
 
 ## Latest implementation — Exchange route chronology
 
