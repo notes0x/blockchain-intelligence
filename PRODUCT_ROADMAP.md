@@ -666,9 +666,11 @@ Exit criteria:
 known exchanges, bridges, and mixers halt expansion before volume probes;
 unlabeled contracts remain traceable without an identity claim; failed volume
 probes do not falsely classify a wallet as high-volume infrastructure; and a
-successful high-volume probe still halts as expected. This improves coverage
-for false-positive and provider-failure paths but does not by itself complete
-the Phase 3 exit criteria.
+successful high-volume probe still halts as expected. Exchange-route fixtures
+also verify that a reported multi-hop path is composed of observed,
+transaction-backed edges and that destinations beyond the requested hop cutoff
+are omitted. This improves coverage for false-positive and provider-failure
+paths but does not by itself complete the Phase 3 exit criteria.
 
 ### Phase 4 — Signal calibration and monitoring ✅ COMPLETE
 

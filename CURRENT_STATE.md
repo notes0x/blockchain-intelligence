@@ -2,9 +2,13 @@
 
 ## Latest handoff — October 2, 2026
 
-Local `main` includes merge commit `b3894d2` (`Merge branch
-'agents/i-want-you-to-take-a-look-at'`). It brings in three commits from the
-feature branch:
+Local `main` includes merge commits `b3894d2` and `ab91b6a`. The latter brings
+in commit `40b045a test: cover exchange route evidence and cutoff`, adding
+fixtures that confirm exchange routes consist of observed transaction-backed
+edges and exclude destinations beyond the requested hop cutoff. No production
+logic changed in this increment.
+
+Merge `b3894d2` brings in three earlier commits from the feature branch:
 
 - `14a5911 feat: back off after public search rate limits` — honors bounded
   `Retry-After` cooldowns, suppresses repeated provider requests, continues
@@ -17,13 +21,15 @@ feature branch:
 
 The roadmap conflict during merge was resolved by retaining Phase 4's completed
 status and adding the Phase 3 coverage note and Phase 5 provider updates to
-`PRODUCT_ROADMAP.md`. Local `main` is clean and four commits ahead of
+`PRODUCT_ROADMAP.md`. After this handoff update is committed, local `main` will be
+clean and three commits ahead of
 `origin/main`; no push has been performed.
 
 **Validation actually run:**
-- On merged `main`, 292 tests passed across
-  `tests/test_multi_hop_tracer.py`, `tests/test_web_intelligence.py`, and
-  `tests/test_api_endpoints.py`.
+- On merged `main`, all 41 tests in `tests/test_multi_hop_tracer.py` passed.
+- Before the latest test-only merge, 292 tests passed across the trace,
+  web-intelligence, and API test files; the two additional route cases now
+  bring that combined count to 294.
 - Before merge, all 144 frontend tests passed and `npm run build` succeeded.
   The build reports the existing non-blocking large-bundle warning.
 - One existing `websockets.legacy` deprecation warning appears in Python tests.
@@ -36,10 +42,11 @@ process-local, so separate Flask workers do not share it. Phase 3 has new
 classification-safety fixtures, but its broader path-quality exit criteria
 remain incomplete; the fixtures do not themselves change production behavior.
 
-**Next concrete step:** continue Phase 3 accuracy work with bounded trace
-fixtures for path-level false positives (such as peel chains and infrastructure
-routes), ensuring outputs distinguish observed transfers from inferred
-relationships. Do not reopen AI comparison unless the user requests it.
+**Next concrete step:** review peel-chain detection's topology-only heuristic
+and identify a safe, evidence-grounded way to label candidate chains without
+implying intent. Also assess whether exchange-route aggregate amounts can be
+misread as value carried through the entire route. Do not reopen AI comparison
+unless the user requests it.
 
 ## Background implementation notes
 
