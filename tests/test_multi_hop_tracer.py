@@ -295,6 +295,70 @@ class TestNodeClassifierTraceSafety:
         assert classifier.unknown_high_volume[0]["reason"] == "nonce_threshold"
 
 
+class TestExchangePathEvidence:
+    @staticmethod
+    def _bare_tracer():
+        return MultiHopTracer.__new__(MultiHopTracer)
+
+    def test_route_is_composed_from_observed_edge_transactions(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_node("seed", is_cex=False)
+        graph.add_node("intermediate", is_cex=False)
+        graph.add_node("exchange", is_cex=True, label="Known Exchange")
+        graph.add_node("unrelated_exchange", is_cex=True, label="Other Exchange")
+        graph.add_edge(
+            "seed",
+            "intermediate",
+            weight=5.0,
+            token="ETH",
+            transactions=[{"tx_hash": "0xfirst", "weight": 5.0, "token": "ETH"}],
+        )
+        graph.add_edge(
+            "intermediate",
+            "exchange",
+            weight=4.0,
+            token="ETH",
+            transactions=[{"tx_hash": "0xsecond", "weight": 4.0, "token": "ETH"}],
+        )
+
+        paths = self._bare_tracer().find_paths_to_exchanges(
+            graph,
+            "seed",
+        )
+
+        assert len(paths) == 1
+        assert paths[0]["path"] == ["seed", "intermediate", "exchange"]
+        assert paths[0]["destination_label"] == "Known Exchange"
+        assert paths[0]["path"][0] != paths[0]["destination"]
+        assert [
+            graph.edges[paths[0]["path"][index], paths[0]["path"][index + 1]]
+            ["transactions"][0]["tx_hash"]
+            for index in range(len(paths[0]["path"]) - 1)
+        ] == ["0xfirst", "0xsecond"]
+
+    def test_exchange_beyond_cutoff_is_not_reported_as_a_route(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_node("seed", is_cex=False)
+        graph.add_node("hop1", is_cex=False)
+        graph.add_node("hop2", is_cex=False)
+        graph.add_node("exchange", is_cex=True, label="Known Exchange")
+        graph.add_edge("seed", "hop1", weight=1.0, token="ETH")
+        graph.add_edge("hop1", "hop2", weight=1.0, token="ETH")
+        graph.add_edge("hop2", "exchange", weight=1.0, token="ETH")
+
+        paths = self._bare_tracer().find_paths_to_exchanges(
+            graph,
+            "seed",
+            cutoff=2,
+        )
+
+        assert paths == []
+
+
 class TestNativeEdgeWeight:
     """Regression tests for the find_paths_to_exchanges cross-denomination
     aggregate-weight bug found during final review: when min_usd merges an
