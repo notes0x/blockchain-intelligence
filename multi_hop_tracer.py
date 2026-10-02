@@ -1179,6 +1179,45 @@ class MultiHopTracer:
             return edge.get("weight", 0.0)  # NEW: Feature3(USD trace)
         return 0.0  # NEW: Feature3(USD trace)
 
+    @staticmethod
+    def _route_chronology(G, path):  # NEW: RouteChronology
+        """Assess timestamp ordering across path edges without asserting fund continuity."""  # NEW: RouteChronology
+        edge_times = []  # NEW: RouteChronology
+        for index in range(len(path) - 1):  # NEW: RouteChronology
+            edge = G.edges.get((path[index], path[index + 1]), {})  # NEW: RouteChronology
+            transactions = edge.get("transactions")  # NEW: RouteChronology
+            if not transactions:  # NEW: RouteChronology
+                return {"status": "unknown", "start": None, "end": None}  # NEW: RouteChronology
+            times = []  # NEW: RouteChronology
+            for transaction in transactions:  # NEW: RouteChronology
+                value = transaction.get("block_time")  # NEW: RouteChronology
+                if value is None or value == "":  # NEW: RouteChronology
+                    continue  # NEW: RouteChronology
+                if isinstance(value, (int, float)):  # NEW: RouteChronology
+                    parsed = pd.to_datetime(value, unit="s", utc=True, errors="coerce")  # NEW: RouteChronology
+                else:  # NEW: RouteChronology
+                    parsed = pd.to_datetime(value, utc=True, errors="coerce")  # NEW: RouteChronology
+                if not pd.isna(parsed):  # NEW: RouteChronology
+                    times.append(parsed)  # NEW: RouteChronology
+            if len(times) != len(transactions) or not times:  # NEW: RouteChronology
+                return {"status": "unknown", "start": None, "end": None}  # NEW: RouteChronology
+            edge_times.append(sorted(times))  # NEW: RouteChronology
+        if not edge_times:  # NEW: RouteChronology
+            return {"status": "unknown", "start": None, "end": None}  # NEW: RouteChronology
+        selected_times = []  # NEW: RouteChronology
+        earliest_allowed = None  # NEW: RouteChronology
+        for times in edge_times:  # NEW: RouteChronology
+            viable = [value for value in times if earliest_allowed is None or value >= earliest_allowed]  # NEW: RouteChronology
+            if not viable:  # NEW: RouteChronology
+                return {"status": "not_supported", "start": None, "end": None}  # NEW: RouteChronology
+            earliest_allowed = viable[0]  # NEW: RouteChronology
+            selected_times.append(earliest_allowed)  # NEW: RouteChronology
+        return {  # NEW: RouteChronology
+            "status": "temporally_plausible",  # NEW: RouteChronology
+            "start": selected_times[0].isoformat(),  # NEW: RouteChronology
+            "end": selected_times[-1].isoformat(),  # NEW: RouteChronology
+        }  # NEW: RouteChronology
+
     def find_paths_to_exchanges(self, G, seed, cutoff=6):
         exchange_nodes = [n for n in G.nodes() if G.nodes[n].get("is_cex")]
         all_paths      = []
@@ -1190,6 +1229,7 @@ class MultiHopTracer:
                         self._native_edge_weight(G, path[i], path[i+1])  # NEW: Feature3(USD trace)
                         for i in range(len(path) - 1)
                     )
+                    chronology = self._route_chronology(G, path)  # NEW: RouteChronology
                     all_paths.append({
                         "destination":       exchange,
                         "destination_label": G.nodes[exchange].get("label", exchange),
@@ -1200,6 +1240,9 @@ class MultiHopTracer:
                         "amount_basis":      "gross_sum_of_native_transfer_amounts_across_edges",  # NEW: RouteEvidenceSemantics
                         "fund_continuity":   "unverified",  # NEW: RouteEvidenceSemantics
                         "interpretation":    "Directed address path; does not prove the same funds moved through every hop.",  # NEW: RouteEvidenceSemantics
+                        "chronology_status": chronology["status"],  # NEW: RouteChronology
+                        "chronology_start":  chronology["start"],  # NEW: RouteChronology
+                        "chronology_end":    chronology["end"],  # NEW: RouteChronology
                     })
             except (nx.NetworkXNoPath, nx.NodeNotFound):
                 continue
@@ -1507,6 +1550,8 @@ class MultiHopTracer:
                 print(f"    Path: {' → '.join([a[:10] for a in p['path']])}")
             # NEW: RouteEvidenceSemantics — sums can count related funds at multiple hops.
             print("    Amount is gross transfer volume across route edges, not funds proven to reach the exchange.")
+            # NEW: RouteChronology — chronology is supporting evidence, not proof of fund continuity.
+            print(f"    Chronology: {p['chronology_status']} (timestamps cannot prove fund continuity).")
 
         print(f"\n{'═'*60}\n")
 

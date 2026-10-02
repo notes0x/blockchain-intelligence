@@ -1,4 +1,36 @@
-# Current State — October 1, 2026
+# Current State — October 2, 2026 (Trace Chronology)
+
+## Latest implementation — Exchange route chronology
+
+The trace review found that paths to exchange endpoints were assembled from
+observed address-to-address edges but could lack a plausible temporal ordering.
+Exchange-route results now include `chronology_status`, `chronology_start`,
+and `chronology_end` fields:
+
+- `temporally_plausible` means the available edge timestamps admit at least
+  one nondecreasing sequence along the route;
+- `not_supported` means all required edge timestamps were available but no
+  such sequence exists;
+- `unknown` means a route edge has missing or incomplete timestamp evidence.
+
+This is a consistency check only: it neither removes routes nor proves that
+the same funds moved through each address. The existing `total_eth` remains
+gross edge transfer volume, with unverified fund continuity documented in its
+metadata and CLI explanation. Peel-chain output is likewise described as a
+topology candidate, not proof of intent.
+
+**Validation:** all 43 tests in `tests/test_multi_hop_tracer.py` pass, and
+`multi_hop_tracer.py` compiles. The amount-semantics change is committed as
+`8d50edd`; chronology is being committed on
+`agents/i-want-you-to-take-a-look-at`. Neither increment has been merged or
+pushed.
+
+**Next step:** review the route assessment against real trace fixtures and
+consider whether transaction amounts can be matched across hops without
+overstating fund continuity. Keep chronology advisory and never infer
+continuous ownership from timestamps alone.
+
+## Background implementation notes
 
 ## Handoff summary — October 1, 2026
 

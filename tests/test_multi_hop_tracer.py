@@ -336,6 +336,7 @@ class TestExchangePathEvidence:
         assert paths[0]["amount_basis"] == "gross_sum_of_native_transfer_amounts_across_edges"
         assert paths[0]["fund_continuity"] == "unverified"
         assert "does not prove" in paths[0]["interpretation"]
+        assert paths[0]["chronology_status"] == "unknown"
         assert paths[0]["path"][0] != paths[0]["destination"]
         assert [
             graph.edges[paths[0]["path"][index], paths[0]["path"][index + 1]]
@@ -362,6 +363,63 @@ class TestExchangePathEvidence:
         )
 
         assert paths == []
+
+    def test_temporal_ordering_can_support_or_rule_out_a_route(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge(
+            "seed",
+            "middle",
+            transactions=[
+                {"block_time": "2026-01-01T00:00:00Z"},
+                {"block_time": "2026-01-03T00:00:00Z"},
+            ],
+        )
+        graph.add_edge(
+            "middle",
+            "exchange",
+            transactions=[{"block_time": "2026-01-02T00:00:00Z"}],
+        )
+
+        chronology = MultiHopTracer._route_chronology(
+            graph,
+            ["seed", "middle", "exchange"],
+        )
+
+        assert chronology == {
+            "status": "temporally_plausible",
+            "start": "2026-01-01T00:00:00+00:00",
+            "end": "2026-01-02T00:00:00+00:00",
+        }
+
+        graph.edges["seed", "middle"]["transactions"] = [
+            {"block_time": "2026-01-03T00:00:00Z"}
+        ]
+        chronology = MultiHopTracer._route_chronology(
+            graph,
+            ["seed", "middle", "exchange"],
+        )
+
+        assert chronology["status"] == "not_supported"
+
+    def test_temporal_ordering_is_unknown_when_edge_timestamps_are_missing(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge("seed", "middle", transactions=[{"block_time": None}])
+        graph.add_edge(
+            "middle",
+            "exchange",
+            transactions=[{"block_time": "2026-01-02T00:00:00Z"}],
+        )
+
+        chronology = MultiHopTracer._route_chronology(
+            graph,
+            ["seed", "middle", "exchange"],
+        )
+
+        assert chronology == {"status": "unknown", "start": None, "end": None}
 
 
 class TestNativeEdgeWeight:
