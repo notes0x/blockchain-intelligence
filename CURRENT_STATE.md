@@ -25,13 +25,28 @@ topology candidate, not proof of intent.
 
 **Validation:** all 43 tests in `tests/test_multi_hop_tracer.py` pass, and
 `multi_hop_tracer.py` compiles. The base chronology change is committed as
-`11b0a45`, with auditable evidence in `b0620a7`. Per-edge amount/asset display
-is pending commit on `agents/i-want-you-to-take-a-look-at`. These increments
-have not been merged or pushed.
+`11b0a45`, auditable evidence in `b0620a7`, and per-edge amount/asset display
+in `371bfeb`. These increments have not been merged or pushed.
 
-**Next step:** examine peel-chain false positives where linear topology comes
-from ordinary routing or service wallets. Keep the label as a candidate and
-require transaction-backed attributes for any additional inference.
+## Peel-chain candidate evidence
+
+Added `assess_peel_chain_evidence()` as an additive helper for auditing
+topology candidates from `detect_peel_chain()`. It reports transaction hashes
+and observed amounts/assets per edge, and reports forwarding-wallet activity
+against the existing 10-transaction threshold. A synthetic service-wallet
+fixture confirms that an above-threshold intermediate is explicitly surfaced
+even when the path is linear. Hash presence is reported as evidence availability,
+not completeness; neither this helper nor the detector establishes intent or
+fund continuity. The helper is not yet wired into CLI output.
+
+**Validation:** all 45 tests in `tests/test_multi_hop_tracer.py` pass, and
+`multi_hop_tracer.py` compiles. Changes are uncommitted on
+`agents/i-want-you-to-take-a-look-at`; no recent route or peel-chain increment
+has been merged or pushed.
+
+**Next step:** determine a cycle-safe way to surface peel-chain evidence in
+trace output without changing the existing detector's behavior or return
+contract.
 
 ## Background implementation notes
 

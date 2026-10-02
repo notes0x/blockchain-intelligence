@@ -460,6 +460,71 @@ class TestExchangePathEvidence:
         }
 
 
+class TestPeelChainEvidence:
+    @staticmethod
+    def _bare_tracer():
+        return MultiHopTracer.__new__(MultiHopTracer)
+
+    def test_reports_high_activity_intermediate_and_transaction_evidence(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge(
+            "source",
+            "service_wallet",
+            transactions=[{
+                "hash": "0xfirst",
+                "block_time": "2026-01-01T00:00:00Z",
+                "weight": 2.0,
+                "token": "ETH",
+            }],
+        )
+        graph.add_edge(
+            "service_wallet",
+            "destination",
+            transactions=[{
+                "tx_hash": "0xsecond",
+                "block_time": "2026-01-02T00:00:00Z",
+                "weight": 100.0,
+                "token": "USDT",
+            }],
+        )
+
+        assessments = self._bare_tracer().assess_peel_chain_evidence(
+            graph,
+            [["source", "service_wallet", "destination"]],
+            pd.DataFrame([{"address": "service_wallet", "tx_count": 25}]),
+        )
+
+        assert assessments[0]["activity_status"] == "above_threshold"
+        assert assessments[0]["forwarding_wallets"] == [{
+            "address": "service_wallet",
+            "tx_count": 25,
+            "activity_status": "above_threshold",
+        }]
+        assert assessments[0]["transaction_evidence_status"] == "at_least_one_hash_per_edge"
+        assert assessments[0]["edges"][1]["transactions"][0]["asset"] == "USDT"
+        assert "does not establish peel intent" in assessments[0]["interpretation"]
+
+    def test_missing_hashes_or_activity_counts_remain_explicitly_unknown(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge("source", "forwarder", transactions=[{"weight": 1.0}])
+        graph.add_edge("forwarder", "destination", transactions=[])
+
+        assessments = self._bare_tracer().assess_peel_chain_evidence(
+            graph,
+            [["source", "forwarder", "destination"]],
+            pd.DataFrame(),
+        )
+
+        assert assessments[0]["activity_status"] == "unknown"
+        assert assessments[0]["forwarding_wallets"][0]["tx_count"] is None
+        assert assessments[0]["transaction_evidence_status"] == "missing_edge_transaction_hash"
+        assert assessments[0]["edges"][0]["transaction_hash_observed"] is False
+
+
 class TestNativeEdgeWeight:
     """Regression tests for the find_paths_to_exchanges cross-denomination
     aggregate-weight bug found during final review: when min_usd merges an

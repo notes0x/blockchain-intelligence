@@ -1152,6 +1152,84 @@ class MultiHopTracer:
 
         return chains
 
+    def assess_peel_chain_evidence(self, G, chains, hops_df, max_tx_count=10):  # NEW: PeelChainEvidence
+        """Summarize activity and observed transaction evidence for topology candidates."""  # NEW: PeelChainEvidence
+        hop_rows = {}  # NEW: PeelChainEvidence
+        for _, hop in hops_df.iterrows():  # NEW: PeelChainEvidence
+            address = hop.get("address")  # NEW: PeelChainEvidence
+            if address not in hop_rows:  # NEW: PeelChainEvidence
+                hop_rows[address] = hop  # NEW: PeelChainEvidence
+
+        assessments = []  # NEW: PeelChainEvidence
+        for chain in chains:  # NEW: PeelChainEvidence
+            edge_evidence = []  # NEW: PeelChainEvidence
+            all_edges_have_hashes = len(chain) > 1  # NEW: PeelChainEvidence
+            for source, destination in zip(chain, chain[1:]):  # NEW: PeelChainEvidence
+                edge = G.edges.get((source, destination), {})  # NEW: PeelChainEvidence
+                transactions = edge.get("transactions", []) or []  # NEW: PeelChainEvidence
+                observed_transactions = [  # NEW: PeelChainEvidence
+                    {  # NEW: PeelChainEvidence
+                        "tx_hash": tx.get("hash") or tx.get("tx_hash"),  # NEW: PeelChainEvidence
+                        "block_time": tx.get("block_time"),  # NEW: PeelChainEvidence
+                        "amount": tx.get("weight"),  # NEW: PeelChainEvidence
+                        "asset": tx.get("token"),  # NEW: PeelChainEvidence
+                    }  # NEW: PeelChainEvidence
+                    for tx in transactions  # NEW: PeelChainEvidence
+                    if isinstance(tx, dict)  # NEW: PeelChainEvidence
+                ]  # NEW: PeelChainEvidence
+                has_hash = any(tx["tx_hash"] for tx in observed_transactions)  # NEW: PeelChainEvidence
+                all_edges_have_hashes = all_edges_have_hashes and has_hash  # NEW: PeelChainEvidence
+                edge_evidence.append({  # NEW: PeelChainEvidence
+                    "from": source,  # NEW: PeelChainEvidence
+                    "to": destination,  # NEW: PeelChainEvidence
+                    "transactions": observed_transactions,  # NEW: PeelChainEvidence
+                    "transaction_hash_observed": has_hash,  # NEW: PeelChainEvidence
+                })  # NEW: PeelChainEvidence
+
+            forwarding_wallets = []  # NEW: PeelChainEvidence
+            activity_statuses = []  # NEW: PeelChainEvidence
+            for address in chain[1:-1]:  # NEW: PeelChainEvidence
+                hop = hop_rows.get(address)  # NEW: PeelChainEvidence
+                raw_tx_count = hop.get("tx_count") if hop is not None else None  # NEW: PeelChainEvidence
+                try:  # NEW: PeelChainEvidence
+                    tx_count = int(raw_tx_count)  # NEW: PeelChainEvidence
+                except (TypeError, ValueError):  # NEW: PeelChainEvidence
+                    tx_count = None  # NEW: PeelChainEvidence
+                if tx_count is None:  # NEW: PeelChainEvidence
+                    status = "unknown"  # NEW: PeelChainEvidence
+                elif tx_count > max_tx_count:  # NEW: PeelChainEvidence
+                    status = "above_threshold"  # NEW: PeelChainEvidence
+                else:  # NEW: PeelChainEvidence
+                    status = "within_threshold"  # NEW: PeelChainEvidence
+                activity_statuses.append(status)  # NEW: PeelChainEvidence
+                forwarding_wallets.append({  # NEW: PeelChainEvidence
+                    "address": address,  # NEW: PeelChainEvidence
+                    "tx_count": tx_count,  # NEW: PeelChainEvidence
+                    "activity_status": status,  # NEW: PeelChainEvidence
+                })  # NEW: PeelChainEvidence
+
+            if "above_threshold" in activity_statuses:  # NEW: PeelChainEvidence
+                activity_status = "above_threshold"  # NEW: PeelChainEvidence
+            elif "unknown" in activity_statuses:  # NEW: PeelChainEvidence
+                activity_status = "unknown"  # NEW: PeelChainEvidence
+            else:  # NEW: PeelChainEvidence
+                activity_status = "within_threshold"  # NEW: PeelChainEvidence
+            assessments.append({  # NEW: PeelChainEvidence
+                "chain": list(chain),  # NEW: PeelChainEvidence
+                "forwarding_wallets": forwarding_wallets,  # NEW: PeelChainEvidence
+                "activity_status": activity_status,  # NEW: PeelChainEvidence
+                "transaction_evidence_status": (  # NEW: PeelChainEvidence
+                    "at_least_one_hash_per_edge"  # NEW: PeelChainEvidence
+                    if all_edges_have_hashes else "missing_edge_transaction_hash"  # NEW: PeelChainEvidence
+                ),  # NEW: PeelChainEvidence
+                "edges": edge_evidence,  # NEW: PeelChainEvidence
+                "interpretation": (  # NEW: PeelChainEvidence
+                    "Evidence describes observed topology and transactions only; "  # NEW: PeelChainEvidence
+                    "it does not establish peel intent or continuous fund identity."  # NEW: PeelChainEvidence
+                ),  # NEW: PeelChainEvidence
+            })  # NEW: PeelChainEvidence
+        return assessments  # NEW: PeelChainEvidence
+
     # ── PATH FINDER ──────────────────────────────────────────────
 
     def _native_edge_weight(self, G, u, v):  # NEW: Feature3(USD trace)

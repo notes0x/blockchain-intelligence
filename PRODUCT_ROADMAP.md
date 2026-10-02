@@ -676,6 +676,14 @@ amount proven to reach the exchange. Peel-chain detection is documented as a
 topology candidate only, not proof of intent. These interpretation safeguards
 do not by themselves complete the Phase 3 exit criteria.
 
+An additive peel-chain evidence assessor now reports observed transaction-hash
+availability, per-edge amount/asset fields, and intermediate-wallet activity
+against the detector's existing low-activity threshold. Above-threshold
+forwarders and edges without observed hashes are made explicit; hash presence
+does not imply complete transaction coverage or peel intent. The assessor is
+not yet integrated into CLI output, so user-facing peel-chain validation
+remains open.
+
 **Temporal route assessment (October 2, 2026):** exchange routes now include a
 chronology status based on whether observed edge-transaction timestamps admit
 at least one nondecreasing sequence along the directed path. Missing or
