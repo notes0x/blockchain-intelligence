@@ -29,12 +29,13 @@ increment, not a declaration that every feature is multi-chain.
 Vite production build succeeds with its existing large-bundle advisory.
 Modified Python modules compile and `git diff --check` passes. The migration
 has been reviewed but not applied or executed against a database; database
-validation remains outstanding. This work is in progress and has not been
-merged or pushed.
+validation remains outstanding. The implementation is committed as `5e851a9`
+on the feature worktree; it has not been merged or pushed.
 
-**Next step:** commit the validated identity increment, then continue the
-remaining Phase 1–2 exit criteria. Before applying migration 006, validate it
-against a disposable PostgreSQL database and the production migration process.
+**Next step:** validate migration 006 against a disposable PostgreSQL database
+before applying it through the production migration process. Then continue
+reviewing the remaining Phase 1–2 exit criteria, including chain scope for the
+file-backed watchlist and Layer 1 supplemental label lookups.
 
 ## Latest implementation — Exchange route chronology
 

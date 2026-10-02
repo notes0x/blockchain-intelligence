@@ -649,10 +649,12 @@ being propagated through entity/address access, enrichment, signals, activity
 history, dashboard lookups and writes, and chain-bearing CEX/DEX registries.
 Migration `db/migrations/006_chain_aware_address_identity.sql` is prepared but
 has not been applied to a live database. Focused Python regressions and the
-frontend build/tests pass; full-suite and database migration validation remain
-before this increment is considered complete. The file-backed watchlist and
-some Layer 1 supplemental label sources still need a separate chain-scope
-review, so this work does not yet claim complete multi-chain identity.
+full 625-test Python suite, 144 frontend tests, and production frontend build
+pass. Implementation is committed as `5e851a9`, but database migration
+validation remains before this increment is considered complete. The
+file-backed watchlist and some Layer 1 supplemental label sources still need a
+separate chain-scope review, so this work does not yet claim complete
+multi-chain identity.
 
 ### Phase 3 — Trace and path-quality hardening
 
