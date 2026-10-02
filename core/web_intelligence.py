@@ -9,7 +9,7 @@ import logging
 import math
 import threading
 import time
-from typing import Any, Optional
+from typing import Any, Optional, Protocol
 from urllib.parse import urlparse
 
 import httpx
@@ -105,6 +105,109 @@ class WebMention:
         return asdict(self)
 
 
+class WebSearchProvider(Protocol):
+    """Provider contract for normalized public web search results."""
+
+    @property
+    def is_configured(self) -> bool: ...
+
+    @property
+    def rate_limit_key(self) -> str: ...
+
+    def search_address(self, address: str) -> list[dict]: ...
+
+
+class TavilySearchProvider:
+    """Tavily adapter that returns provider-neutral mention dictionaries."""
+
+    def __init__(
+        self,
+        *,
+        endpoint: str,
+        api_key: str,
+        client: httpx.Client,
+    ):
+        self.endpoint = endpoint
+        self.api_key = api_key
+        self.client = client
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.endpoint)
+
+    @property
+    def rate_limit_key(self) -> str:
+        return self.endpoint
+
+    def search_address(self, address: str) -> list[dict]:
+        request_headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            request_headers["Authorization"] = "Bearer " + self.api_key
+        else:
+            request_headers["X-Tavily-Access-Mode"] = "keyless"
+        response = self.client.post(
+            self.endpoint,
+            json={
+                "query": f'"{address}"',
+                "max_results": PROVIDER_RESULT_CANDIDATE_LIMIT,
+                "search_depth": "basic",
+                "topic": "general",
+                "include_raw_content": "text",
+                "include_answer": False,
+            },
+            headers=request_headers,
+        )
+        response.raise_for_status()
+        return self.parse_response(response.json())
+
+    @staticmethod
+    def parse_response(payload: Any) -> list[dict]:
+        if not isinstance(payload, dict):
+            return []
+        web_pages = payload.get("webPages")
+        web_results = web_pages.get("value", []) if isinstance(web_pages, dict) else []
+        raw_results = payload.get("results") or web_results
+        if not isinstance(raw_results, list):
+            return []
+        seen_urls = set()
+        mentions = []
+        for item in raw_results[:PROVIDER_RESULT_CANDIDATE_LIMIT]:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or item.get("link") or "").strip()
+            title = str(item.get("title") or "").strip()
+            parsed_url = urlparse(url)
+            if (
+                not title
+                or parsed_url.scheme not in {"http", "https"}
+                or not parsed_url.netloc
+                or url in seen_urls
+            ):
+                continue
+            seen_urls.add(url)
+            mention = WebMention(
+                title=title,
+                url=url,
+                snippet=str(
+                    item.get("snippet")
+                    or item.get("description")
+                    or item.get("content")
+                    or ""
+                ).strip(),
+                source_domain=str(
+                    item.get("displayLink") or parsed_url.netloc
+                ).strip(),
+                published_at=(
+                    item.get("published_at")
+                    or item.get("datePublished")
+                    or item.get("published_date")
+                ),
+            ).to_dict()
+            mention["verification_text"] = str(item.get("raw_content") or "")
+            mentions.append(mention)
+        return mentions
+
+
 class WebIntelligenceService:
     """Search public mentions without promoting them to identity labels."""
 
@@ -119,6 +222,7 @@ class WebIntelligenceService:
         llm_enabled: Optional[bool] = None,
         llm_client: Any = None,
         cache_ttl_seconds: int = 21600,
+        provider: Optional[WebSearchProvider] = None,
     ):
         configured_endpoint = getattr(
             config, "web_search_endpoint", "https://api.tavily.com/search"
@@ -130,6 +234,15 @@ class WebIntelligenceService:
         )
         self.max_results = max(1, min(int(max_results), PROVIDER_RESULT_CANDIDATE_LIMIT))
         self.client = client or httpx.Client(timeout=10.0)
+        self.provider = (
+            provider
+            if provider is not None
+            else TavilySearchProvider(
+                endpoint=self.endpoint,
+                api_key=self.api_key,
+                client=self.client,
+            )
+        )
         self.evidence_store = evidence_store or EvidenceStore()
         self.llm_enabled = (
             getattr(config, "web_intelligence_llm_enabled", False)
@@ -168,7 +281,7 @@ class WebIntelligenceService:
                 chain=normalized_chain,
                 address=normalized_address,
             )
-        if not self.endpoint:
+        if not self.provider.is_configured:
             return self._state("not_configured")
 
         retry_after = self._provider_retry_after()
@@ -176,25 +289,7 @@ class WebIntelligenceService:
             return self._rate_limited_state(retry_after)
 
         try:
-            request_headers = {"Content-Type": "application/json"}
-            if self.api_key:
-                request_headers["Authorization"] = "Bearer " + self.api_key
-            else:
-                request_headers["X-Tavily-Access-Mode"] = "keyless"
-            response = self.client.post(
-                self.endpoint,
-                json={
-                    "query": f'"{normalized_address}"',
-                    "max_results": PROVIDER_RESULT_CANDIDATE_LIMIT,
-                    "search_depth": "basic",
-                    "topic": "general",
-                    "include_raw_content": "text",
-                    "include_answer": False,
-                },
-                headers=request_headers,
-            )
-            response.raise_for_status()
-            mentions = self._parse_mentions(response.json())
+            mentions = self.provider.search_address(normalized_address)
             candidate_count = len(mentions)
             verified_mentions = []
             unverifiable_count = 0
@@ -421,50 +516,9 @@ class WebIntelligenceService:
             logger.warning("Web intelligence cache lookup failed: %s", exc)
             return []
 
-    def _parse_mentions(self, payload: Any) -> list[dict]:
-        if not isinstance(payload, dict):
-            return []
-        web_pages = payload.get("webPages")
-        web_results = web_pages.get("value", []) if isinstance(web_pages, dict) else []
-        raw_results = payload.get("results") or web_results
-        if not isinstance(raw_results, list):
-            return []
-        seen_urls = set()
-        mentions = []
-        for item in raw_results[:PROVIDER_RESULT_CANDIDATE_LIMIT]:
-            if not isinstance(item, dict):
-                continue
-            url = str(item.get("url") or item.get("link") or "").strip()
-            title = str(item.get("title") or "").strip()
-            parsed_url = urlparse(url)
-            if (
-                not title
-                or parsed_url.scheme not in {"http", "https"}
-                or not parsed_url.netloc
-                or url in seen_urls
-            ):
-                continue
-            seen_urls.add(url)
-            mentions.append(WebMention(
-                title=title,
-                url=url,
-                snippet=str(
-                    item.get("snippet")
-                    or item.get("description")
-                    or item.get("content")
-                    or ""
-                ).strip(),
-                source_domain=str(
-                    item.get("displayLink") or parsed_url.netloc
-                ).strip(),
-                published_at=(
-                    item.get("published_at")
-                    or item.get("datePublished")
-                    or item.get("published_date")
-                ),
-            ).to_dict())
-            mentions[-1]["verification_text"] = str(item.get("raw_content") or "")
-        return mentions
+    @staticmethod
+    def _parse_mentions(payload: Any) -> list[dict]:
+        return TavilySearchProvider.parse_response(payload)
 
     @staticmethod
     def _verify_exact_address(mention: dict, address: str) -> Optional[dict]:
@@ -705,19 +759,21 @@ class WebIntelligenceService:
 
     def _set_provider_cooldown(self, seconds: int) -> None:
         with _provider_cooldown_lock:
-            _provider_cooldown_until[self.endpoint] = max(
-                _provider_cooldown_until.get(self.endpoint, 0.0),
+            rate_limit_key = self.provider.rate_limit_key
+            _provider_cooldown_until[rate_limit_key] = max(
+                _provider_cooldown_until.get(rate_limit_key, 0.0),
                 time.monotonic() + seconds,
             )
 
     def _provider_retry_after(self) -> int:
+        rate_limit_key = self.provider.rate_limit_key
         with _provider_cooldown_lock:
             remaining = (
-                _provider_cooldown_until.get(self.endpoint, 0.0)
+                _provider_cooldown_until.get(rate_limit_key, 0.0)
                 - time.monotonic()
             )
             if remaining <= 0:
-                _provider_cooldown_until.pop(self.endpoint, None)
+                _provider_cooldown_until.pop(rate_limit_key, None)
         return max(0, math.ceil(remaining))
 
     @classmethod

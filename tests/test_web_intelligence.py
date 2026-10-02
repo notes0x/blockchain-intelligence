@@ -5,7 +5,10 @@ from unittest.mock import MagicMock
 
 import httpx
 
-from core.web_intelligence import WebIntelligenceService
+from core.web_intelligence import (
+    TavilySearchProvider,
+    WebIntelligenceService,
+)
 
 
 def _tool_use(name, input_data):
@@ -82,6 +85,65 @@ def test_search_deduplicates_results_and_persists_reported_mentions():
     assert client.post.call_args.kwargs["headers"]["Authorization"].startswith("Bearer ")
     assert all(call.kwargs["chain"] == "ethereum" for call in evidence.create_linked_record.call_args_list)
     assert all(call.kwargs["status"] == "reported" for call in evidence.create_linked_record.call_args_list)
+
+
+def test_search_accepts_a_provider_implementation_without_tavily_details():
+    provider = MagicMock()
+    provider.is_configured = True
+    provider.rate_limit_key = "test-provider"
+    provider.search_address.return_value = [{
+        "title": "Report",
+        "url": "https://news.example/report",
+        "snippet": "A report about 0xabc.",
+        "source_domain": "news.example",
+        "verification_text": "The report mentions 0xabc.",
+    }]
+    evidence = MagicMock()
+    evidence.create_record.return_value = {"id": "ev-1"}
+    service = WebIntelligenceService(
+        endpoint="",
+        provider=provider,
+        evidence_store=evidence,
+    )
+
+    result = service.search_address(address="0xabc")
+
+    provider.search_address.assert_called_once_with("0xabc")
+    assert result["mentions"][0]["evidence_id"] == "ev-1"
+    assert result["mentions"][0]["address_match_verified"] is True
+
+
+def test_tavily_provider_owns_request_and_normalizes_response():
+    client = MagicMock()
+    response = MagicMock()
+    response.json.return_value = {
+        "results": [{
+            "title": "Report",
+            "url": "https://news.example/report",
+            "content": "Source text",
+        }]
+    }
+    client.post.return_value = response
+    provider = TavilySearchProvider(
+        endpoint="https://api.tavily.com/search",
+        api_key="secret",
+        client=client,
+    )
+
+    mentions = provider.search_address("0xabc")
+
+    assert provider.is_configured is True
+    assert provider.rate_limit_key == "https://api.tavily.com/search"
+    assert mentions == [{
+        "title": "Report",
+        "url": "https://news.example/report",
+        "snippet": "Source text",
+        "source_domain": "news.example",
+        "published_at": None,
+        "claim_status": "reported",
+        "verification_text": "",
+    }]
+    assert client.post.call_args.kwargs["headers"]["Authorization"] == "Bearer secret"
 
 
 def test_search_returns_up_to_twenty_verified_mentions_by_default():
