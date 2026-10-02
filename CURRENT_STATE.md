@@ -1,4 +1,47 @@
-# Current State — October 1, 2026 (Analyst Feedback)
+# Current State — October 2, 2026
+
+## Latest handoff — October 2, 2026
+
+Local `main` includes merge commit `b3894d2` (`Merge branch
+'agents/i-want-you-to-take-a-look-at'`). It brings in three commits from the
+feature branch:
+
+- `14a5911 feat: back off after public search rate limits` — honors bounded
+  `Retry-After` cooldowns, suppresses repeated provider requests, continues
+  serving fresh cached evidence, and explains throttling in the Investigate UI.
+- `b146c4d refactor: isolate Tavily behind search provider interface` — adds
+  `WebSearchProvider` and a Tavily adapter while preserving existing behavior.
+- `5808597 test: add trace classification safety fixtures` — regression tests
+  for known infrastructure halts, unknown contracts, volume-probe failure,
+  and successful high-volume classification.
+
+The roadmap conflict during merge was resolved by retaining Phase 4's completed
+status and adding the Phase 3 coverage note and Phase 5 provider updates to
+`PRODUCT_ROADMAP.md`. Local `main` is clean and four commits ahead of
+`origin/main`; no push has been performed.
+
+**Validation actually run:**
+- On merged `main`, 292 tests passed across
+  `tests/test_multi_hop_tracer.py`, `tests/test_web_intelligence.py`, and
+  `tests/test_api_endpoints.py`.
+- Before merge, all 144 frontend tests passed and `npm run build` succeeded.
+  The build reports the existing non-blocking large-bundle warning.
+- One existing `websockets.legacy` deprecation warning appears in Python tests.
+
+**Current roadmap status:** Phase 5's four safety exit criteria have coverage
+for citations, non-promotion of reported leads, non-blocking visible failures,
+and prompt-injection/unsupported-output handling. The provider interface
+currently has only a Tavily implementation. Provider cooldown state is
+process-local, so separate Flask workers do not share it. Phase 3 has new
+classification-safety fixtures, but its broader path-quality exit criteria
+remain incomplete; the fixtures do not themselves change production behavior.
+
+**Next concrete step:** continue Phase 3 accuracy work with bounded trace
+fixtures for path-level false positives (such as peel chains and infrastructure
+routes), ensuring outputs distinguish observed transfers from inferred
+relationships. Do not reopen AI comparison unless the user requests it.
+
+## Background implementation notes
 
 ## Handoff summary — October 1, 2026
 
@@ -45,7 +88,7 @@ The feedback feature addresses **Priority 4 — Signal quality and calibration**
 it provides a mechanism for analysts to tag signals as true/false positives
 without deleting or hiding them, enabling historical evaluation of detector
 false-positive and false-negative rates.
-feature complete and wants to move on. Do not make further comparison changes
+The analyst-feedback feature is complete; do not make further comparison changes
 or require another comparison retest unless the user reopens this area. Keep
 both the rejected and successful runs documented as variable live outcomes;
 the rejected run is not a “no conflicts” result, and the successful candidates
@@ -53,10 +96,9 @@ are not verified contradictions. The separate “Excerpt selection: rejected”
 message applies to search-time quotation selection, not comparison.
 
 ## Next actions
-1. Move on from AI comparison. Review roadmap Phases 1–4 against their exit
-   criteria and identify the highest-impact accuracy gap outside comparison.
-2. Propose or begin the next bounded implementation based on that audit, with
-   tests and progress-document updates.
+1. Continue Phase 3 trace-accuracy work with path-level false-positive fixtures.
+2. Keep `CURRENT_STATE.md` and `PRODUCT_ROADMAP.md` updated after each
+   implementation, recording validation actually run and merge/push state.
 
 To resume in a new chat, read `CURRENT_STATE.md`, `PRODUCT_ROADMAP.md`,
 `CANONICAL_CONTRACTS.md`, and `INVESTIGATION_OUTPUT_SPEC.md`; verify the
@@ -158,11 +200,10 @@ Analyst decisions are stored append-only in
 reference the investigation result and active case. The latest decision is
 restored on subsequent searches.
 
-The manual comparison control has passed live validation on local `main`. A
-conservative prompt refinement is in place and all 586 Python tests pass; it
-has not yet been evaluated against real model responses on controlled source
-pairs. The next priority is that precision evaluation, followed by review of
-Phases 1–4 against their acceptance criteria.
+The manual comparison control passed live validation on local `main`. A
+conservative prompt refinement is in place; its precision impact has not been
+evaluated against controlled real-model source pairs. The user has asked to
+move on from comparison; do not schedule further comparison work unless asked.
 Tavily's POST REST adapter is the default, with keyless Search mode when
 `WEB_SEARCH_API_KEY` is unset; its live response shape was smoke-tested
 separately.
@@ -170,6 +211,6 @@ separately.
 Historical “remaining” items from earlier sessions are not authoritative
 without verification against the current code and product roadmap.
 
-## Test count: 586 Python + 141 frontend
-## Build: `cd dashboard/frontend && npm run build` (NOT react-scripts)
+## Historical baseline: 586 Python + 141 frontend tests
+## Frontend build: `cd dashboard/frontend && npm run build` (NOT react-scripts)
 ## DB: UNIQUE(tx_hash) on signal_events
