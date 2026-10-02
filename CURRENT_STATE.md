@@ -90,7 +90,7 @@ rather than being described as solved.
 frontend tests pass and the production build succeeds with its existing
 large-bundle advisory. Modified Python modules compile and `git diff --check`
 passes. Implementation commit `c789303` is in the feature worktree and is
-being merged into `main`.
+included in `main` at `d612339`, pushed to `origin/main`.
 
 **Remaining chain gap:** Layer 1 wallet-investigation and multi-hop
 classification still use address-only static label lookups. Continue by

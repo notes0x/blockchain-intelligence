@@ -664,8 +664,8 @@ still use address-only static lookup and are not yet chain-aware. They remain
 a known follow-up before claiming complete multi-chain identity.
 
 All 632 Python tests and 144 frontend tests pass, and the production frontend
-build succeeds. The follow-up is in commit `c789303` and is being merged; see
-`CURRENT_STATE.md` for current publish status.
+build succeeds. The implementation commit `c789303` is included in
+`d612339`, pushed to `origin/main`.
 
 ### Phase 3 — Trace and path-quality hardening
 
