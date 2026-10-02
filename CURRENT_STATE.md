@@ -1,4 +1,51 @@
-# Current State — October 2, 2026 (Trace Evidence)
+# Current State — October 2, 2026
+
+## Latest handoff — October 2, 2026
+
+Local `main` includes merge commits `b3894d2` and `ab91b6a`. The latter brings
+in commit `40b045a test: cover exchange route evidence and cutoff`, adding
+fixtures that confirm exchange routes consist of observed transaction-backed
+edges and exclude destinations beyond the requested hop cutoff. No production
+logic changed in this increment.
+
+Merge `b3894d2` brings in three earlier commits from the feature branch:
+
+- `14a5911 feat: back off after public search rate limits` — honors bounded
+  `Retry-After` cooldowns, suppresses repeated provider requests, continues
+  serving fresh cached evidence, and explains throttling in the Investigate UI.
+- `b146c4d refactor: isolate Tavily behind search provider interface` — adds
+  `WebSearchProvider` and a Tavily adapter while preserving existing behavior.
+- `5808597 test: add trace classification safety fixtures` — regression tests
+  for known infrastructure halts, unknown contracts, volume-probe failure,
+  and successful high-volume classification.
+
+The roadmap merge conflict was resolved by retaining Phase 4's completed
+status and incorporating the Phase 3 trace evidence and chain-aware identity
+updates. Merge commit `200ac0e` includes the chain-aware identity implementation
+from `5e851a9`. Migration 006 has now been applied to the configured local
+`onchain_intel` database after a backup and successful disposable-clone test.
+
+**Validation actually run:**
+- After merge, all 625 Python tests passed; all 144 frontend tests passed and
+  `npm run build` succeeded. The build reports the existing non-blocking
+  large-bundle warning.
+- Migration 006 succeeded on a disposable clone restored from the backup and
+  on the configured local PostgreSQL 16.15 database. Verification confirmed
+  the new composite primary/unique keys and chain-aware label foreign key, with
+  existing table row counts retained.
+- A private pre-migration database dump was saved under session storage; it was
+  not added to the repository.
+- One existing `websockets.legacy` deprecation warning appears in Python tests.
+- The merge and documentation commits were pushed to `origin/main` at
+  `9597b62`.
+
+**Current roadmap status:** Phase 5's four safety exit criteria have coverage
+for citations, non-promotion of reported leads, non-blocking visible failures,
+and prompt-injection/unsupported-output handling. The provider interface
+currently has only a Tavily implementation. Provider cooldown state is
+process-local, so separate Flask workers do not share it. Phase 3 has new
+classification-safety fixtures, but its broader path-quality exit criteria
+remain incomplete; the fixtures do not themselves change production behavior.
 
 ## Latest implementation — Chain-aware address identity
 
@@ -20,8 +67,9 @@ does not leak to a same-address node on another chain.
 The migration preserves existing rows, backfills legacy label/job chains,
 normalizes chain names, and replaces address-only keys and transaction
 deduplication constraints. It passed on a disposable restored clone and was
-applied to the configured local PostgreSQL database. The implementation was
-merged and pushed to `origin/main` in `1c9b40c`.
+applied to the configured local PostgreSQL 16.15 `onchain_intel` database.
+The implementation was merged and pushed to `origin/main` in `1c9b40c`; row
+counts and key/FK constraints were verified after migration.
 
 ## Follow-up — chain-scoped watchlist and supplemental lookup
 
@@ -41,11 +89,13 @@ rather than being described as solved.
 **Validation:** the complete Python suite passes (632 tests); all 144
 frontend tests pass and the production build succeeds with its existing
 large-bundle advisory. Modified Python modules compile and `git diff --check`
-passes. The follow-up is not yet committed or merged.
+passes. Implementation commit `c789303` is in the feature worktree and is
+being merged into `main`.
 
-**Next step:** decide whether to extend chain-aware label resolution into the
-Layer 1 investigator/tracer without violating their additive-only constraint,
-then commit and merge the validated watchlist/dashboard increment.
+**Remaining chain gap:** Layer 1 wallet-investigation and multi-hop
+classification still use address-only static label lookups. Continue by
+assessing an additive-only integration for these paths; do not claim full
+multi-chain identity until that behavior is addressed and tested.
 
 ## Latest implementation — Exchange route chronology
 
@@ -73,7 +123,7 @@ topology candidate, not proof of intent.
 **Validation:** all 43 tests in `tests/test_multi_hop_tracer.py` pass, and
 `multi_hop_tracer.py` compiles. The base chronology change is committed as
 `11b0a45`, auditable evidence in `b0620a7`, and per-edge amount/asset display
-in `371bfeb`. These increments have not been merged or pushed.
+in `371bfeb`.
 
 ## Peel-chain candidate evidence
 
@@ -97,80 +147,71 @@ are individually marked. The legacy detector remains unchanged.
 
 **Validation:** all 47 tests in `tests/test_multi_hop_tracer.py` pass, and
 `multi_hop_tracer.py` compiles. The implementation is committed on
-`agents/i-want-you-to-take-a-look-at`; it has not been merged or pushed.
+the feature branch and is included in the pending merge to `main`.
 
-Phase 1–2 review has started; the chain-aware identity gap and implementation
-status are recorded above. After validating this increment, continue with the
-remaining Phase 1–2 exit criteria and then the next highest-impact roadmap gap
-outside trace work.
+The chain-aware address identity implementation and migration status are
+recorded above. Continue with migration preflight, then review the remaining
+Phase 1–2 gaps, including chain scope for the file-backed watchlist and Layer 1
+supplemental label sources.
 
 ## Background implementation notes
 
 ## Handoff summary — October 1, 2026
 
-The feature branch `agents/system-capabilities-and-results` was fast-forward
-merged into local `main`; its comparison change is `d353be1 feat: make source
-comparison manual`. The conservative comparison criteria were committed as
-`66c550d fix: tighten source comparison criteria`; status-specific comparison
-diagnostics were committed as `590c05d fix: clarify comparison failure
-diagnostics`. The progress update was committed as
-`bd70b1a docs: update comparison diagnostics handoff`. No remote push was
-performed.
+The feature branch `agents/i-want-you-to-take-a-look-at` was fast-forward
+merged into local `main` and brings two implementations:
 
-The latest product change makes cross-source AI comparison manual: run
-**PUBLIC INTELLIGENCE** to retrieve and persist mentions, then click the
-prominent amber **RUN AI COMPARISON** button if you want to spend AI credits
-screening the snippets. Search-time exact-quote selection is a separate AI
-call and can still run during search if `WEB_INTELLIGENCE_LLM_ENABLED=true`.
-Comparison inputs are persisted evidence IDs; the server reloads their source
-snippets and never trusts browser-provided quote text.
+1. **Shared dashboard formatting helpers** (`cb712da refactor: share dashboard formatting helpers`)
+   — centralized ETH, USD, date, and address formatting across 6+ component surfaces; reduces
+   duplication and ensures consistency.
 
-Validation on merged `main`: **586 Python tests passed**, **141 frontend tests
-passed**, and the Vite production build succeeded. There is one existing
-websockets deprecation warning and a non-blocking Vite large-bundle warning.
+2. **Analyst signal feedback** (`a136d5d feat: add analyst signal feedback`)
+   — append-only `useful` / `noisy` reviews in the Signals detail panel; feedback is saved
+   as history and restored when signals reload; feedback does not change detector scores.
+   Migration: `db/migrations/005_signal_reviews.sql`.
 
-Before the manual trigger was implemented, the user tested Public Intelligence
-and saw eight mentions plus many possible-contradiction candidates. Some
-appeared to be corroborating or differently rounded reports rather than real
-conflicts. This is the reason the comparison was made analyst-triggered; AI
-candidates still require human verification. The user has confirmed the live
-flow works on `main`: Public Intelligence results load, comparison is not
-automatic, and the user-triggered comparison works. This closes the
-outstanding live-validation item for this feature.
+The latest product change introduces signal calibration: analysts can now mark detected
+signals useful or noisy **from the Signals detail panel**. These reviews are stored
+append-only and retrieved on reload. The feature closes a Phase 4 gap (analyst feedback loop
+for signal quality).
 
-The source titles in extracted quotations and comparison cards are already
-clickable links to their reports; this was verified in the existing frontend
-code, so no duplicate link implementation was needed. The latest precision
-refinement makes the comparison prompt more conservative: it tells the model
-to require explicit incompatible claims about the same fact, scope, metric,
-units, and timeframe, and to omit differences explainable by rounding,
-estimation, corroboration, or different event stages. This is prompt guidance,
-not deterministic fact verification; its effect still needs controlled live
-evaluation.
+Validation on merged `main`: **217 Python API tests passed**, **144 frontend tests
+passed**, and the Vite production build succeeded. The user confirmed both features are
+visible and functional on the live dashboard.
 
-In the user's latest live run on the same address, **RUN AI COMPARISON** was
-clicked but the UI displayed “AI screening could not produce validated,
-source-cited candidate conflicts.” This is a failed/rejected screening result,
-not a verified “no conflicts” result. The user had previously seen candidates
-for this address. It is not established whether the changed prompt caused the
-difference; the response's exact analysis status/warning and matching server
-log were not captured. The local `logs/dashboard.log` has no matching
-comparison entry.
+**Signal feedback workflow:** select a signal in **Signals** tab, scroll to the
+**ANALYST FEEDBACK** section in the right-hand detail panel, and choose **✓ USEFUL**
+or **⚠ NOISY**. The button color and border highlight the current saved choice.
+Feedback is append-only (only the latest choice is displayed), does not change
+the signal's score or pattern, and persists across browser sessions.
 
-The UI has now been updated to distinguish `failed`, `rejected`,
-`evidence_unavailable`, and `insufficient_evidence`, explain what each means,
-and display returned warning codes/messages. Frontend tests and the production
-build pass for this diagnostic change. The user considers the AI-comparison
-feature complete and wants to move on. Do not make further comparison changes
+**Implementation details:**
+- Backend: `POST /api/signals/<id>/review` appends to `signal_reviews` table;
+  `GET /api/signals` returns the latest `analyst_feedback` disposition via a
+  `LEFT JOIN LATERAL` subquery.
+- Frontend: `SignalDetail` component accepts `onReview` callback; `handleReview`
+  POSTs disposition and updates local state; error handling shows feedback failures.
+- Database: `signal_reviews` table is append-only with `UNIQUE` constraint on
+  `(signal_id, created_at DESC, id DESC)` index for fast latest-lookup;
+  `ON DELETE RESTRICT` prevents accidental signal deletion.
+- Tests: 8 new test cases cover useful/noisy feedback, invalid dispositions,
+  missing signals, L2 unavailability, and database errors.
+
+The feedback feature addresses **Priority 4 — Signal quality and calibration**:
+it provides a mechanism for analysts to tag signals as true/false positives
+without deleting or hiding them, enabling historical evaluation of detector
+false-positive and false-negative rates.
+The analyst-feedback feature is complete; do not make further comparison changes
 or require another comparison retest unless the user reopens this area. Keep
-the rejected run documented as a known limitation, not a “no conflicts” result
-or proof of improved precision.
+both the rejected and successful runs documented as variable live outcomes;
+the rejected run is not a “no conflicts” result, and the successful candidates
+are not verified contradictions. The separate “Excerpt selection: rejected”
+message applies to search-time quotation selection, not comparison.
 
 ## Next actions
-1. Move on from AI comparison. Review roadmap Phases 1–4 against their exit
-   criteria and identify the highest-impact accuracy gap outside comparison.
-2. Propose or begin the next bounded implementation based on that audit, with
-   tests and progress-document updates.
+1. Continue Phase 3 trace-accuracy work with path-level false-positive fixtures.
+2. Keep `CURRENT_STATE.md` and `PRODUCT_ROADMAP.md` updated after each
+   implementation, recording validation actually run and merge/push state.
 
 To resume in a new chat, read `CURRENT_STATE.md`, `PRODUCT_ROADMAP.md`,
 `CANONICAL_CONTRACTS.md`, and `INVESTIGATION_OUTPUT_SPEC.md`; verify the
@@ -272,11 +313,10 @@ Analyst decisions are stored append-only in
 reference the investigation result and active case. The latest decision is
 restored on subsequent searches.
 
-The manual comparison control has passed live validation on local `main`. A
-conservative prompt refinement is in place and all 586 Python tests pass; it
-has not yet been evaluated against real model responses on controlled source
-pairs. The next priority is that precision evaluation, followed by review of
-Phases 1–4 against their acceptance criteria.
+The manual comparison control passed live validation on local `main`. A
+conservative prompt refinement is in place; its precision impact has not been
+evaluated against controlled real-model source pairs. The user has asked to
+move on from comparison; do not schedule further comparison work unless asked.
 Tavily's POST REST adapter is the default, with keyless Search mode when
 `WEB_SEARCH_API_KEY` is unset; its live response shape was smoke-tested
 separately.
@@ -284,6 +324,6 @@ separately.
 Historical “remaining” items from earlier sessions are not authoritative
 without verification against the current code and product roadmap.
 
-## Test count: 586 Python + 141 frontend
-## Build: `cd dashboard/frontend && npm run build` (NOT react-scripts)
+## Historical baseline: 586 Python + 141 frontend tests
+## Frontend build: `cd dashboard/frontend && npm run build` (NOT react-scripts)
 ## DB: UNIQUE(tx_hash) on signal_events

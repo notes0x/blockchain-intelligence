@@ -104,6 +104,7 @@ psql -h localhost -U postgres -d onchain_intel -f db/migrations/002_evidence_rev
 psql -h localhost -U postgres -d onchain_intel -f db/migrations/003_web_evidence_case_artifacts.sql
 psql -h localhost -U postgres -d onchain_intel -f db/migrations/004_web_contradiction_reviews.sql
 psql -h localhost -U postgres -d onchain_intel -f db/migrations/005_signal_reviews.sql
+psql -h localhost -U postgres -d onchain_intel -f db/migrations/006_chain_aware_address_identity.sql
 ```
 > The dashboard works without a database (Layer 2 routes degrade gracefully),
 > but case management, entity intelligence, signal feedback, and signals require it.
