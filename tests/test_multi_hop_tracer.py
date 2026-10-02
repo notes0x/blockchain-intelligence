@@ -372,14 +372,14 @@ class TestExchangePathEvidence:
             "seed",
             "middle",
             transactions=[
-                {"block_time": "2026-01-01T00:00:00Z"},
-                {"block_time": "2026-01-03T00:00:00Z"},
+                {"hash": "0xfirst-early", "block_time": "2026-01-01T00:00:00Z"},
+                {"hash": "0xfirst-late", "block_time": "2026-01-03T00:00:00Z"},
             ],
         )
         graph.add_edge(
             "middle",
             "exchange",
-            transactions=[{"block_time": "2026-01-02T00:00:00Z"}],
+            transactions=[{"hash": "0xsecond", "block_time": "2026-01-02T00:00:00Z"}],
         )
 
         chronology = MultiHopTracer._route_chronology(
@@ -391,6 +391,20 @@ class TestExchangePathEvidence:
             "status": "temporally_plausible",
             "start": "2026-01-01T00:00:00+00:00",
             "end": "2026-01-02T00:00:00+00:00",
+            "evidence": [
+                {
+                    "from": "seed",
+                    "to": "middle",
+                    "tx_hash": "0xfirst-early",
+                    "block_time": "2026-01-01T00:00:00+00:00",
+                },
+                {
+                    "from": "middle",
+                    "to": "exchange",
+                    "tx_hash": "0xsecond",
+                    "block_time": "2026-01-02T00:00:00+00:00",
+                },
+            ],
         }
 
         graph.edges["seed", "middle"]["transactions"] = [
@@ -419,7 +433,12 @@ class TestExchangePathEvidence:
             ["seed", "middle", "exchange"],
         )
 
-        assert chronology == {"status": "unknown", "start": None, "end": None}
+        assert chronology == {
+            "status": "unknown",
+            "start": None,
+            "end": None,
+            "evidence": [],
+        }
 
 
 class TestNativeEdgeWeight:

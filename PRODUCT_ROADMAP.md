@@ -680,7 +680,9 @@ do not by themselves complete the Phase 3 exit criteria.
 chronology status based on whether observed edge-transaction timestamps admit
 at least one nondecreasing sequence along the directed path. Missing or
 incomplete timestamps produce `unknown`; incompatible known timestamps produce
-`not_supported`. This assessment does not filter paths or claim fund continuity.
+`not_supported`. Temporally plausible results expose the selected transaction
+hashes and timestamps per edge so the assessment can be audited. This does not
+filter paths or claim fund continuity.
 
 ### Phase 4 — Signal calibration and monitoring
 
