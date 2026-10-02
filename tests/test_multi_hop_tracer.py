@@ -331,6 +331,12 @@ class TestExchangePathEvidence:
         assert len(paths) == 1
         assert paths[0]["path"] == ["seed", "intermediate", "exchange"]
         assert paths[0]["destination_label"] == "Known Exchange"
+        assert paths[0]["total_eth"] == 9.0
+        assert paths[0]["gross_edge_eth"] == paths[0]["total_eth"]
+        assert paths[0]["amount_basis"] == "gross_sum_of_native_transfer_amounts_across_edges"
+        assert paths[0]["fund_continuity"] == "unverified"
+        assert "does not prove" in paths[0]["interpretation"]
+        assert paths[0]["chronology_status"] == "unknown"
         assert paths[0]["path"][0] != paths[0]["destination"]
         assert [
             graph.edges[paths[0]["path"][index], paths[0]["path"][index + 1]]
@@ -357,6 +363,232 @@ class TestExchangePathEvidence:
         )
 
         assert paths == []
+
+    def test_temporal_ordering_can_support_or_rule_out_a_route(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge(
+            "seed",
+            "middle",
+            transactions=[
+                {
+                    "hash": "0xfirst-early",
+                    "block_time": "2026-01-01T00:00:00Z",
+                    "weight": 5.0,
+                    "token": "ETH",
+                },
+                {
+                    "hash": "0xfirst-late",
+                    "block_time": "2026-01-03T00:00:00Z",
+                    "weight": 2.0,
+                    "token": "ETH",
+                },
+            ],
+        )
+        graph.add_edge(
+            "middle",
+            "exchange",
+            transactions=[{
+                "hash": "0xsecond",
+                "block_time": "2026-01-02T00:00:00Z",
+                "weight": 100.0,
+                "token": "USDT",
+            }],
+        )
+
+        chronology = MultiHopTracer._route_chronology(
+            graph,
+            ["seed", "middle", "exchange"],
+        )
+
+        assert chronology == {
+            "status": "temporally_plausible",
+            "start": "2026-01-01T00:00:00+00:00",
+            "end": "2026-01-02T00:00:00+00:00",
+            "evidence": [
+                {
+                    "from": "seed",
+                    "to": "middle",
+                    "tx_hash": "0xfirst-early",
+                    "block_time": "2026-01-01T00:00:00+00:00",
+                    "amount": 5.0,
+                    "asset": "ETH",
+                },
+                {
+                    "from": "middle",
+                    "to": "exchange",
+                    "tx_hash": "0xsecond",
+                    "block_time": "2026-01-02T00:00:00+00:00",
+                    "amount": 100.0,
+                    "asset": "USDT",
+                },
+            ],
+        }
+
+        graph.edges["seed", "middle"]["transactions"] = [
+            {"block_time": "2026-01-03T00:00:00Z"}
+        ]
+        chronology = MultiHopTracer._route_chronology(
+            graph,
+            ["seed", "middle", "exchange"],
+        )
+
+        assert chronology["status"] == "not_supported"
+
+    def test_temporal_ordering_is_unknown_when_edge_timestamps_are_missing(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge("seed", "middle", transactions=[{"block_time": None}])
+        graph.add_edge(
+            "middle",
+            "exchange",
+            transactions=[{"block_time": "2026-01-02T00:00:00Z"}],
+        )
+
+        chronology = MultiHopTracer._route_chronology(
+            graph,
+            ["seed", "middle", "exchange"],
+        )
+
+        assert chronology == {
+            "status": "unknown",
+            "start": None,
+            "end": None,
+            "evidence": [],
+        }
+
+
+class TestPeelChainEvidence:
+    @staticmethod
+    def _bare_tracer():
+        return MultiHopTracer.__new__(MultiHopTracer)
+
+    def test_reports_high_activity_intermediate_and_transaction_evidence(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge(
+            "source",
+            "service_wallet",
+            transactions=[{
+                "hash": "0xfirst",
+                "block_time": "2026-01-01T00:00:00Z",
+                "weight": 2.0,
+                "token": "ETH",
+            }],
+        )
+        graph.add_edge(
+            "service_wallet",
+            "destination",
+            transactions=[{
+                "tx_hash": "0xsecond",
+                "block_time": "2026-01-02T00:00:00Z",
+                "weight": 100.0,
+                "token": "USDT",
+            }],
+        )
+
+        assessments = self._bare_tracer().assess_peel_chain_evidence(
+            graph,
+            [["source", "service_wallet", "destination"]],
+            pd.DataFrame([{"address": "service_wallet", "tx_count": 25}]),
+        )
+
+        assert assessments[0]["activity_status"] == "above_threshold"
+        assert assessments[0]["forwarding_wallets"] == [{
+            "address": "service_wallet",
+            "tx_count": 25,
+            "activity_status": "above_threshold",
+        }]
+        assert assessments[0]["transaction_evidence_status"] == "at_least_one_hash_per_edge"
+        assert assessments[0]["edges"][1]["transactions"][0]["asset"] == "USDT"
+        assert "does not establish peel intent" in assessments[0]["interpretation"]
+
+    def test_missing_hashes_or_activity_counts_remain_explicitly_unknown(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge("source", "forwarder", transactions=[{"weight": 1.0}])
+        graph.add_edge("forwarder", "destination", transactions=[])
+
+        assessments = self._bare_tracer().assess_peel_chain_evidence(
+            graph,
+            [["source", "forwarder", "destination"]],
+            pd.DataFrame(),
+        )
+
+        assert assessments[0]["activity_status"] == "unknown"
+        assert assessments[0]["forwarding_wallets"][0]["tx_count"] is None
+        assert assessments[0]["transaction_evidence_status"] == "missing_edge_transaction_hash"
+        assert assessments[0]["edges"][0]["transaction_hash_observed"] is False
+
+    def test_trace_assessment_excludes_cycle_nodes_and_keeps_linear_candidates(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge("source", "forwarder-a", transactions=[{"hash": "0x1"}])
+        graph.add_edge("forwarder-a", "forwarder-b", transactions=[{"hash": "0x2"}])
+        graph.add_edge("forwarder-b", "destination", transactions=[{"hash": "0x3"}])
+        graph.add_edge("cycle-a", "cycle-b")
+        graph.add_edge("cycle-b", "cycle-a")
+        hops = pd.DataFrame([
+            {"address": "forwarder-a", "tx_count": 25},
+            {"address": "forwarder-b", "tx_count": 3},
+        ])
+
+        result = self._bare_tracer()._assess_trace_peel_chains(graph, hops)
+
+        assert result["cycles_excluded"] == 2
+        assert len(result["assessments"]) == 1
+        assert result["assessments"][0]["chain"] == [
+            "forwarder-a",
+            "forwarder-b",
+            "destination",
+        ]
+        assert result["assessments"][0]["cycle_nodes_excluded"] is False
+        assert result["assessments"][0]["activity_status"] == "above_threshold"
+
+    def test_print_trace_surfaces_candidate_evidence_as_advisory(self, capsys):
+        import networkx as nx
+
+        tracer = self._bare_tracer()
+        tracer.chain = "ethereum"
+        tracer.chain_cfg = {"native_token": "ETH"}
+        graph = nx.DiGraph()
+        assessment = {
+            "chain": ["source-address", "service-wallet", "exchange-address"],
+            "activity_status": "above_threshold",
+            "transaction_evidence_status": "at_least_one_hash_per_edge",
+            "cycle_nodes_excluded": False,
+            "edges": [{
+                "from": "source-address",
+                "to": "service-wallet",
+                "transactions": [{
+                    "tx_hash": "0xfirst",
+                    "block_time": "2026-01-01T00:00:00Z",
+                    "amount": 2.0,
+                    "asset": "ETH",
+                }],
+            }],
+        }
+
+        tracer.print_trace({
+            "seed": "source-address",
+            "direction": "forward",
+            "hops": pd.DataFrame(columns=["depth", "cluster_id", "sanctioned_hit"]),
+            "graph": graph,
+            "summary": {},
+            "peel_chain_evidence": [assessment],
+        })
+
+        output = capsys.readouterr().out
+        assert "PEEL-CHAIN TOPOLOGY CANDIDATES" in output
+        assert "not proof of peel intent" in output
+        assert "above_threshold" in output
+        assert "2.0 ETH" in output
+        assert "0xfirst" in output
 
 
 class TestNativeEdgeWeight:

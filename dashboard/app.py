@@ -99,7 +99,9 @@ def _category_to_indicator(category: str) -> str:
     return "unknown"  # treasury, smart_contract, etc. → no special color
 
 
-def get_node_type(address: str) -> str:
+def get_node_type(address: str, chain: str = "ethereum") -> str:
+    if (chain or "ethereum").strip().lower() != "ethereum":
+        return "unknown"
     info = _KNOWN_LABELS.get(address.lower(), {})
     return _category_to_indicator(info.get("category", ""))
 
@@ -466,7 +468,7 @@ def api_triage():
 def api_investigate():
     data = request.get_json(silent=True) or {}
     address = (data.get("address") or "").strip()
-    chain = (data.get("chain") or "ethereum").strip()
+    chain = (data.get("chain") or "ethereum").strip().lower()
     enrich_usd = data.get("enrich_usd", True)  # NEW: Feature3(USD trace) — on by default
     if not address:
         return jsonify({"error": "address required"}), 400
@@ -506,7 +508,7 @@ def api_trace():
     direction = (data.get("direction") or "forward").strip()
     depth = str(data.get("depth") or 2)
     min_eth = str(data.get("min_eth") or 0.1)
-    chain = (data.get("chain") or "ethereum").strip()
+    chain = (data.get("chain") or "ethereum").strip().lower()
     min_usd_raw = data.get("min_usd")  # NEW: Feature3(USD trace)
     min_usd = str(min_usd_raw) if min_usd_raw not in (None, "") else ""  # NEW: Feature3(USD trace)
     if not address:
@@ -686,15 +688,16 @@ def api_trace_result(job_id: str):
     if L2_AVAILABLE and node_ids:
         try:
             rows = l2_db.fetch_all(
-                "SELECT address, address_type FROM addresses WHERE address = ANY(%s)",
-                ([a.lower() for a in node_ids],),
+                "SELECT address, address_type FROM addresses "
+                "WHERE chain = %s AND address = ANY(%s)",
+                ((job.get("chain") or "ethereum").lower(), [a.lower() for a in node_ids]),
             )
             db_types = {r["address"]: r["address_type"] for r in rows}
         except Exception as e:
             app.logger.warning(f"[trace/result] address_type fallback lookup failed: {e}")
 
     def _node_type(addr: str) -> str:
-        nt = get_node_type(addr)  # KNOWN_LABELS first
+        nt = get_node_type(addr, job.get("chain") or "ethereum")  # KNOWN_LABELS first
         if nt == "unknown":
             nt = _category_to_indicator(db_types.get(addr.lower(), ""))
         return nt
@@ -1788,6 +1791,7 @@ def api_signals():
         sql = """
             SELECT
                 se.id,
+                se.chain,
                 se.pattern_type,
                 se.severity,
                 se.score,
@@ -1815,7 +1819,7 @@ def api_signals():
                 e.confidence AS from_entity_confidence,
                 sr.disposition AS analyst_feedback
             FROM signal_events se
-            LEFT JOIN addresses a ON se.to_address = a.address
+            LEFT JOIN addresses a ON se.to_address = a.address AND se.chain = a.chain
             LEFT JOIN entities e ON se.from_entity_id = e.id
             LEFT JOIN LATERAL (
                 SELECT disposition, created_at
@@ -2031,27 +2035,29 @@ def api_signals_wallet(address: str):
         return jsonify({"error": "invalid address format"}), 400
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
+    chain = (request.args.get("chain") or "ethereum").strip().lower()
     try:
         sql = """
             SELECT
-                se.id, se.pattern_type, se.score, se.block_time,
+                se.id, se.chain, se.pattern_type, se.score, se.block_time,
                 se.from_address, se.to_address, se.from_entity_name,
                 se.token_symbol, se.amount_usd, se.tweet_status,
                 se.tx_hash, se.created_at,
                 COALESCE(a.best_label, se.to_address) AS receiver_label,
                 a.address_type
             FROM signal_events se
-            LEFT JOIN addresses a ON se.to_address = a.address
+            LEFT JOIN addresses a ON se.to_address = a.address AND se.chain = a.chain
             WHERE (
                 LOWER(se.from_address) = LOWER(%s)
                 OR LOWER(se.to_address) = LOWER(%s)
             )
+              AND se.chain = %s
               AND se.tweet_status != 'ignored'
               AND se.created_at >= NOW() - INTERVAL '30 days'
             ORDER BY se.created_at DESC
             LIMIT 50
         """
-        rows = l2_db.fetch_all(sql, (address, address))
+        rows = l2_db.fetch_all(sql, (address, address, chain))
         result = []
         for row in rows:
             r = dict(row)
@@ -2079,10 +2085,11 @@ def api_signals_wallet_lifecycle(address: str):
         return jsonify({"error": "invalid address format"}), 400
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
+    chain = (request.args.get("chain") or "ethereum").strip().lower()
     try:
         sql = """
             SELECT
-                se.id, se.pattern_type, se.score, se.block_time,
+                se.id, se.chain, se.pattern_type, se.score, se.block_time,
                 se.from_address, se.to_address,
                 se.from_entity_name, se.to_entity_name,
                 se.token_symbol, se.amount_usd, se.tweet_status,
@@ -2092,11 +2099,12 @@ def api_signals_wallet_lifecycle(address: str):
                 LOWER(se.from_address) = LOWER(%s)
                 OR LOWER(se.to_address) = LOWER(%s)
             )
+              AND se.chain = %s
               AND se.tweet_status != 'ignored'
               AND se.created_at >= NOW() - INTERVAL '30 days'
             ORDER BY se.created_at DESC
         """
-        rows = l2_db.fetch_all(sql, (address, address))
+        rows = l2_db.fetch_all(sql, (address, address, chain))
 
         addr_lower = address.lower()
         withdrawals, deposits = [], []
@@ -2131,6 +2139,7 @@ def api_signals_wallet_lifecycle(address: str):
 
         return jsonify({
             "address": addr_lower,
+            "chain": chain,
             "withdrawals": withdrawals,
             "deposits": deposits,
             "on_chain": [],  # future: DeFi/swap activity
@@ -2210,10 +2219,12 @@ def get_address_label(address):
         return jsonify({"label": "", "category": "unknown", "best_label_source": None})
 
     addr = address.lower().strip()
+    chain = (request.args.get("chain") or "ethereum").strip().lower()
     try:
         row = l2_db.fetch_one(
-            "SELECT best_label, address_type, best_label_source FROM addresses WHERE address = %s LIMIT 1",
-            (addr,),
+            "SELECT best_label, address_type, best_label_source FROM addresses "
+            "WHERE address = %s AND chain = %s",
+            (addr, chain),
         )
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -2292,6 +2303,7 @@ def get_node_intelligence(address):
     column.
     """
     addr = (address or "").strip().lower()
+    chain = (request.args.get("chain") or "ethereum").strip().lower()
     if not addr:
         return jsonify({"error": "address required"}), 400
 
@@ -2304,9 +2316,9 @@ def get_node_intelligence(address):
                 SELECT best_label, best_label_source, address_type,
                        is_cex_wallet, chain, confidence, entity_id
                 FROM   addresses
-                WHERE  address = %s
+                WHERE  address = %s AND chain = %s
                 """,
-                (addr,),
+                (addr, chain),
             )
         except Exception as e:
             app.logger.warning(f"[node/intelligence] address lookup failed: {e}")
@@ -2315,7 +2327,7 @@ def get_node_intelligence(address):
     best_label_src = addr_row["best_label_source"]                if addr_row else None
     address_type   = (addr_row["address_type"] or "unknown")      if addr_row else "unknown"
     is_cex_wallet  = bool(addr_row["is_cex_wallet"])              if addr_row else False
-    chain          = addr_row["chain"]                            if addr_row else "ethereum"
+    chain          = addr_row["chain"]                            if addr_row else chain
     is_sanctioned  = (address_type == "sanctioned")
 
     # NEW: SurfaceConfidence — most specific available confidence (0-1 scale,
@@ -2353,11 +2365,11 @@ def get_node_intelligence(address):
                     """
                     SELECT confidence
                     FROM   address_labels
-                    WHERE  address = %s AND is_active = TRUE
+                    WHERE  address = %s AND chain = %s AND is_active = TRUE
                     ORDER  BY (source = %s) DESC, created_at DESC
                     LIMIT  1
                     """,
-                    (addr, best_label_src or ""),
+                    (addr, chain, best_label_src or ""),
                 )
                 label_confidence = label_row.get("confidence") if label_row else None
                 if label_confidence is not None:
@@ -2379,10 +2391,10 @@ def get_node_intelligence(address):
                 """
                 SELECT label, source, confidence
                 FROM   address_labels
-                WHERE  address = %s AND is_active = TRUE
+                WHERE  address = %s AND chain = %s AND is_active = TRUE
                 ORDER  BY confidence DESC NULLS LAST, created_at DESC
                 """,
-                (addr,),
+                (addr, chain),
             )
             primary_key = (label or "").strip().lower()
             seen = {primary_key} if primary_key else set()
@@ -2407,12 +2419,12 @@ def get_node_intelligence(address):
                 SELECT id, pattern_type, severity, score, tx_hash, block_time,
                        from_address, to_address, amount, amount_usd
                 FROM   signal_events
-                WHERE  LOWER(from_address) = %s
-                   OR  LOWER(to_address)   = %s
+                WHERE (LOWER(from_address) = %s OR LOWER(to_address) = %s)
+                  AND chain = %s
                 ORDER  BY created_at DESC
                 LIMIT  5
                 """,
-                (addr, addr),
+                (addr, addr, chain),
             )
         except Exception as e:
             app.logger.warning(f"[node/intelligence] signal lookup failed: {e}")
@@ -2504,7 +2516,7 @@ def api_addresses_label():
         source_url = str(source_url).strip() or None
 
     is_cex_wallet = bool(data.get("is_cex_wallet", False))
-    chain = (data.get("chain") or "ethereum").strip()
+    chain = (data.get("chain") or "ethereum").strip().lower()
 
     params = {
         "address": address, "chain": chain, "label": label,
@@ -2517,8 +2529,9 @@ def api_addresses_label():
         # Read existing best label first so we can report whether this write
         # actually replaced a prior label (investigator labels are protected).
         existing = l2_db.fetch_one(
-            "SELECT best_label, best_label_source FROM addresses WHERE address = %s",
-            (address,),
+            "SELECT best_label, best_label_source FROM addresses "
+            "WHERE address = %s AND chain = %s",
+            (address, chain),
         )
 
         # Write 1 — addresses (current best label, investigator-source locked)
@@ -2534,7 +2547,7 @@ def api_addresses_label():
                 %(category)s, %(confidence)s, %(is_cex_wallet)s,
                 FALSE, NOW(), NOW()
             )
-            ON CONFLICT (address) DO UPDATE SET
+            ON CONFLICT (chain, address) DO UPDATE SET
                 best_label = CASE
                     WHEN addresses.best_label_source = 'investigator'
                     THEN addresses.best_label
@@ -2567,11 +2580,11 @@ def api_addresses_label():
             l2_db.execute(
                 """
                 INSERT INTO address_labels (
-                    address, label, source, category, confidence,
+                    chain, address, label, source, category, confidence,
                     source_url, is_active, created_at
                 )
                 VALUES (
-                    %(address)s, %(label)s, %(source)s, %(category)s,
+                    %(chain)s, %(address)s, %(label)s, %(source)s, %(category)s,
                     %(confidence)s, %(source_url)s, TRUE, NOW()
                 )
                 ON CONFLICT DO NOTHING
@@ -2582,11 +2595,11 @@ def api_addresses_label():
             l2_db.execute(
                 """
                 INSERT INTO address_labels (
-                    address, label, source, category, confidence,
+                    chain, address, label, source, category, confidence,
                     is_active, created_at
                 )
                 VALUES (
-                    %(address)s, %(label)s, %(source)s, %(category)s,
+                    %(chain)s, %(address)s, %(label)s, %(source)s, %(category)s,
                     %(confidence)s, TRUE, NOW()
                 )
                 ON CONFLICT DO NOTHING

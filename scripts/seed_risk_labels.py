@@ -206,7 +206,7 @@ VALUES (
     NOW(),
     NOW()
 )
-ON CONFLICT (address) DO UPDATE SET
+ON CONFLICT (chain, address) DO UPDATE SET
     best_label = CASE
         WHEN addresses.best_label_source IN ('investigator', 'etherscan')
         THEN addresses.best_label  -- never overwrite higher-quality labels
@@ -224,15 +224,16 @@ ON CONFLICT (address) DO UPDATE SET
 # guard prevents duplicate (address, label, source) rows piling up.
 INSERT_LABEL_SQL = """
 INSERT INTO address_labels (
-    address, label, source, category, confidence,
+    chain, address, label, source, category, confidence,
     is_active, created_at
 )
 SELECT
-    %(address)s, %(name)s, 'dune',
+    'ethereum', %(address)s, %(name)s, 'dune',
     %(risk_category)s, 0.85, TRUE, NOW()
 WHERE NOT EXISTS (
     SELECT 1 FROM address_labels
-    WHERE address = %(address)s AND label = %(name)s AND source = 'dune'
+    WHERE chain = 'ethereum' AND address = %(address)s
+      AND label = %(name)s AND source = 'dune'
 )
 ON CONFLICT DO NOTHING
 """
@@ -243,6 +244,7 @@ UPDATE_LABEL_CATEGORY_SQL = """
 UPDATE address_labels
 SET category = %(risk_category)s
 WHERE address = %(address)s AND label = %(name)s AND source = 'dune'
+  AND chain = 'ethereum'
   AND category IS DISTINCT FROM %(risk_category)s
 """
 

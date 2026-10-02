@@ -21,9 +21,8 @@ Merge `b3894d2` brings in three earlier commits from the feature branch:
 
 The roadmap conflict during merge was resolved by retaining Phase 4's completed
 status and adding the Phase 3 coverage note and Phase 5 provider updates to
-`PRODUCT_ROADMAP.md`. After this handoff update is committed, local `main` will be
-clean and three commits ahead of
-`origin/main`; no push has been performed.
+`PRODUCT_ROADMAP.md`. Chain-aware identity commit `5e851a9` is being merged
+into local `main`; migration 006 remains unapplied.
 
 **Validation actually run:**
 - On merged `main`, all 41 tests in `tests/test_multi_hop_tracer.py` passed.
@@ -42,11 +41,99 @@ process-local, so separate Flask workers do not share it. Phase 3 has new
 classification-safety fixtures, but its broader path-quality exit criteria
 remain incomplete; the fixtures do not themselves change production behavior.
 
-**Next concrete step:** review peel-chain detection's topology-only heuristic
-and identify a safe, evidence-grounded way to label candidate chains without
-implying intent. Also assess whether exchange-route aggregate amounts can be
-misread as value carried through the entire route. Do not reopen AI comparison
-unless the user requests it.
+## Latest implementation — Chain-aware address identity
+
+The Phase 1–2 audit confirmed that the `addresses` table treated a bare
+address as globally unique even though it already stored a chain. This could
+conflate the same EVM address on Ethereum, Polygon, or Arbitrum. The current
+implementation changes the canonical identity to `(chain, address)` and adds
+migration `db/migrations/006_chain_aware_address_identity.sql`.
+
+Chain scope is now carried through entity/address resolution, enrichment jobs,
+signal idempotency and activity history, Ethereum-scoped Dune/classifier work,
+the dashboard's address lookups and label writes, signal joins, trace node
+intelligence, and the CEX/DEX reference-table keys. Provider calls use the
+requested Etherscan chain ID only for Ethereum, Polygon, and Arbitrum; the
+existing funder heuristic remains Ethereum-only. Static `KNOWN_LABELS` are
+treated as Ethereum-only in the trace dashboard so an Ethereum attribution
+does not leak to a same-address node on another chain.
+
+The migration preserves existing rows, backfills legacy label/job chains,
+normalizes chain names, and replaces address-only keys and transaction
+deduplication constraints. It has **not** been run against the local database.
+Chain scoping is not yet complete for the file-backed watchlist or all
+Layer 1 supplemental label lookups, so this is an identity-foundation
+increment, not a declaration that every feature is multi-chain.
+
+**Validation:** all 625 Python tests pass. All 144 frontend tests pass and the
+Vite production build succeeds with its existing large-bundle advisory.
+Modified Python modules compile and `git diff --check` passes. The migration
+was reviewed but has not been executed against the local PostgreSQL 16
+database. The implementation is committed as `5e851a9`; merge and push are
+currently in progress.
+
+**Migration preflight:** the configured target resolves to local database
+`onchain_intel` on PostgreSQL 16.15. Before applying migration 006, create a
+database backup and validate the migration against a disposable clone; inspect
+legacy key/constraint dependencies and duplicate data. Do not run it against
+the live database until the clone succeeds.
+
+## Latest implementation — Exchange route chronology
+
+The trace review found that paths to exchange endpoints were assembled from
+observed address-to-address edges but could lack a plausible temporal ordering.
+Exchange-route results now include `chronology_status`, `chronology_start`,
+`chronology_end`, and `chronology_evidence` fields. The evidence lists the
+specific observed transaction hash (when available), directed edge, and
+timestamp chosen for the nondecreasing candidate sequence, plus the observed
+amount and asset for that transaction. Amounts remain per-edge observations;
+they are not compared or presented as a continuous balance across the route.
+
+- `temporally_plausible` means the available edge timestamps admit at least
+  one nondecreasing sequence along the route;
+- `not_supported` means all required edge timestamps were available but no
+  such sequence exists;
+- `unknown` means a route edge has missing or incomplete timestamp evidence.
+
+This is a consistency check only: it neither removes routes nor proves that
+the same funds moved through each address. The existing `total_eth` remains
+gross edge transfer volume, with unverified fund continuity documented in its
+metadata and CLI explanation. Peel-chain output is likewise described as a
+topology candidate, not proof of intent.
+
+**Validation:** all 43 tests in `tests/test_multi_hop_tracer.py` pass, and
+`multi_hop_tracer.py` compiles. The base chronology change is committed as
+`11b0a45`, auditable evidence in `b0620a7`, and per-edge amount/asset display
+in `371bfeb`.
+
+## Peel-chain candidate evidence
+
+Added `assess_peel_chain_evidence()` as an additive helper for auditing
+topology candidates from `detect_peel_chain()`. It reports transaction hashes
+and observed amounts/assets per edge, and reports forwarding-wallet activity
+against the existing 10-transaction threshold. A synthetic service-wallet
+fixture confirms that an above-threshold intermediate is explicitly surfaced
+even when the path is linear. Hash presence is reported as evidence availability,
+not completeness; neither this helper nor the detector establishes intent or
+fund continuity.
+
+The trace result now carries `peel_chain_evidence` and the count of excluded
+cyclic nodes. CLI output displays each candidate's path, intermediate activity
+status, edge transaction records (up to three per edge), and an explicit
+warning that topology does not prove intent or continuous fund identity.
+Strongly connected components are excluded before invoking the existing
+detector so cycles cannot cause its predecessor walk to loop indefinitely.
+Excluded cycle count is surfaced; candidates adjacent to removed cyclic nodes
+are individually marked. The legacy detector remains unchanged.
+
+**Validation:** all 47 tests in `tests/test_multi_hop_tracer.py` pass, and
+`multi_hop_tracer.py` compiles. The implementation is committed on
+the feature branch and is included in the pending merge to `main`.
+
+The chain-aware address identity implementation and migration status are
+recorded above. Continue with migration preflight, then review the remaining
+Phase 1–2 gaps, including chain scope for the file-backed watchlist and Layer 1
+supplemental label sources.
 
 ## Background implementation notes
 

@@ -900,6 +900,17 @@ class TestLabelEndpoint:
         # First execute call = Write 1 (addresses); params dict is positional arg[1]
         first_params = ex.call_args_list[0].args[1]
         assert first_params["confidence"] == 0.75
+        first_sql = ex.call_args_list[0].args[0]
+        assert "ON CONFLICT (chain, address)" in first_sql
+
+    def test_non_ethereum_label_is_scoped_to_chain(self, client, monkeypatch):
+        ex = self._setup(monkeypatch)
+        payload = {**self.VALID, "chain": "Polygon"}
+        resp = client.post("/api/addresses/label", json=payload)
+        assert resp.status_code == 200
+        assert ex.call_args_list[0].args[1]["chain"] == "polygon"
+        assert ex.call_args_list[0].args[1]["address"] == self.VALID["address"]
+        assert ex.call_args_list[1].args[1]["chain"] == "polygon"
 
     def test_db_error_returns_500(self, client, monkeypatch):
         self._setup(monkeypatch)
@@ -1182,12 +1193,61 @@ class TestNodeIntelligenceEndpoint:
         "best_label_source", "risk_score", "risk_flags", "watchlist", "chain", "signals",
     }
 
+    def test_static_ethereum_labels_do_not_leak_to_other_chains(self, monkeypatch):
+        monkeypatch.setattr(
+            app_module,
+            "_KNOWN_LABELS",
+            {self.ADDR.lower(): {"category": "mixer"}},
+        )
+
+        assert app_module.get_node_type(self.ADDR) != "unknown"
+        assert app_module.get_node_type(self.ADDR, "polygon") == "unknown"
+
     # ── Happy path: known address in DB ─────────────────────────────
 
     def test_known_address_returns_200(self, client, monkeypatch):
         _patch_l2(monkeypatch, fetch_one=self._ADDR_ROW, fetch_all=[])
         resp = client.get(f"/api/node/intelligence/{self.ADDR}")
         assert resp.status_code == 200
+
+    def test_lookup_uses_requested_chain(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=self._ADDR_ROW, fetch_all=[])
+        lookups = []
+
+        def record_lookup(sql, params=None):
+            lookups.append((sql, params))
+            return self._ADDR_ROW
+
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", record_lookup)
+        resp = client.get(f"/api/node/intelligence/{self.ADDR}?chain=polygon")
+        assert resp.status_code == 200
+        address_lookup = next(
+            (sql, params) for sql, params in lookups
+            if "FROM   addresses" in sql
+        )
+        assert "chain = %s" in address_lookup[0]
+        assert address_lookup[1] == (self.ADDR.lower(), "polygon")
+
+    def test_missing_address_keeps_requested_chain_for_signal_lookup(
+        self, client, monkeypatch
+    ):
+        _patch_l2(monkeypatch, fetch_one=None, fetch_all=[])
+        lookups = []
+
+        def record_lookup(sql, params=None):
+            lookups.append((sql, params))
+            return []
+
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", record_lookup)
+        resp = client.get(f"/api/node/intelligence/{self.ADDR}?chain=polygon")
+
+        assert resp.status_code == 200
+        assert resp.get_json()["chain"] == "polygon"
+        signal_lookup = next(
+            (sql, params) for sql, params in lookups
+            if "FROM   signal_events" in sql
+        )
+        assert signal_lookup[1] == (self.ADDR.lower(), self.ADDR.lower(), "polygon")
 
     def test_known_address_response_contains_all_required_keys(self, client, monkeypatch):
         _patch_l2(monkeypatch, fetch_one=self._ADDR_ROW, fetch_all=[])

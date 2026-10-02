@@ -643,6 +643,19 @@ Exit criteria:
 - contradictory labels are visible;
 - analyst decisions are durable and auditable.
 
+**Status — chain-aware identity in progress (October 2, 2026):** the audited
+address-only primary key is being replaced with `(chain, address)`. Chain is
+being propagated through entity/address access, enrichment, signals, activity
+history, dashboard lookups and writes, and chain-bearing CEX/DEX registries.
+Migration `db/migrations/006_chain_aware_address_identity.sql` is prepared but
+has not been applied to a live database. Focused Python regressions and the
+full 625-test Python suite, 144 frontend tests, and production frontend build
+pass. Implementation is committed as `5e851a9`, but database migration
+validation remains before this increment is considered complete. The
+file-backed watchlist and some Layer 1 supplemental label sources still need a
+separate chain-scope review, so this work does not yet claim complete
+multi-chain identity.
+
 ### Phase 3 — Trace and path-quality hardening
 
 Implement or improve:
@@ -671,6 +684,35 @@ also verify that a reported multi-hop path is composed of observed,
 transaction-backed edges and that destinations beyond the requested hop cutoff
 are omitted. This improves coverage for false-positive and provider-failure
 paths but does not by itself complete the Phase 3 exit criteria.
+
+Exchange-route results now explicitly mark their summed native amount as gross
+edge volume and leave fund continuity unverified; the CLI states this is not an
+amount proven to reach the exchange. Peel-chain detection is documented as a
+topology candidate only, not proof of intent. These interpretation safeguards
+do not by themselves complete the Phase 3 exit criteria.
+
+An additive peel-chain evidence assessor now reports observed transaction-hash
+availability, per-edge amount/asset fields, and intermediate-wallet activity
+against the detector's existing low-activity threshold. Above-threshold
+forwarders and edges without observed hashes are made explicit; hash presence
+does not imply complete transaction coverage or peel intent. The assessor is
+integrated into multi-hop trace results and CLI output. It exposes cycle-safe
+candidate assessments, forwarding-wallet activity, and per-edge transaction
+evidence while explicitly disclaiming intent and fund continuity. Cyclic
+strongly connected components are excluded from the legacy detector invocation
+to avoid unbounded predecessor walks; the result reports excluded cycle counts.
+This closes the evidence-display gap, but Phase 3 still needs broader fixtures
+for routing noise, path quality, and other false-positive classes.
+
+**Temporal route assessment (October 2, 2026):** exchange routes now include a
+chronology status based on whether observed edge-transaction timestamps admit
+at least one nondecreasing sequence along the directed path. Missing or
+incomplete timestamps produce `unknown`; incompatible known timestamps produce
+`not_supported`. Temporally plausible results expose the selected transaction
+hashes, timestamps, observed amounts, and asset denominations per edge so the
+assessment can be audited. Per-edge amounts are not compared across the route:
+they may use different assets and do not prove fund continuity. This does not
+filter paths or claim fund continuity.
 
 ### Phase 4 — Signal calibration and monitoring ✅ COMPLETE
 

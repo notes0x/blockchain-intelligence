@@ -11,11 +11,11 @@
 #             Separate connection + explicit commit (intentional) — see
 #             code comment and FIXES_ROUND3.md for transaction semantics.
 # 2026-06-14  NEW: Idempotency — INSERT into signal_events now uses
-#             ON CONFLICT (tx_hash) DO NOTHING. process_flow_event() returns
+#             ON CONFLICT (chain, tx_hash) DO NOTHING. process_flow_event() returns
 #             None (logging "already exists, skipping") instead of crashing on
 #             dict(None) when a signal for the tx already exists, and skips the
 #             enrichment enqueue on that path. Backs the
-#             signal_events_tx_hash_unique constraint added the same day.
+#             signal_events_chain_tx_hash_unique constraint.
 # 2026-06-10  NEW: CexDeposit — deposit scoring weights (cex_deposit,
 #             deposit_after_withdrawal, large_deposit_exit), deposit-specific
 #             scoring block in score(), and deposit prompt context keys in
@@ -98,6 +98,7 @@ class SignalEngine:
         """
         Full pipeline for one FlowEvent: Score, Assemble, Save.
         """
+        chain = (event.chain or "ethereum").strip().lower()
         # NEW: InfrastructureFilter — skip stablecoin issuers / treasury ops
         if event.to_address.lower() in INFRASTRUCTURE_ADDRESSES:
             logger.info(
@@ -107,8 +108,8 @@ class SignalEngine:
             return None
 
         # 1. Resolve entities
-        from_entity = self.em.get_entity_by_address(event.from_address)
-        to_entity = self.em.get_entity_by_address(event.to_address)
+        from_entity = self.em.get_entity_by_address(event.from_address, chain)
+        to_entity = self.em.get_entity_by_address(event.to_address, chain)
 
         # NEW: ActivityLog — write entity_activity_log for every qualifying
         # FlowEvent so _check_accumulation_series and _check_cex_dex_cex are
@@ -139,13 +140,14 @@ class SignalEngine:
                     with _conn.cursor() as _cur:
                         _cur.execute(
                             """INSERT INTO entity_activity_log
-                               (entity_id, address, action_type, token_symbol,
+                               (entity_id, chain, address, action_type, token_symbol,
                                 amount, amount_usd, counterparty_label,
                                 counterparty_address, tx_hash, block_time)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                               ON CONFLICT (address, action_type, tx_hash) DO NOTHING""",
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                               ON CONFLICT (chain, address, action_type, tx_hash) DO NOTHING""",
                             (
                                 act_entity_id,
+                                chain,
                                 act_address,
                                 act_action_type,
                                 event.token_symbol,
@@ -207,24 +209,24 @@ class SignalEngine:
                 if cycle_context:
                     context = {**context, **cycle_context}
 
-            # NEW: Idempotency — ON CONFLICT (tx_hash) DO NOTHING makes
+            # NEW: Idempotency — ON CONFLICT (chain, tx_hash) DO NOTHING makes
             # re-running the pipeline over overlapping windows safe. The
-            # signal_events_tx_hash_unique constraint guarantees one signal
-            # per tx_hash; a conflict means the signal already exists and
+            # chain-aware unique constraint guarantees one signal per
+            # transaction per chain; a conflict means it already exists and
             # RETURNING yields no row (fetchone() -> None).
             sql = """
                 INSERT INTO signal_events
-                (pattern_type, score, tx_hash, block_time, from_address, to_address,
+                (chain, pattern_type, score, tx_hash, block_time, from_address, to_address,
                  token_symbol, amount, amount_usd, from_entity_id, to_entity_id,
                  from_entity_name, to_entity_name, context_json)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (tx_hash) DO NOTHING
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (chain, tx_hash) DO NOTHING
                 RETURNING id
             """
             with self.db.get_connection() as conn:
                 with conn.cursor(cursor_factory=RealDictCursor) as cur:
                     cur.execute(sql, (
-                        event.pattern_type, score, event.tx_hash, event.block_time,
+                        chain, event.pattern_type, score, event.tx_hash, event.block_time,
                         event.from_address, event.to_address, event.token_symbol,
                         event.total_amount, event.total_amount_usd,
                         from_entity.id if from_entity else None,
@@ -254,10 +256,10 @@ class SignalEngine:
                     with eq_conn.cursor() as eq_cur:
                         eq_cur.execute(
                             """INSERT INTO enrichment_jobs
-                               (address, status, priority, triggered_by, queued_at)
-                               VALUES (%s, 'queued', %s, 'signal_engine', NOW())
+                               (address, chain, status, priority, triggered_by, queued_at)
+                               VALUES (%s, %s, 'queued', %s, 'signal_engine', NOW())
                                ON CONFLICT DO NOTHING""",
-                            (event.to_address.lower(),
+                            (event.to_address.lower(), chain,
                              10 if score >= self.HIGH_PRIORITY_THRESHOLD else 5)
                         )
                         eq_conn.commit()

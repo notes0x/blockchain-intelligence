@@ -1049,6 +1049,7 @@ class MultiHopTracer:
                 print(f"  [🚨] Sanctions screening: {int(hits)} direct hit(s) on OFAC SDN list")
 
         summary            = self._build_summary(seed, hops_df, G, combined_token_df)
+        peel_chain_result  = self._assess_trace_peel_chains(G, hops_df)  # NEW: PeelChainEvidence
 
         # ── Export unknown high-volume addresses ──────────────────
         unknown_hv = self.classifier.unknown_high_volume
@@ -1098,6 +1099,8 @@ class MultiHopTracer:
             "summary":             summary,
             "bridge_events":       combined_bridge_df,
             "token_flows":         combined_token_df,
+            "peel_chain_evidence": peel_chain_result["assessments"],  # NEW: PeelChainEvidence
+            "peel_chain_cycles_excluded": peel_chain_result["cycles_excluded"],  # NEW: PeelChainEvidence
             "unknown_high_volume": pd.DataFrame(unknown_hv).drop_duplicates(subset="address")
                                    if unknown_hv else pd.DataFrame(),
         }
@@ -1105,6 +1108,8 @@ class MultiHopTracer:
     # ── PEEL CHAIN DETECTOR ──────────────────────────────────────
 
     def detect_peel_chain(self, G, hops_df, min_length=3):
+        # NEW: PeelChainEvidence — graph topology alone does not establish intent.
+        """Return linear topology candidates; this is not proof of peel activity."""
         chains           = []
         peel_candidates  = []
         visited_in_chain = set()
@@ -1150,6 +1155,115 @@ class MultiHopTracer:
 
         return chains
 
+    def _assess_trace_peel_chains(self, G, hops_df, min_length=3, max_tx_count=10):  # NEW: PeelChainEvidence
+        """Assess acyclic linear candidates while excluding cycle-only topology."""  # NEW: PeelChainEvidence
+        cyclic_nodes = set()  # NEW: PeelChainEvidence
+        for component in nx.strongly_connected_components(G):  # NEW: PeelChainEvidence
+            if len(component) > 1 or any(G.has_edge(node, node) for node in component):  # NEW: PeelChainEvidence
+                cyclic_nodes.update(component)  # NEW: PeelChainEvidence
+        candidate_graph = G.subgraph(set(G.nodes()) - cyclic_nodes).copy()  # NEW: PeelChainEvidence
+        chains = self.detect_peel_chain(candidate_graph, hops_df, min_length=min_length)  # NEW: PeelChainEvidence
+        assessments = self.assess_peel_chain_evidence(  # NEW: PeelChainEvidence
+            G, chains, hops_df, max_tx_count=max_tx_count  # NEW: PeelChainEvidence
+        )  # NEW: PeelChainEvidence
+        if cyclic_nodes:  # NEW: PeelChainEvidence
+            for assessment in assessments:  # NEW: PeelChainEvidence
+                chain_nodes = set(assessment["chain"])  # NEW: PeelChainEvidence
+                touches_excluded_cycle = any(  # NEW: PeelChainEvidence
+                    neighbor in cyclic_nodes  # NEW: PeelChainEvidence
+                    for node in chain_nodes  # NEW: PeelChainEvidence
+                    for neighbor in (*G.predecessors(node), *G.successors(node))  # NEW: PeelChainEvidence
+                )  # NEW: PeelChainEvidence
+                assessment["cycle_nodes_excluded"] = touches_excluded_cycle  # NEW: PeelChainEvidence
+                if touches_excluded_cycle:  # NEW: PeelChainEvidence
+                    assessment["interpretation"] += (  # NEW: PeelChainEvidence
+                        " Adjacent cyclic graph nodes were excluded from candidate detection."  # NEW: PeelChainEvidence
+                    )  # NEW: PeelChainEvidence
+        return {  # NEW: PeelChainEvidence
+            "assessments": assessments,  # NEW: PeelChainEvidence
+            "cycles_excluded": len(cyclic_nodes),  # NEW: PeelChainEvidence
+        }  # NEW: PeelChainEvidence
+
+    def assess_peel_chain_evidence(self, G, chains, hops_df, max_tx_count=10):  # NEW: PeelChainEvidence
+        """Summarize activity and observed transaction evidence for topology candidates."""  # NEW: PeelChainEvidence
+        hop_rows = {}  # NEW: PeelChainEvidence
+        for _, hop in hops_df.iterrows():  # NEW: PeelChainEvidence
+            address = hop.get("address")  # NEW: PeelChainEvidence
+            if address not in hop_rows:  # NEW: PeelChainEvidence
+                hop_rows[address] = hop  # NEW: PeelChainEvidence
+
+        assessments = []  # NEW: PeelChainEvidence
+        for chain in chains:  # NEW: PeelChainEvidence
+            edge_evidence = []  # NEW: PeelChainEvidence
+            all_edges_have_hashes = len(chain) > 1  # NEW: PeelChainEvidence
+            for source, destination in zip(chain, chain[1:]):  # NEW: PeelChainEvidence
+                edge = G.edges.get((source, destination), {})  # NEW: PeelChainEvidence
+                transactions = edge.get("transactions", []) or []  # NEW: PeelChainEvidence
+                observed_transactions = [  # NEW: PeelChainEvidence
+                    {  # NEW: PeelChainEvidence
+                        "tx_hash": tx.get("hash") or tx.get("tx_hash"),  # NEW: PeelChainEvidence
+                        "block_time": tx.get("block_time"),  # NEW: PeelChainEvidence
+                        "amount": tx.get("weight"),  # NEW: PeelChainEvidence
+                        "asset": tx.get("token"),  # NEW: PeelChainEvidence
+                    }  # NEW: PeelChainEvidence
+                    for tx in transactions  # NEW: PeelChainEvidence
+                    if isinstance(tx, dict)  # NEW: PeelChainEvidence
+                ]  # NEW: PeelChainEvidence
+                has_hash = any(tx["tx_hash"] for tx in observed_transactions)  # NEW: PeelChainEvidence
+                all_edges_have_hashes = all_edges_have_hashes and has_hash  # NEW: PeelChainEvidence
+                edge_evidence.append({  # NEW: PeelChainEvidence
+                    "from": source,  # NEW: PeelChainEvidence
+                    "to": destination,  # NEW: PeelChainEvidence
+                    "transactions": observed_transactions,  # NEW: PeelChainEvidence
+                    "transaction_hash_observed": has_hash,  # NEW: PeelChainEvidence
+                })  # NEW: PeelChainEvidence
+
+            forwarding_wallets = []  # NEW: PeelChainEvidence
+            activity_statuses = []  # NEW: PeelChainEvidence
+            for address in chain:  # NEW: PeelChainEvidence
+                if G.in_degree(address) == 0 or G.out_degree(address) == 0:  # NEW: PeelChainEvidence
+                    continue  # NEW: PeelChainEvidence
+                hop = hop_rows.get(address)  # NEW: PeelChainEvidence
+                raw_tx_count = hop.get("tx_count") if hop is not None else None  # NEW: PeelChainEvidence
+                try:  # NEW: PeelChainEvidence
+                    tx_count = int(raw_tx_count)  # NEW: PeelChainEvidence
+                except (TypeError, ValueError):  # NEW: PeelChainEvidence
+                    tx_count = None  # NEW: PeelChainEvidence
+                if tx_count is None:  # NEW: PeelChainEvidence
+                    status = "unknown"  # NEW: PeelChainEvidence
+                elif tx_count > max_tx_count:  # NEW: PeelChainEvidence
+                    status = "above_threshold"  # NEW: PeelChainEvidence
+                else:  # NEW: PeelChainEvidence
+                    status = "within_threshold"  # NEW: PeelChainEvidence
+                activity_statuses.append(status)  # NEW: PeelChainEvidence
+                forwarding_wallets.append({  # NEW: PeelChainEvidence
+                    "address": address,  # NEW: PeelChainEvidence
+                    "tx_count": tx_count,  # NEW: PeelChainEvidence
+                    "activity_status": status,  # NEW: PeelChainEvidence
+                })  # NEW: PeelChainEvidence
+
+            if "above_threshold" in activity_statuses:  # NEW: PeelChainEvidence
+                activity_status = "above_threshold"  # NEW: PeelChainEvidence
+            elif "unknown" in activity_statuses:  # NEW: PeelChainEvidence
+                activity_status = "unknown"  # NEW: PeelChainEvidence
+            else:  # NEW: PeelChainEvidence
+                activity_status = "within_threshold"  # NEW: PeelChainEvidence
+            assessments.append({  # NEW: PeelChainEvidence
+                "chain": list(chain),  # NEW: PeelChainEvidence
+                "forwarding_wallets": forwarding_wallets,  # NEW: PeelChainEvidence
+                "activity_status": activity_status,  # NEW: PeelChainEvidence
+                "transaction_evidence_status": (  # NEW: PeelChainEvidence
+                    "at_least_one_hash_per_edge"  # NEW: PeelChainEvidence
+                    if all_edges_have_hashes else "missing_edge_transaction_hash"  # NEW: PeelChainEvidence
+                ),  # NEW: PeelChainEvidence
+                "edges": edge_evidence,  # NEW: PeelChainEvidence
+                "interpretation": (  # NEW: PeelChainEvidence
+                    "Evidence describes observed topology and transactions only; "  # NEW: PeelChainEvidence
+                    "it does not establish peel intent or continuous fund identity."  # NEW: PeelChainEvidence
+                ),  # NEW: PeelChainEvidence
+            })  # NEW: PeelChainEvidence
+        return assessments  # NEW: PeelChainEvidence
+
     # ── PATH FINDER ──────────────────────────────────────────────
 
     def _native_edge_weight(self, G, u, v):  # NEW: Feature3(USD trace)
@@ -1177,6 +1291,58 @@ class MultiHopTracer:
             return edge.get("weight", 0.0)  # NEW: Feature3(USD trace)
         return 0.0  # NEW: Feature3(USD trace)
 
+    @staticmethod
+    def _route_chronology(G, path):  # NEW: RouteChronology
+        """Assess timestamp ordering across path edges without asserting fund continuity."""  # NEW: RouteChronology
+        edge_times = []  # NEW: RouteChronology
+        for index in range(len(path) - 1):  # NEW: RouteChronology
+            edge = G.edges.get((path[index], path[index + 1]), {})  # NEW: RouteChronology
+            transactions = edge.get("transactions")  # NEW: RouteChronology
+            if not transactions:  # NEW: RouteChronology
+                return {"status": "unknown", "start": None, "end": None, "evidence": []}  # NEW: RouteChronology
+            times = []  # NEW: RouteChronology
+            for transaction in transactions:  # NEW: RouteChronology
+                if not isinstance(transaction, dict):  # NEW: RouteChronology
+                    return {"status": "unknown", "start": None, "end": None, "evidence": []}  # NEW: RouteChronology
+                value = transaction.get("block_time")  # NEW: RouteChronology
+                if value is None or value == "":  # NEW: RouteChronology
+                    continue  # NEW: RouteChronology
+                if isinstance(value, (int, float)):  # NEW: RouteChronology
+                    parsed = pd.to_datetime(value, unit="s", utc=True, errors="coerce")  # NEW: RouteChronology
+                else:  # NEW: RouteChronology
+                    parsed = pd.to_datetime(value, utc=True, errors="coerce")  # NEW: RouteChronology
+                if not pd.isna(parsed):  # NEW: RouteChronology
+                    times.append((parsed, transaction))  # NEW: RouteChronology
+            if len(times) != len(transactions) or not times:  # NEW: RouteChronology
+                return {"status": "unknown", "start": None, "end": None, "evidence": []}  # NEW: RouteChronology
+            edge_times.append(sorted(times, key=lambda item: item[0]))  # NEW: RouteChronology
+        if not edge_times:  # NEW: RouteChronology
+            return {"status": "unknown", "start": None, "end": None, "evidence": []}  # NEW: RouteChronology
+        selected_transactions = []  # NEW: RouteChronology
+        earliest_allowed = None  # NEW: RouteChronology
+        for times in edge_times:  # NEW: RouteChronology
+            viable = [item for item in times if earliest_allowed is None or item[0] >= earliest_allowed]  # NEW: RouteChronology
+            if not viable:  # NEW: RouteChronology
+                return {"status": "not_supported", "start": None, "end": None, "evidence": []}  # NEW: RouteChronology
+            earliest_allowed, transaction = viable[0]  # NEW: RouteChronology
+            selected_transactions.append((earliest_allowed, transaction))  # NEW: RouteChronology
+        return {  # NEW: RouteChronology
+            "status": "temporally_plausible",  # NEW: RouteChronology
+            "start": selected_transactions[0][0].isoformat(),  # NEW: RouteChronology
+            "end": selected_transactions[-1][0].isoformat(),  # NEW: RouteChronology
+            "evidence": [  # NEW: RouteChronology
+                {  # NEW: RouteChronology
+                    "from": path[index],  # NEW: RouteChronology
+                    "to": path[index + 1],  # NEW: RouteChronology
+                    "tx_hash": transaction.get("hash") or transaction.get("tx_hash"),  # NEW: RouteChronology
+                    "block_time": timestamp.isoformat(),  # NEW: RouteChronology
+                    "amount": transaction.get("weight"),  # NEW: RouteChronology
+                    "asset": transaction.get("token", "ETH"),  # NEW: RouteChronology
+                }  # NEW: RouteChronology
+                for index, (timestamp, transaction) in enumerate(selected_transactions)  # NEW: RouteChronology
+            ],  # NEW: RouteChronology
+        }  # NEW: RouteChronology
+
     def find_paths_to_exchanges(self, G, seed, cutoff=6):
         exchange_nodes = [n for n in G.nodes() if G.nodes[n].get("is_cex")]
         all_paths      = []
@@ -1188,12 +1354,21 @@ class MultiHopTracer:
                         self._native_edge_weight(G, path[i], path[i+1])  # NEW: Feature3(USD trace)
                         for i in range(len(path) - 1)
                     )
+                    chronology = self._route_chronology(G, path)  # NEW: RouteChronology
                     all_paths.append({
                         "destination":       exchange,
                         "destination_label": G.nodes[exchange].get("label", exchange),
                         "hops":              len(path) - 1,
                         "path":              path,
                         "total_eth":         total_eth,
+                        "gross_edge_eth":    total_eth,  # NEW: RouteEvidenceSemantics
+                        "amount_basis":      "gross_sum_of_native_transfer_amounts_across_edges",  # NEW: RouteEvidenceSemantics
+                        "fund_continuity":   "unverified",  # NEW: RouteEvidenceSemantics
+                        "interpretation":    "Directed address path; does not prove the same funds moved through every hop.",  # NEW: RouteEvidenceSemantics
+                        "chronology_status": chronology["status"],  # NEW: RouteChronology
+                        "chronology_start":  chronology["start"],  # NEW: RouteChronology
+                        "chronology_end":    chronology["end"],  # NEW: RouteChronology
+                        "chronology_evidence": chronology["evidence"],  # NEW: RouteChronology
                     })
             except (nx.NetworkXNoPath, nx.NodeNotFound):
                 continue
@@ -1363,6 +1538,8 @@ class MultiHopTracer:
         token      = self.chain_cfg["native_token"]
         bridge_df  = result.get("bridge_events", pd.DataFrame())
         token_df   = result.get("token_flows",   pd.DataFrame())
+        peel_chains = result.get("peel_chain_evidence", [])
+        peel_cycles_excluded = result.get("peel_chain_cycles_excluded", 0)
 
         print(f"\n{'═'*60}")
         print(f"  TRACE REPORT")
@@ -1404,6 +1581,41 @@ class MultiHopTracer:
         if spoofs:
             print(f"  ⚠️  Spoof tokens at  : {len(spoofs)} address(es)")
         print(f"  Total {token} traced    : {summary.get('total_eth_traced', 0.0):.5f}")
+        if peel_cycles_excluded:
+            print(f"  Peel-chain cycles excluded: {peel_cycles_excluded} node(s) for cycle-safe detection.")
+
+        # NEW: PeelChainEvidence — these are topology candidates, not intent findings.
+        if peel_chains:
+            print(f"\n{'─'*60}")
+            print(f"  PEEL-CHAIN TOPOLOGY CANDIDATES ({len(peel_chains)})")
+            print(f"{'─'*60}")
+            print("  Linear flow topology is not proof of peel intent or continuous fund identity.")
+            for index, assessment in enumerate(peel_chains[:5], start=1):
+                print(f"\n  Candidate {index}: {' → '.join(a[:10] for a in assessment['chain'])}")
+                print(f"    Forwarder activity: {assessment['activity_status']}")
+                print(f"    Transaction hashes: {assessment['transaction_evidence_status']}")
+                if assessment.get("cycle_nodes_excluded"):
+                    print("    Note: adjacent cyclic topology was excluded from this candidate assessment.")
+                for edge in assessment["edges"]:
+                    txs = edge["transactions"]
+                    print(
+                        f"    {edge['from'][:10]} → {edge['to'][:10]} "
+                        f"({len(txs)} observed transaction record(s))"
+                    )
+                    for transaction in txs[:3]:
+                        amount = transaction["amount"]
+                        amount_text = amount if amount is not None else "amount unavailable"
+                        asset = transaction["asset"] or "asset unavailable"
+                        tx_hash = transaction["tx_hash"] or "hash unavailable"
+                        print(
+                            f"      {amount_text} {asset} at "
+                            f"{transaction['block_time'] or 'time unavailable'} "
+                            f"(tx {tx_hash})"
+                        )
+                    if len(txs) > 3:
+                        print(f"      … {len(txs) - 3} additional transaction record(s) omitted")
+                if assessment["activity_status"] == "above_threshold":
+                    print("    Note: at least one intermediate exceeds the detector's low-activity threshold.")
 
         print(f"\n{'─'*60}")
         print(f"  HOP-BY-HOP BREAKDOWN")
@@ -1499,6 +1711,18 @@ class MultiHopTracer:
                 print(f"\n  → {p['destination_label']}  "
                       f"({p['hops']} hops, {p['total_eth']:.5f} {token})")
                 print(f"    Path: {' → '.join([a[:10] for a in p['path']])}")
+            # NEW: RouteEvidenceSemantics — sums can count related funds at multiple hops.
+            print("    Amount is gross transfer volume across route edges, not funds proven to reach the exchange.")
+            # NEW: RouteChronology — chronology is supporting evidence, not proof of fund continuity.
+            print(f"    Chronology: {p['chronology_status']} (timestamps cannot prove fund continuity).")
+            if p["chronology_evidence"]:
+                for item in p["chronology_evidence"]:
+                    print(
+                        f"      {item['from'][:10]} → {item['to'][:10]}: "
+                        f"{item['block_time']} · "
+                        f"{item['amount'] if item['amount'] is not None else 'amount unavailable'} "
+                        f"{item['asset']} (tx {item['tx_hash'] or 'unavailable'})"
+                    )
 
         print(f"\n{'═'*60}\n")
 

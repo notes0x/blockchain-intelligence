@@ -28,26 +28,30 @@ class EntityManager:
     Programmatic interface for entity and address management.
     """
 
-    def get_entity_by_address(self, address: str) -> Optional[Entity]:
+    def get_entity_by_address(self, address: str, chain: str = "ethereum") -> Optional[Entity]:
         """Lookup entity by address."""
         address = address.lower()
+        chain = chain.strip().lower()
         sql = """
             SELECT e.* 
             FROM entities e
             JOIN addresses a ON e.id = a.entity_id
-            WHERE a.address = %s
+            WHERE a.address = %s AND a.chain = %s
         """
-        row = db.fetch_one(sql, (address,))
+        row = db.fetch_one(sql, (address, chain))
         if row:
             return Entity(**row)
         return None
 
-    def get_or_create_address(self, address: str, source: str = 'dune') -> Address:
+    def get_or_create_address(
+        self, address: str, source: str = 'dune', chain: str = "ethereum"
+    ) -> Address:
         """
         Retrieves address if it exists, otherwise creates it with needs_review=True.
         Queues an enrichment job if newly created.
         """
         address = address.lower()
+        chain = chain.strip().lower()
 
         # Idempotent create. ON CONFLICT keeps any existing row and avoids the
         # check-then-insert race (two callers both passing a prior SELECT).
@@ -55,21 +59,30 @@ class EntityManager:
         # execute()+rowcount rather than RETURNING because db.fetch_one() does
         # not commit, so an INSERT issued through it would not persist.)
         inserted = db.execute(
-            "INSERT INTO addresses (address, best_label_source, needs_review) "
-            "VALUES (%s, %s, TRUE) ON CONFLICT (address) DO NOTHING",
-            (address, source)
+            "INSERT INTO addresses (address, chain, best_label_source, needs_review) "
+            "VALUES (%s, %s, %s, TRUE) ON CONFLICT (chain, address) DO NOTHING",
+            (address, chain, source)
         )
 
         # Only queue an enrichment job for genuinely new addresses (preserves
         # prior behaviour). ON CONFLICT guards the unique-on-address constraint.
         if inserted:
             db.execute(
-                "INSERT INTO enrichment_jobs (address, triggered_by) "
-                "VALUES (%s, %s) ON CONFLICT (address) DO NOTHING",
-                (address, f"entity_manager_auto_{source}")
+                """
+                INSERT INTO enrichment_jobs (address, chain, triggered_by)
+                SELECT %s, %s, %s
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM enrichment_jobs
+                    WHERE address = %s AND chain = %s AND status IN ('queued', 'running')
+                )
+                """,
+                (address, chain, f"entity_manager_auto_{source}", address, chain)
             )
 
-        row = db.fetch_one("SELECT * FROM addresses WHERE address = %s", (address,))
+        row = db.fetch_one(
+            "SELECT * FROM addresses WHERE address = %s AND chain = %s",
+            (address, chain),
+        )
         return Address(**row)
 
     def update_entity_position(self, entity_id: int, token_symbol: str,
@@ -133,22 +146,24 @@ class EntityManager:
                              token_symbol: str, amount: float,
                              amount_usd: float, counterparty_label: str,
                              tx_hash: str, block_time: datetime,
-                             address: Optional[str] = None):
+                             address: Optional[str] = None,
+                             chain: str = "ethereum"):
         """Write to entity_activity_log"""
         sql = """
             INSERT INTO entity_activity_log 
-            (entity_id, address, action_type, token_symbol, amount, amount_usd, 
+            (entity_id, chain, address, action_type, token_symbol, amount, amount_usd,
              counterparty_label, tx_hash, block_time)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """
         db.execute(sql, (
-            entity_id, address, action_type, token_symbol, amount, amount_usd,
+            entity_id, chain.strip().lower(), address, action_type, token_symbol, amount, amount_usd,
             counterparty_label, tx_hash, block_time
         ))
 
     def get_entity_history(self, entity_id: int, 
                             token: Optional[str] = None,
-                            days: int = 30) -> List[dict]:
+                            days: int = 30,
+                            chain: Optional[str] = None) -> List[dict]:
         """Get activity log for an entity."""
         sql = """
             SELECT * FROM entity_activity_log 
@@ -159,6 +174,9 @@ class EntityManager:
         if token:
             sql += " AND token_symbol = %s"
             params.append(token)
+        if chain:
+            sql += " AND chain = %s"
+            params.append(chain.strip().lower())
         sql += " ORDER BY block_time DESC"
         return db.fetch_all(sql, tuple(params))
 
@@ -273,43 +291,47 @@ def add_entity(name: str, entity_type: str, confirmed: bool = False,
 
 def assign_address(address: str, entity_id: int, label: str,
                    source: str = "investigator",
-                   confidence: float = 0.95) -> None:
+                   confidence: float = 0.95,
+                   chain: str = "ethereum") -> None:
     """
     Assign an address to an entity. Updates addresses.entity_id and
     inserts a new active label in address_labels.
     Address is always stored lowercase.
     """
     address = address.lower()
+    chain = chain.strip().lower()
     with db.get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                """INSERT INTO addresses (address, entity_id, best_label,
+                """INSERT INTO addresses (address, chain, entity_id, best_label,
                    best_label_source, confidence, needs_review, first_seen_at)
-                   VALUES (%s, %s, %s, %s, %s, FALSE, NOW())
-                   ON CONFLICT (address) DO UPDATE SET
+                   VALUES (%s, %s, %s, %s, %s, %s, FALSE, NOW())
+                   ON CONFLICT (chain, address) DO UPDATE SET
                      entity_id = EXCLUDED.entity_id,
                      best_label = EXCLUDED.best_label,
                      best_label_source = EXCLUDED.best_label_source,
                      confidence = EXCLUDED.confidence,
                      needs_review = FALSE""",
-                (address, entity_id, label, source, confidence)
+                (address, chain, entity_id, label, source, confidence)
             )
             cur.execute(
                 """INSERT INTO address_labels
-                   (address, label, source, confidence, is_active, created_at)
-                   VALUES (%s, %s, %s, %s, TRUE, NOW())""",
-                (address, label, source, confidence)
+                   (chain, address, label, source, confidence, is_active, created_at)
+                   VALUES (%s, %s, %s, %s, %s, TRUE, NOW())""",
+                (chain, address, label, source, confidence)
             )
             conn.commit()
 
 
 def resolve_address(address: str, entity_id: int,
-                    confirmed: bool = True) -> None:
+                    confirmed: bool = True,
+                    chain: str = "ethereum") -> None:
     """
     Mark a needs_review address as resolved after investigation.
     Sets needs_review=False and links to the confirmed entity.
     """
     address = address.lower()
+    chain = chain.strip().lower()
     with db.get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -317,8 +339,8 @@ def resolve_address(address: str, entity_id: int,
                      entity_id = %s,
                      needs_review = FALSE,
                      last_active_at = NOW()
-                   WHERE address = %s""",
-                (entity_id, address)
+                   WHERE address = %s AND chain = %s""",
+                (entity_id, address, chain)
             )
             conn.commit()
 
@@ -331,6 +353,7 @@ def write_investigation_to_db(
     confirmed: bool = False,
     confidence: float = 0.85,
     signal_event_id: int = None,
+    chain: Optional[str] = None,
 ) -> dict:
     """
     Persist a WalletInvestigator.investigate() result to the Layer 2 database.
@@ -359,6 +382,7 @@ def write_investigation_to_db(
     """
     try:
         address  = report["address"].lower()
+        chain    = str(chain or report.get("chain") or "ethereum").strip().lower()
         identity = report.get("identity", {})
         flags    = [f["rule"] for f in report.get("risk_flags", [])]
 
@@ -398,7 +422,7 @@ def write_investigation_to_db(
                 entity_type=entity_type,
                 confirmed=confirmed,
                 confidence=confidence,
-                notes=f"Auto-created from investigation of {address}",
+                notes=f"Auto-created from investigation of {chain}:{address}",
             )
 
         # Steps 2–5: address upsert, label rotation, and optional signal link
@@ -408,34 +432,34 @@ def write_investigation_to_db(
                 # Upsert addresses row — link to entity and set best_label.
                 cur.execute(
                     """INSERT INTO addresses
-                       (address, entity_id, best_label, best_label_source,
+                       (address, chain, entity_id, best_label, best_label_source,
                         confidence, needs_review, first_seen_at)
-                       VALUES (%s, %s, %s, 'investigator', %s, FALSE, NOW())
-                       ON CONFLICT (address) DO UPDATE SET
+                       VALUES (%s, %s, %s, %s, 'investigator', %s, FALSE, NOW())
+                       ON CONFLICT (chain, address) DO UPDATE SET
                          entity_id          = EXCLUDED.entity_id,
                          best_label         = EXCLUDED.best_label,
                          best_label_source  = 'investigator',
                          confidence         = EXCLUDED.confidence,
                          needs_review       = FALSE,
                          last_active_at     = NOW()""",
-                    (address, entity_id, label, confidence)
+                    (address, chain, entity_id, label, confidence)
                 )
                 # Deactivate previous investigator labels (is_active → FALSE)
                 # — old rows are retained for audit, never deleted.
                 cur.execute(
                     """UPDATE address_labels SET is_active = FALSE
-                       WHERE address = %s
+                       WHERE chain = %s AND address = %s
                          AND source = 'investigator'
                          AND is_active = TRUE""",
-                    (address,)
+                    (chain, address)
                 )
                 # Insert new active label with derived category.
                 cur.execute(
                     """INSERT INTO address_labels
-                       (address, label, source, category, confidence,
+                       (chain, address, label, source, category, confidence,
                         is_active, created_at)
-                       VALUES (%s, %s, 'investigator', %s, %s, TRUE, NOW())""",
-                    (address, label, category, confidence)
+                       VALUES (%s, %s, %s, 'investigator', %s, %s, TRUE, NOW())""",
+                    (chain, address, label, category, confidence)
                 )
                 # Optionally wire the signal event to this entity.
                 if signal_event_id is not None:
@@ -449,12 +473,13 @@ def write_investigation_to_db(
 
         logger.info(
             f"write_investigation_to_db: entity_id={entity_id} "
-            f"address={address} label='{label}' "
+            f"address={chain}:{address} label='{label}' "
             f"category='{category}' flags={len(flags)}"
         )
         return {
             "entity_id":   entity_id,
             "address":     address,
+            "chain":       chain,
             "label":       label,
             "category":    category,
             "flags_count": len(flags),
@@ -547,26 +572,39 @@ def address():
 @click.option("--label")
 @click.option("--source", default="investigator")
 @click.option("--confidence", default=0.95, type=float)
-def address_add(address, entity_id, label, source, confidence):
+@click.option("--chain", default="ethereum", help="Chain (default: ethereum)")
+def address_add(address, entity_id, label, source, confidence, chain):
     """Add/Register an address."""
     address = address.lower()
+    chain = chain.strip().lower()
     sql = """
-        INSERT INTO addresses (address, entity_id, best_label, best_label_source, confidence, needs_review)
-        VALUES (%s, %s, %s, %s, %s, FALSE)
-        ON CONFLICT (address) DO UPDATE SET
+        INSERT INTO addresses (address, chain, entity_id, best_label, best_label_source, confidence, needs_review)
+        VALUES (%s, %s, %s, %s, %s, %s, FALSE)
+        ON CONFLICT (chain, address) DO UPDATE SET
             entity_id = EXCLUDED.entity_id,
             best_label = EXCLUDED.best_label,
             best_label_source = EXCLUDED.best_label_source,
             confidence = EXCLUDED.confidence,
             needs_review = FALSE
     """
-    db.execute(sql, (address, entity_id, label, source, confidence))
-    click.echo(f"Registered address {address}")
+    db.execute(sql, (address, chain, entity_id, label, source, confidence))
+    click.echo(f"Registered address {chain}:{address}")
 
 @address.command(name="review")
-def address_review():
+@click.option("--chain", default=None, help="Optionally filter by chain")
+def address_review(chain):
     """Show addresses needing review."""
-    rows = db.fetch_all("SELECT address, best_label, best_label_source FROM addresses WHERE needs_review = TRUE")
+    if chain:
+        rows = db.fetch_all(
+            "SELECT chain, address, best_label, best_label_source FROM addresses "
+            "WHERE needs_review = TRUE AND chain = %s",
+            (chain.strip().lower(),),
+        )
+    else:
+        rows = db.fetch_all(
+            "SELECT chain, address, best_label, best_label_source FROM addresses "
+            "WHERE needs_review = TRUE"
+        )
     if not rows:
         click.echo("No addresses need review.")
         return
@@ -576,24 +614,26 @@ def address_review():
 @click.option("--address", required=True, help="Wallet address")
 @click.option("--entity-id", required=True, type=int, help="Entity ID")
 @click.option("--label", required=True, help="Label for this address")
+@click.option("--chain", default="ethereum", help="Chain (default: ethereum)")
 @click.option("--source", default="investigator",
               help="Label source (default: investigator)")
 @click.option("--confidence", default=0.95, type=float,
               help="Confidence score 0-1 (default: 0.95)")
-def address_assign(address, entity_id, label, source, confidence):
+def address_assign(address, entity_id, label, chain, source, confidence):
     """Assign an address to an existing entity."""
-    assign_address(address, entity_id, label, source, confidence)
-    click.echo(f"[OK] {address.lower()} assigned to entity {entity_id}")
+    assign_address(address, entity_id, label, source, confidence, chain)
+    click.echo(f"[OK] {chain}:{address.lower()} assigned to entity {entity_id}")
 
 @address.command("resolve")
 @click.option("--address", required=True, help="Wallet address")
 @click.option("--entity-id", required=True, type=int, help="Entity ID")
+@click.option("--chain", default="ethereum", help="Chain (default: ethereum)")
 @click.option("--confirmed", is_flag=True, default=True,
               help="Mark as confirmed (default: True)")
-def address_resolve(address, entity_id, confirmed):
+def address_resolve(address, entity_id, chain, confirmed):
     """Mark a needs_review address as resolved after investigation."""
-    resolve_address(address, entity_id, confirmed)
-    click.echo(f"[OK] {address.lower()} resolved → entity {entity_id}")
+    resolve_address(address, entity_id, confirmed, chain)
+    click.echo(f"[OK] {chain}:{address.lower()} resolved → entity {entity_id}")
 
 @address.command("ingest-investigation")  # NEW: Layer1Bridge
 @click.option("--address", required=True, help="Target wallet address to investigate")
@@ -622,6 +662,7 @@ def address_ingest_investigation(  # NEW: Layer1Bridge
             entity_type=entity_type,
             confirmed=confirmed,
             confidence=confidence,
+            chain=chain,
         )
         if result:
             click.echo(f"[OK] Entity ID      : {result['entity_id']}")
@@ -642,10 +683,20 @@ def queue():
 
 @queue.command(name="show")
 @click.option("--limit", default=20)
-def queue_show(limit):
+@click.option("--chain", default=None, help="Optionally filter by chain")
+def queue_show(limit, chain):
     """Show all addresses pending review."""
-    sql = "SELECT address, best_label, best_label_source, created_at FROM addresses WHERE needs_review = TRUE LIMIT %s"
-    rows = db.fetch_all(sql, (limit,))
+    sql = (
+        "SELECT chain, address, best_label, best_label_source, created_at "
+        "FROM addresses WHERE needs_review = TRUE"
+    )
+    params = []
+    if chain:
+        sql += " AND chain = %s"
+        params.append(chain.strip().lower())
+    sql += " LIMIT %s"
+    params.append(limit)
+    rows = db.fetch_all(sql, tuple(params))
     click.echo(tabulate(rows, headers="keys"))
 
 @cli.group()
@@ -694,6 +745,7 @@ def label():
 def label_add(address, label_text, category, source, confidence, chain, is_cex):
     """Add/update a label in BOTH the addresses table and the supplement JSON."""
     address = address.lower()
+    chain = chain.strip().lower()
     # Exchange infrastructure gets a hot_wallet type; everything else stays
     # 'unknown' unless a later enrichment pass refines it.
     address_type = "hot_wallet" if is_cex else "unknown"
@@ -708,7 +760,7 @@ def label_add(address, label_text, category, source, confidence, chain, is_cex):
                first_seen_at, last_active_at
            )
            VALUES (%s, %s, %s, %s, %s, %s, %s, FALSE, NOW(), NOW())
-           ON CONFLICT (address) DO UPDATE SET
+           ON CONFLICT (chain, address) DO UPDATE SET
                best_label        = EXCLUDED.best_label,
                best_label_source = EXCLUDED.best_label_source,
                address_type      = EXCLUDED.address_type,
@@ -722,10 +774,11 @@ def label_add(address, label_text, category, source, confidence, chain, is_cex):
     # 2) known_labels_supplement.json — add/update entry, preserve the rest,
     #    write back atomically.
     supplement = load_supplement()
-    supplement[address] = {"label": label_text, "category": category}
+    supplement_key = address if chain == "ethereum" else f"{chain}:{address}"
+    supplement[supplement_key] = {"label": label_text, "category": category}
     write_supplement(supplement)
 
-    click.echo(f"[DB]   {address[:6]}... → {label_text} ({source}, {confidence})")
+    click.echo(f"[DB]   {chain}:{address[:6]}... → {label_text} ({source}, {confidence})")
     click.echo(f"[JSON] known_labels_supplement.json → {len(supplement)} entries")
 
 
@@ -733,7 +786,7 @@ def label_add(address, label_text, category, source, confidence, chain, is_cex):
 def label_list():
     """Show the 20 most recent investigator-sourced addresses."""
     rows = db.fetch_all(
-        """SELECT address, best_label, confidence, created_at
+        """SELECT chain, address, best_label, confidence, created_at
            FROM addresses
            WHERE best_label_source = 'investigator'
            ORDER BY created_at DESC
@@ -747,7 +800,8 @@ def label_list():
 
 @label.command(name="remove")  # NEW: LabelManager
 @click.option("--address", required=True, help="Wallet address (stored lowercase)")
-def label_remove(address):
+@click.option("--chain", default="ethereum", help="Chain (default: ethereum)")
+def label_remove(address, chain):
     """
     Remove a label from known_labels_supplement.json ONLY.
 
@@ -755,10 +809,12 @@ def label_remove(address):
     address resurfaces in the review queue rather than silently vanishing.
     """
     address = address.lower()
+    chain = chain.strip().lower()
 
     supplement = load_supplement()
-    if address in supplement:
-        del supplement[address]
+    supplement_key = address if chain == "ethereum" else f"{chain}:{address}"
+    if supplement_key in supplement:
+        del supplement[supplement_key]
         write_supplement(supplement)
         click.echo(f"[JSON] removed {address[:6]}... → {len(supplement)} entries")
     else:
@@ -766,8 +822,8 @@ def label_remove(address):
 
     # Never DELETE from addresses — just re-queue it for review.
     updated = db.execute(
-        "UPDATE addresses SET needs_review = TRUE WHERE address = %s",
-        (address,),
+        "UPDATE addresses SET needs_review = TRUE WHERE address = %s AND chain = %s",
+        (address, chain),
     )
     if updated:
         click.echo(f"[DB]   {address[:6]}... → needs_review = TRUE")

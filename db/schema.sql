@@ -33,9 +33,9 @@ CREATE INDEX idx_entities_type ON entities(entity_type);
 -- Every address ever surfaced by the system
 -- ─────────────────────────────────────────────
 CREATE TABLE addresses (
-    address             VARCHAR(42)  PRIMARY KEY,     -- lowercase hex
+    address             VARCHAR(42)  NOT NULL,        -- lowercase hex
+    chain               VARCHAR(20)  NOT NULL DEFAULT 'ethereum',
     entity_id           INTEGER      REFERENCES entities(id) ON DELETE SET NULL,
-    chain               VARCHAR(20)  DEFAULT 'ethereum',
     best_label          VARCHAR(255),                 -- current best known label
     best_label_source   VARCHAR(50),                  -- dune, etherscan, arkham, investigator
     address_type        VARCHAR(50)  DEFAULT 'unknown',
@@ -51,7 +51,8 @@ CREATE TABLE addresses (
     last_active_at      TIMESTAMPTZ,
     notes               TEXT,
     created_at          TIMESTAMPTZ  DEFAULT NOW(),
-    updated_at          TIMESTAMPTZ  DEFAULT NOW()
+    updated_at          TIMESTAMPTZ  DEFAULT NOW(),
+    PRIMARY KEY (chain, address)
 );
 
 CREATE INDEX idx_addresses_entity   ON addresses(entity_id);
@@ -65,6 +66,7 @@ CREATE INDEX idx_addresses_label    ON addresses USING gin(best_label gin_trgm_o
 -- ─────────────────────────────────────────────
 CREATE TABLE address_labels (
     id                  SERIAL       PRIMARY KEY,
+    chain               VARCHAR(20)  NOT NULL DEFAULT 'ethereum',
     address             VARCHAR(42)  NOT NULL,
     label               VARCHAR(255) NOT NULL,
     source              VARCHAR(50)  NOT NULL,
@@ -76,10 +78,10 @@ CREATE TABLE address_labels (
     is_active           BOOLEAN      DEFAULT TRUE,
     raw_response        JSONB,                        -- store full API response
     created_at          TIMESTAMPTZ  DEFAULT NOW(),
-    FOREIGN KEY (address) REFERENCES addresses(address) ON DELETE CASCADE
+    FOREIGN KEY (chain, address) REFERENCES addresses(chain, address) ON DELETE CASCADE
 );
 
-CREATE INDEX idx_labels_address ON address_labels(address);
+CREATE INDEX idx_labels_address ON address_labels(chain, address);
 CREATE INDEX idx_labels_source  ON address_labels(source);
 CREATE INDEX idx_labels_active  ON address_labels(address) WHERE is_active = TRUE;
 
@@ -115,6 +117,7 @@ CREATE INDEX idx_positions_token  ON entity_positions(token_symbol);
 -- ─────────────────────────────────────────────
 CREATE TABLE signal_events (
     id                  SERIAL       PRIMARY KEY,
+    chain               VARCHAR(20)  NOT NULL DEFAULT 'ethereum',
     
     -- Pattern classification
     pattern_type        VARCHAR(50)  NOT NULL,
@@ -160,10 +163,8 @@ CREATE TABLE signal_events (
     created_at          TIMESTAMPTZ  DEFAULT NOW(),
     updated_at          TIMESTAMPTZ  DEFAULT NOW(),
 
-    -- One signal per on-chain tx. Backs the pipeline's idempotent
-    -- INSERT ... ON CONFLICT (tx_hash) DO NOTHING in signal_engine.py
-    -- so re-running over overlapping windows never creates duplicates.
-    CONSTRAINT signal_events_tx_hash_unique UNIQUE (tx_hash)
+    -- One signal per transaction per chain.
+    CONSTRAINT signal_events_chain_tx_hash_unique UNIQUE (chain, tx_hash)
 );
 
 CREATE INDEX idx_signals_status    ON signal_events(tweet_status);
@@ -196,6 +197,7 @@ CREATE INDEX idx_signal_reviews_latest
 CREATE TABLE entity_activity_log (
     id                  SERIAL       PRIMARY KEY,
     entity_id           INTEGER      REFERENCES entities(id),   -- nullable: entity linkage is optional metadata
+    chain               VARCHAR(20)  NOT NULL DEFAULT 'ethereum',
     address             VARCHAR(42),
     action_type         VARCHAR(50)  NOT NULL,
     -- VALUES: cex_withdrawal, cex_deposit, dex_swap_in, dex_swap_out,
@@ -210,7 +212,8 @@ CREATE TABLE entity_activity_log (
     block_time          TIMESTAMPTZ,
     signal_event_id     INTEGER      REFERENCES signal_events(id),
     created_at          TIMESTAMPTZ  DEFAULT NOW(),
-    CONSTRAINT entity_activity_log_addr_action_tx_unique UNIQUE (address, action_type, tx_hash)
+    CONSTRAINT entity_activity_log_chain_addr_action_tx_unique
+        UNIQUE (chain, address, action_type, tx_hash)
 );
 
 CREATE INDEX idx_activity_entity   ON entity_activity_log(entity_id);
@@ -223,13 +226,14 @@ CREATE INDEX idx_activity_token    ON entity_activity_log(token_symbol);
 -- Reference table for DEX detection in flow classifier
 -- ─────────────────────────────────────────────
 CREATE TABLE dex_contracts (
-    address             VARCHAR(42)  PRIMARY KEY,
+    address             VARCHAR(42)  NOT NULL,
     name                VARCHAR(100) NOT NULL,        -- "Uniswap V3 Router", "Sushiswap Router"
     protocol            VARCHAR(50)  NOT NULL,        -- "uniswap", "sushiswap", "curve" etc
     version             VARCHAR(20),
-    chain               VARCHAR(20)  DEFAULT 'ethereum',
+    chain               VARCHAR(20)  NOT NULL DEFAULT 'ethereum',
     is_active           BOOLEAN      DEFAULT TRUE,
-    created_at          TIMESTAMPTZ  DEFAULT NOW()
+    created_at          TIMESTAMPTZ  DEFAULT NOW(),
+    PRIMARY KEY (chain, address)
 );
 
 -- ─────────────────────────────────────────────
@@ -237,16 +241,17 @@ CREATE TABLE dex_contracts (
 -- Reference table for CEX detection (supplements Dune labels)
 -- ─────────────────────────────────────────────
 CREATE TABLE cex_wallets (
-    address             VARCHAR(42)  PRIMARY KEY,
+    address             VARCHAR(42)  NOT NULL,
     exchange_name       VARCHAR(100) NOT NULL,        -- "Binance", "Coinbase" etc
     wallet_label        VARCHAR(255),                 -- "Binance Hot Wallet 1"
     wallet_type         VARCHAR(50)  DEFAULT 'hot_wallet',
     -- VALUES: hot_wallet, cold_wallet, deposit_wallet, fee_wallet
     source              VARCHAR(50)  DEFAULT 'dune',
     confidence          NUMERIC(3,2) DEFAULT 0.90,
-    chain               VARCHAR(20)  DEFAULT 'ethereum',
+    chain               VARCHAR(20)  NOT NULL DEFAULT 'ethereum',
     is_active           BOOLEAN      DEFAULT TRUE,
-    created_at          TIMESTAMPTZ  DEFAULT NOW()
+    created_at          TIMESTAMPTZ  DEFAULT NOW(),
+    PRIMARY KEY (chain, address)
 );
 
 CREATE INDEX idx_cex_exchange ON cex_wallets(exchange_name);
@@ -257,6 +262,7 @@ CREATE INDEX idx_cex_exchange ON cex_wallets(exchange_name);
 -- ─────────────────────────────────────────────
 CREATE TABLE enrichment_jobs (
     id                  SERIAL       PRIMARY KEY,
+    chain               VARCHAR(20)  NOT NULL DEFAULT 'ethereum',
     address             VARCHAR(42)  NOT NULL,
     status              VARCHAR(20)  DEFAULT 'queued',
     -- VALUES: queued, running, completed, failed, skipped

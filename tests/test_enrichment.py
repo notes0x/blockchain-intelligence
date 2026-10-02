@@ -63,10 +63,10 @@ class TestStageOrder:
         calls = []
         monkeypatch.setattr(
             enricher, "_get_existing_dune_labels",
-            lambda a: calls.append("dune") or [])
+            lambda a, chain="ethereum": calls.append("dune") or [])
         monkeypatch.setattr(
             enricher, "_etherscan_lookup",
-            lambda a: calls.append("etherscan") or None)
+            lambda a, chain="ethereum": calls.append("etherscan") or None)
         enricher.enrich_address("0xabc")
         assert calls == ["dune", "etherscan"]
 
@@ -77,10 +77,10 @@ class TestStageOrder:
         calls = []
         monkeypatch.setattr(
             enricher, "_get_existing_dune_labels",
-            lambda a: calls.append("dune") or [])
+            lambda a, chain="ethereum": calls.append("dune") or [])
         monkeypatch.setattr(
             enricher, "_etherscan_lookup",
-            lambda a: calls.append("etherscan") or None)
+            lambda a, chain="ethereum": calls.append("etherscan") or None)
         monkeypatch.setattr(
             enricher, "_arkham_lookup",
             lambda a: calls.append("arkham") or None)
@@ -93,9 +93,9 @@ class TestStageOrder:
         arkham_spy = MagicMock(return_value=None)
         monkeypatch.setattr(enricher, "_arkham_lookup", arkham_spy)
         monkeypatch.setattr(enricher, "_etherscan_lookup",
-                            lambda a: None)
+                            lambda a, chain="ethereum": None)
         monkeypatch.setattr(enricher, "_get_existing_dune_labels",
-                            lambda a: [])
+                            lambda a, chain="ethereum": [])
         enricher.enrich_address("0xabc")
         arkham_spy.assert_not_called()
 
@@ -105,7 +105,7 @@ class TestStageOrder:
         eth_spy = MagicMock(return_value=None)
         monkeypatch.setattr(enricher, "_etherscan_lookup", eth_spy)
         monkeypatch.setattr(enricher, "_get_existing_dune_labels",
-                            lambda a: [])
+                            lambda a, chain="ethereum": [])
         enricher.enrich_address("0xabc")
         eth_spy.assert_not_called()
 
@@ -113,7 +113,7 @@ class TestStageOrder:
         monkeypatch.setattr(enrichment.config, "etherscan_api_key", "")
         monkeypatch.setattr(enrichment.config, "arkham_api_key", "")
         monkeypatch.setattr(enricher, "_get_existing_dune_labels",
-                            lambda a: [])
+                            lambda a, chain="ethereum": [])
         assert enricher.enrich_address("0xabc") == {}
 
 
@@ -178,6 +178,26 @@ class TestEnricherLegacy(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result['label'], 'Uniswap V3')
         self.assertEqual(result['source'], 'etherscan')
+        self.assertEqual(
+            self.enricher.http_client.get.call_args.kwargs["params"]["chainid"],
+            1,
+        )
+
+    def test_etherscan_lookup_uses_chain_id(self):
+        mock_response = MagicMock()
+        mock_response.json.return_value = {"status": "0", "result": []}
+        self.enricher.http_client.get.return_value = mock_response
+
+        self.enricher._etherscan_lookup("0x123", chain="polygon")
+
+        params = self.enricher.http_client.get.call_args.kwargs["params"]
+        self.assertEqual(params["chainid"], 137)
+
+    def test_etherscan_lookup_skips_unsupported_chain(self):
+        result = self.enricher._etherscan_lookup("0x123", chain="base")
+
+        self.assertIsNone(result)
+        self.enricher.http_client.get.assert_not_called()
 
     def test_arkham_lookup_success(self):
         mock_response = MagicMock()
@@ -315,8 +335,10 @@ class TestStage4FunderHeuristic:
     def test_stage4_fires_when_no_findings_and_eoa(self, enricher, monkeypatch):
         monkeypatch.setattr(enrichment.config, "etherscan_api_key", "key")
         monkeypatch.setattr(enrichment.config, "arkham_api_key", "")
-        monkeypatch.setattr(enricher, "_get_existing_dune_labels", lambda a: [])
-        monkeypatch.setattr(enricher, "_etherscan_lookup", lambda a: None)
+        monkeypatch.setattr(enricher, "_get_existing_dune_labels",
+                            lambda a, chain="ethereum": [])
+        monkeypatch.setattr(enricher, "_etherscan_lookup",
+                            lambda a, chain="ethereum": None)
         enricher._eth_confirmed_eoa = True
         enricher.mock_db.fetch_one.return_value = {'best_label_source': None}
 
@@ -338,7 +360,7 @@ class TestStage4FunderHeuristic:
         monkeypatch.setattr(enrichment.config, "etherscan_api_key", "key")
         monkeypatch.setattr(enrichment.config, "arkham_api_key", "")
         monkeypatch.setattr(enricher, "_get_existing_dune_labels",
-            lambda a: [{'label': 'Binance', 'source': 'dune',
+            lambda a, chain="ethereum": [{'label': 'Binance', 'source': 'dune',
                         'confidence': 0.65, 'category': None, 'raw_response': None}])
         enricher._eth_confirmed_eoa = True
         enricher.mock_db.fetch_one.return_value = {'best_label_source': None}
@@ -351,8 +373,10 @@ class TestStage4FunderHeuristic:
     def test_stage4_skipped_when_not_eoa(self, enricher, monkeypatch):
         monkeypatch.setattr(enrichment.config, "etherscan_api_key", "key")
         monkeypatch.setattr(enrichment.config, "arkham_api_key", "")
-        monkeypatch.setattr(enricher, "_get_existing_dune_labels", lambda a: [])
-        monkeypatch.setattr(enricher, "_etherscan_lookup", lambda a: None)
+        monkeypatch.setattr(enricher, "_get_existing_dune_labels",
+                            lambda a, chain="ethereum": [])
+        monkeypatch.setattr(enricher, "_etherscan_lookup",
+                            lambda a, chain="ethereum": None)
         enricher._eth_confirmed_eoa = False
         enricher.mock_db.fetch_one.return_value = {'best_label_source': None}
 

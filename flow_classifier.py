@@ -215,7 +215,8 @@ class FlowClassifier:
             total_amount_usd=tx['amount_usd'],
             block_time=tx['block_time'],
             tx_hash=tx['tx_hash'],
-            metadata=meta
+            metadata=meta,
+            chain=str(tx.get('chain') or 'ethereum').strip().lower(),
         )
 
     def _build_event(self, pattern: str, tx: dict, from_addr: str, exchange_name: str,
@@ -240,7 +241,8 @@ class FlowClassifier:
             defi_protocol_involved=defi_involved,
             block_time=tx['block_time'],
             tx_hash=tx['tx_hash'],
-            metadata=meta
+            metadata=meta,
+            chain=str(tx.get('chain') or 'ethereum').strip().lower(),
         )
 
     def _check_accumulation_series(self, address: str, current_time: datetime) -> bool:
@@ -248,7 +250,7 @@ class FlowClassifier:
         sql = """
             SELECT COUNT(*) as count 
             FROM entity_activity_log 
-            WHERE address = %s 
+            WHERE address = %s AND chain = 'ethereum'
             AND action_type = 'cex_withdrawal'
             AND block_time >= %s - INTERVAL '7 days'
             AND block_time < %s
@@ -258,7 +260,10 @@ class FlowClassifier:
 
     def _check_dormant_activation(self, address: str, current_time: datetime) -> bool:
         """Check DB: was last_active_at more than 30 days ago?"""
-        sql = "SELECT last_active_at FROM addresses WHERE address = %s"
+        sql = (
+            "SELECT last_active_at FROM addresses "
+            "WHERE address = %s AND chain = 'ethereum'"
+        )
         row = self.db.fetch_one(sql, (address,))
         if row and row['last_active_at']:
             dormant_period = current_time - row['last_active_at']
@@ -294,7 +299,7 @@ class FlowClassifier:
                             SUM(CASE WHEN action_type = 'dex_swap_out' THEN 1 ELSE 0 END),
                             SUM(CASE WHEN action_type = 'cex_deposit'  THEN 1 ELSE 0 END)
                         FROM entity_activity_log
-                        WHERE address = %s
+                        WHERE address = %s AND chain = 'ethereum'
                           AND action_type IN ('dex_swap_out', 'cex_deposit')
                           AND block_time >= NOW() - INTERVAL '{CYCLE_WINDOW_HOURS} hours'
                     """, (receiver,))
@@ -319,13 +324,19 @@ class FlowClassifier:
         # cex_to_cex membership check (and the deposit internal-sender skip)
         # actually have data. See fix/cex-wallets-source.
         try:
-            rows = self.db.fetch_all("SELECT address FROM addresses WHERE is_cex_wallet = TRUE")
+            rows = self.db.fetch_all(
+                "SELECT address FROM addresses "
+                "WHERE is_cex_wallet = TRUE AND chain = 'ethereum'"
+            )
             return {row['address'].lower() for row in rows}
         except: return set()
 
     def _load_dex_contracts(self) -> Dict[str, str]:
         try:
-            rows = self.db.fetch_all("SELECT address, name FROM dex_contracts WHERE is_active = TRUE")
+            rows = self.db.fetch_all(
+                "SELECT address, name FROM dex_contracts "
+                "WHERE is_active = TRUE AND chain = 'ethereum'"
+            )
             return {row['address'].lower(): row['name'] for row in rows}
         except: return {}
 

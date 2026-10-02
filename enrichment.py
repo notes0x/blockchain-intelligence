@@ -68,20 +68,21 @@ class Enricher:
         
         self.arkham_tokens -= 1
 
-    def enrich_address(self, address: str) -> dict:
+    def enrich_address(self, address: str, chain: str = "ethereum") -> dict:
         """
         Run all enrichment stages for one address.
         Returns summary of findings.
         Stage order: Dune → Etherscan → Arkham → FunderHeuristic
         """
         address = address.lower()
+        chain = chain.strip().lower()
 
         # NEW: FunderHeuristic — skip addresses already confirmed by investigator.
         # Investigator labels are highest-priority; automated enrichment must not
         # overwrite them and must not spend API calls on them.
         _existing = db.fetch_one(
-            "SELECT best_label_source FROM addresses WHERE address = %s",
-            (address,)
+            "SELECT best_label_source FROM addresses WHERE address = %s AND chain = %s",
+            (address, chain)
         )
         if _existing and _existing.get('best_label_source') == 'investigator':
             logger.debug(f"Skipping enrichment for {address}: investigator label present")
@@ -93,12 +94,12 @@ class Enricher:
         # NOTE: Dune labels are ingested at pipeline time via dune_connector.py
         # and stored in address_labels with source='dune'. This stage queries
         # those already-stored labels rather than making a live Dune API call.
-        dune_labels = self._get_existing_dune_labels(address)
+        dune_labels = self._get_existing_dune_labels(address, chain)
         findings.extend(dune_labels)
 
         # Stage 2: Etherscan lookup
         if config.etherscan_api_key:
-            eth_label = self._etherscan_lookup(address)
+            eth_label = self._etherscan_lookup(address, chain)
             if eth_label:
                 findings.append(eth_label)
 
@@ -113,6 +114,7 @@ class Enricher:
         # the address is an EOA via getsourcecode (stage 2). Adds exactly ONE
         # Etherscan txlist call per unlabeled EOA. chainid=1 only.
         if (not findings
+                and chain == "ethereum"
                 and getattr(self, '_eth_confirmed_eoa', False)
                 and config.etherscan_api_key):
             funder_label = self._funder_heuristic_lookup(address)
@@ -121,7 +123,7 @@ class Enricher:
 
         if findings:
             best = self._resolve_best_label(findings)
-            self._update_db_with_findings(address, best, findings)
+            self._update_db_with_findings(address, best, findings, chain=chain)
             return best
 
         return {}
@@ -131,7 +133,7 @@ class Enricher:
         Process a batch of addresses from enrichment_jobs.
         """
         jobs = db.fetch_all("""
-            SELECT id, address FROM enrichment_jobs 
+            SELECT id, address, chain FROM enrichment_jobs
             WHERE status = 'queued' 
             ORDER BY priority DESC, queued_at ASC
             LIMIT %s
@@ -145,11 +147,12 @@ class Enricher:
         for job in jobs:
             job_id = job['id']
             address = job['address']
+            chain = (job.get('chain') or "ethereum").strip().lower()
 
             db.execute("UPDATE enrichment_jobs SET status = 'running', started_at = NOW() WHERE id = %s", (job_id,))
             
             try:
-                best_label = self.enrich_address(address)
+                best_label = self.enrich_address(address, chain=chain)
                 
                 status = 'completed' if best_label else 'skipped'
                 db.execute("""
@@ -171,7 +174,7 @@ class Enricher:
                     WHERE id = %s
                 """, (str(e), job_id))
 
-    def _get_existing_dune_labels(self, address: str) -> list:
+    def _get_existing_dune_labels(self, address: str, chain: str = "ethereum") -> list:
         """
         Retrieve any Dune-sourced labels already stored for this address.
         These are written by dune_connector.py at ingest time.
@@ -182,9 +185,9 @@ class Enricher:
                 with conn.cursor() as cur:
                     cur.execute(
                         """SELECT label, confidence FROM address_labels
-                           WHERE address = %s AND source = 'dune'
+                           WHERE address = %s AND chain = %s AND source = 'dune'
                            AND is_active = TRUE""",
-                        (address.lower(),)
+                        (address.lower(), chain.strip().lower())
                     )
                     return [
                         {
@@ -200,21 +203,24 @@ class Enricher:
             logger.warning(f"Dune label lookup error for {address}: {e}")
             return []
 
-    def _etherscan_lookup(self, address: str) -> Optional[dict]:
+    def _etherscan_lookup(self, address: str, chain: str = "ethereum") -> Optional[dict]:
         """
         Look up address label on Etherscan using the V2 API (chainid parameter).
-        Defaults to Ethereum mainnet (chainid=1) since Enricher.enrich_address()
-        does not currently receive a chain argument. P2 follow-up: thread chain
-        context through from enrichment_jobs if a chain column is added there.
+        Etherscan calls are restricted to the chains available on the free plan.
         Sets self._eth_confirmed_eoa = True when getsourcecode returns status=1
         with an empty ContractName (confirmed EOA). Used by Stage 4 gate.
         """
         self._eth_confirmed_eoa = False  # NEW: FunderHeuristic — reset each call
+        chain_ids = {"ethereum": 1, "polygon": 137, "arbitrum": 42161}
+        chain_id = chain_ids.get(chain.strip().lower())
+        if chain_id is None:
+            logger.info("Skipping Etherscan enrichment for unsupported chain %s", chain)
+            return None
         self._wait_for_etherscan()
         try:
             url = "https://api.etherscan.io/v2/api"
             params = {
-                "chainid": 1,  # Ethereum mainnet default; see docstring
+                "chainid": chain_id,
                 "module": "contract",
                 "action": "getsourcecode",
                 "address": address,
@@ -335,7 +341,13 @@ class Enricher:
         findings.sort(key=lambda x: priority.index(x['source']) if x['source'] in priority else 99)
         return findings[0]
 
-    def _update_db_with_findings(self, address: str, best: dict, all_findings: List[dict]):
+    def _update_db_with_findings(
+        self,
+        address: str,
+        best: dict,
+        all_findings: List[dict],
+        chain: str = "ethereum",
+    ):
         """
         Update addresses and address_labels tables.
         """
@@ -347,15 +359,15 @@ class Enricher:
             raw = f.get('raw_response')
             db.execute(
                 """UPDATE address_labels SET is_active = FALSE
-                   WHERE address = %s AND source = %s AND is_active = TRUE""",
-                (address, f['source'])
+                   WHERE address = %s AND chain = %s AND source = %s AND is_active = TRUE""",
+                (address, chain, f['source'])
             )
             db.execute(
                 """INSERT INTO address_labels
-                   (address, label, source, category, confidence, raw_response,
+                   (chain, address, label, source, category, confidence, raw_response,
                     is_active, created_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, TRUE, NOW())""",
-                (address, f['label'], f['source'], f.get('category'),
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, TRUE, NOW())""",
+                (chain, address, f['label'], f['source'], f.get('category'),
                  f['confidence'], raw)
             )
 
@@ -367,15 +379,15 @@ class Enricher:
                 confidence = %s,
                 enriched_at = NOW(),
                 needs_review = FALSE
-            WHERE address = %s
-        """, (best['label'], best['source'], best['confidence'], address))
+            WHERE address = %s AND chain = %s
+        """, (best['label'], best['source'], best['confidence'], address, chain))
 
         # NEW: FunderHeuristic — set is_cex_wallet when the best finding asserts it.
         # Direct UPDATE mirrors the investigator-add path used in entity_manager.
         if best.get('is_cex_wallet'):
             db.execute(
-                "UPDATE addresses SET is_cex_wallet = TRUE WHERE address = %s",
-                (address,)
+                "UPDATE addresses SET is_cex_wallet = TRUE WHERE address = %s AND chain = %s",
+                (address, chain)
             )
 
         # 3. If Arkham entity data exists, potentially create/link entity
@@ -384,7 +396,10 @@ class Enricher:
             # to ensure entities are created.
             entity_id = self._get_or_create_entity(best['label'], best['category'], best['arkham_entity_id'])
             if entity_id:
-                db.execute("UPDATE addresses SET entity_id = %s WHERE address = %s", (entity_id, address))
+                db.execute(
+                    "UPDATE addresses SET entity_id = %s WHERE address = %s AND chain = %s",
+                    (entity_id, address, chain),
+                )
 
     def _get_or_create_entity(self, name: str, entity_type: str, arkham_id: str) -> Optional[int]:
         """

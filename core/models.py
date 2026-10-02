@@ -65,6 +65,7 @@ class SignalEvent:
     dune_query_id: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
+    chain: str = 'ethereum'
 
 @dataclass
 class FlowEvent:
@@ -83,3 +84,4 @@ class FlowEvent:
     dex_involved: Optional[str] = None          # 'uniswap', 'sushiswap', etc
     defi_protocol_involved: Optional[str] = None # 'aave', 'compound', etc
     metadata: Dict = field(default_factory=dict) # pattern-specific extra data
+    chain: str = 'ethereum'

@@ -4,11 +4,11 @@
  * it is never the primary CTA in any view. Renders nothing without a handler
  * or address so it can be dropped in conditionally.
  */
-export default function LabelButton({ address, onLabelAddress, style }) {
+export default function LabelButton({ address, chain = "ethereum", onLabelAddress, style }) {
   if (!onLabelAddress || !address) return null;
   return (
     <button
-      onClick={(e) => { e.stopPropagation(); onLabelAddress(address); }}
+      onClick={(e) => { e.stopPropagation(); onLabelAddress(address, chain); }}
       title="Label this address"
       style={{
         display:       "inline-flex",

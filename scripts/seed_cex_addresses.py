@@ -272,7 +272,7 @@ def upsert_addresses(matched: list) -> int:
                             'hot_wallet', 0.90, TRUE, FALSE,
                             NOW(), NOW()
                         )
-                        ON CONFLICT (address) DO UPDATE SET
+                        ON CONFLICT (chain, address) DO UPDATE SET
                             entity_id        = EXCLUDED.entity_id,
                             is_cex_wallet    = TRUE,
                             best_label       = EXCLUDED.best_label,

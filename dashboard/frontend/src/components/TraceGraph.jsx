@@ -2184,6 +2184,7 @@ export default function TraceGraph({
       {nodePanelAddress && (  /* NEW: NodeInvestigationPanel — quick node intelligence */
         <NodeInvestigationPanel
           address={nodePanelAddress}
+          chain={chain}
           edges={edges}
           nodes={nodes}
           seedAddress={seedAddress}
@@ -2201,6 +2202,7 @@ export default function TraceGraph({
       {labelModalAddr && (
         <GraphLabelForm
           address={labelModalAddr}
+          chain={chain}
           onClose={() => setLabelModalAddr(null)}
         />
       )}
@@ -2428,7 +2430,7 @@ export default function TraceGraph({
  * GraphLabelForm — lightweight floating form that calls /api/addresses/label.
  * Same endpoint as LabelModal in other tabs; no dependency on LabelModal component.
  */
-function GraphLabelForm({ address, onClose }) {
+function GraphLabelForm({ address, chain = "ethereum", onClose }) {
   const [label, setLabel]       = useState("");
   const [category, setCategory] = useState("unknown");
   const [source, setSource]     = useState("investigator");
@@ -2438,7 +2440,7 @@ function GraphLabelForm({ address, onClose }) {
 
   useEffect(() => {
     // Pre-fill if address already has a label
-    fetch(`/api/addresses/${address}`)
+    fetch(`/api/addresses/${address}?chain=${encodeURIComponent(chain)}`)
       .then(r => r.json())
       .then(d => {
         if (d.label) setLabel(d.label);
@@ -2453,7 +2455,7 @@ function GraphLabelForm({ address, onClose }) {
       })
       .catch(() => {});
     setTimeout(() => inputRef.current?.focus(), 50);
-  }, [address]);
+  }, [address, chain]);
 
   async function save() {
     if (!label.trim()) return;
@@ -2464,7 +2466,8 @@ function GraphLabelForm({ address, onClose }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           address,
-          label:    label.trim(),
+          chain,
+          label: label.trim(),
           category,
           source,
         }),

@@ -90,6 +90,7 @@ export default function App() {
 
   // NEW: ManualLabelling — address whose LabelModal is open (null = closed)
   const [labelModalAddress, setLabelModalAddress]   = useState(null);
+  const [labelModalChain, setLabelModalChain] = useState("ethereum");
   const [labelRefreshKey, setLabelRefreshKey]       = useState(0);
 
   // NEW: ConnectedCases — one-shot "arrival intent" for the cases tab, e.g.
@@ -233,7 +234,10 @@ export default function App() {
           {/* NEW: ManualLabelling — always-visible global entry point.
               Opens the modal with an empty, editable address field. */}
           <button
-            onClick={() => setLabelModalAddress("")}
+            onClick={() => {
+              setLabelModalAddress("");
+              setLabelModalChain("ethereum");
+            }}
             title="Label any address"
             style={{
               display:       "flex",
@@ -475,7 +479,10 @@ export default function App() {
               pendingCount={pendingCount}
               tickerSignals={tickerSignals}
               onQuickAction={navigateTo}
-              onLabelAddress={(address) => setLabelModalAddress(address)}
+              onLabelAddress={(address, chain = "ethereum") => {
+                setLabelModalAddress(address);
+                setLabelModalChain(chain);
+              }}
               onNavigateToSignals={(address) => {
                 setActiveTab("signals");
                 setSignalAddressFilter(address || "");
@@ -487,7 +494,10 @@ export default function App() {
           {activeTab === "monitor" && (
             <MonitorTab
               onInvestigate={(addr) => navigateTo("investigate", addr)}
-              onLabelAddress={(address) => setLabelModalAddress(address)}
+              onLabelAddress={(address, chain = "ethereum") => {
+                setLabelModalAddress(address);
+                setLabelModalChain(chain);
+              }}
             />
           )}
           {activeTab === "triage" && (
@@ -497,7 +507,10 @@ export default function App() {
                 setActiveTab("signals");
                 setSignalAddressFilter(address);
               }}
-              onLabelAddress={(address) => setLabelModalAddress(address)}
+              onLabelAddress={(address, chain = "ethereum") => {
+                setLabelModalAddress(address);
+                setLabelModalChain(chain);
+              }}
             />
           )}
           {activeTab === "signals" && (
@@ -506,7 +519,10 @@ export default function App() {
               onInvestigate={(addr) => navigateTo("investigate", addr)}
               signalAddressFilter={signalAddressFilter}
               onClearAddressFilter={() => setSignalAddressFilter("")}
-              onLabelAddress={(address) => setLabelModalAddress(address)}
+              onLabelAddress={(address, chain = "ethereum") => {
+                setLabelModalAddress(address);
+                setLabelModalChain(chain);
+              }}
             />
           )}
           {activeTab === "investigate" && (
@@ -518,7 +534,10 @@ export default function App() {
               onTrace={(addr, dir) => navigateTo("trace", addr, dir)}
               lines={investigateLines}
               onLinesUpdate={setInvestigateLines}
-              onLabelAddress={(address) => setLabelModalAddress(address)}
+              onLabelAddress={(address, chain = "ethereum") => {
+                setLabelModalAddress(address);
+                setLabelModalChain(chain);
+              }}
             />
           )}
           {activeTab === "trace" && (
@@ -551,6 +570,7 @@ export default function App() {
       {labelModalAddress !== null && (
         <LabelModal
           address={labelModalAddress}
+          chain={labelModalChain}
           onSave={() => {
             setLabelModalAddress(null);
             // Bump the key so the Signals tab remounts and picks up the new
