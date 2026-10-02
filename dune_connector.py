@@ -335,7 +335,9 @@ class DuneConnector:
         for tx in transactions:
             # Normalize 'receiver'
             receiver = tx['receiver'].lower()
-            address_obj = self.em.get_or_create_address(receiver, source='dune')
+            address_obj = self.em.get_or_create_address(
+                receiver, source='dune', chain='ethereum'
+            )
 
             # If receiver_name exists in Dune, we might want to update our best_label
             # if we don't have a high-confidence one yet

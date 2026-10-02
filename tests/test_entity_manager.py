@@ -64,7 +64,8 @@ class TestAssignAddress:
     def test_address_lowercased_before_write(self, em_db):
         assign_address(MIXED_CASE_ADDR, 1, "Test Label")
         for sql, params in _executed_params(em_db):
-            assert params[0] == MIXED_CASE_ADDR.lower()
+            address_param = params[0] if "INSERT INTO addresses" in sql else params[1]
+            assert address_param == MIXED_CASE_ADDR.lower()
 
     def test_writes_addresses_and_labels(self, em_db):
         assign_address(MIXED_CASE_ADDR, 1, "Test Label",
@@ -83,8 +84,15 @@ class TestResolveAddress:
         resolve_address(MIXED_CASE_ADDR, 7)
         sql, params = _executed_params(em_db)[0]
         assert "UPDATE addresses" in sql
-        # params are (entity_id, address)
+        # params are (entity_id, address, chain)
         assert params[1] == MIXED_CASE_ADDR.lower()
+        assert params[2] == "ethereum"
+
+    def test_chain_scopes_resolution(self, em_db):
+        resolve_address(MIXED_CASE_ADDR, 7, chain="polygon")
+        sql, params = _executed_params(em_db)[0]
+        assert "chain = %s" in sql
+        assert params == (7, MIXED_CASE_ADDR.lower(), "polygon")
 
 
 class TestWriteInvestigationToDb:
@@ -163,3 +171,34 @@ class TestEntityManagerClass:
         _, kwargs = em_db.fetch_one.call_args
         args = em_db.fetch_one.call_args.args
         assert args[1][0] == MIXED_CASE_ADDR.lower()
+        assert args[1][1] == "ethereum"
+
+    def test_get_entity_by_address_scopes_lookup_by_chain(self, em_db):
+        em_db.fetch_one.return_value = None
+        entity_manager.EntityManager().get_entity_by_address(
+            MIXED_CASE_ADDR, chain="arbitrum"
+        )
+        sql, params = em_db.fetch_one.call_args.args
+        assert "a.chain = %s" in sql
+        assert params == (MIXED_CASE_ADDR.lower(), "arbitrum")
+
+    def test_get_or_create_address_writes_and_reads_chain_identity(self, em_db):
+        em_db.execute.return_value = 1
+        em_db.fetch_one.return_value = {
+            "address": MIXED_CASE_ADDR.lower(),
+            "chain": "polygon",
+        }
+
+        address = entity_manager.EntityManager().get_or_create_address(
+            MIXED_CASE_ADDR, chain="Polygon"
+        )
+
+        assert address.chain == "polygon"
+        insert_sql, insert_params = em_db.execute.call_args_list[0].args
+        assert "ON CONFLICT (chain, address)" in insert_sql
+        assert insert_params == (MIXED_CASE_ADDR.lower(), "polygon", "dune")
+        assert "chain = %s" in em_db.fetch_one.call_args.args[0]
+        assert em_db.fetch_one.call_args.args[1] == (
+            MIXED_CASE_ADDR.lower(),
+            "polygon",
+        )

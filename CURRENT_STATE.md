@@ -1,5 +1,41 @@
 # Current State — October 2, 2026 (Trace Evidence)
 
+## Latest implementation — Chain-aware address identity
+
+The Phase 1–2 audit confirmed that the `addresses` table treated a bare
+address as globally unique even though it already stored a chain. This could
+conflate the same EVM address on Ethereum, Polygon, or Arbitrum. The current
+implementation changes the canonical identity to `(chain, address)` and adds
+migration `db/migrations/006_chain_aware_address_identity.sql`.
+
+Chain scope is now carried through entity/address resolution, enrichment jobs,
+signal idempotency and activity history, Ethereum-scoped Dune/classifier work,
+the dashboard's address lookups and label writes, signal joins, trace node
+intelligence, and the CEX/DEX reference-table keys. Provider calls use the
+requested Etherscan chain ID only for Ethereum, Polygon, and Arbitrum; the
+existing funder heuristic remains Ethereum-only. Static `KNOWN_LABELS` are
+treated as Ethereum-only in the trace dashboard so an Ethereum attribution
+does not leak to a same-address node on another chain.
+
+The migration preserves existing rows, backfills legacy label/job chains,
+normalizes chain names, and replaces address-only keys and transaction
+deduplication constraints. It has **not** been run against a live database;
+review and apply it only through the normal backed-up migration process.
+Chain scoping is not yet complete for the file-backed watchlist or all
+Layer 1 supplemental label lookups, so this is an identity-foundation
+increment, not a declaration that every feature is multi-chain.
+
+**Validation:** all 625 Python tests pass. All 144 frontend tests pass and the
+Vite production build succeeds with its existing large-bundle advisory.
+Modified Python modules compile and `git diff --check` passes. The migration
+has been reviewed but not applied or executed against a database; database
+validation remains outstanding. This work is in progress and has not been
+merged or pushed.
+
+**Next step:** commit the validated identity increment, then continue the
+remaining Phase 1–2 exit criteria. Before applying migration 006, validate it
+against a disposable PostgreSQL database and the production migration process.
+
 ## Latest implementation — Exchange route chronology
 
 The trace review found that paths to exchange endpoints were assembled from
@@ -52,8 +88,9 @@ are individually marked. The legacy detector remains unchanged.
 `multi_hop_tracer.py` compiles. The implementation is committed on
 `agents/i-want-you-to-take-a-look-at`; it has not been merged or pushed.
 
-**Next step:** review Phase 1 and Phase 2 exit criteria against current
-implementations and tests, then implement the highest-impact verified gap
+Phase 1–2 review has started; the chain-aware identity gap and implementation
+status are recorded above. After validating this increment, continue with the
+remaining Phase 1–2 exit criteria and then the next highest-impact roadmap gap
 outside trace work.
 
 ## Background implementation notes

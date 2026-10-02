@@ -20,6 +20,7 @@ import { normalizeTraceIntel } from "./nodeIntelNormalize.js";
  *
  * Props:
  *   address       string  — node address to inspect
+ *   chain         string  — chain containing the node
  *   edges         array   — full edges array from graph (for client-side metrics)
  *   nodes         array   — full nodes array from graph (for exposure)
  *   seedAddress   string  — current trace seed
@@ -28,7 +29,7 @@ import { normalizeTraceIntel } from "./nodeIntelNormalize.js";
  *   onTrace       fn(addr, dir) — trace forward/backward from this node
  */
 export default function NodeInvestigationPanel({
-  address, edges = [], nodes = [], seedAddress, onClose, onInvestigate, onTrace,
+  address, chain = "ethereum", edges = [], nodes = [], seedAddress, onClose, onInvestigate, onTrace,
 }) {
   const [data, setData]       = useState(null);
   const [loading, setLoading] = useState(true);
@@ -42,7 +43,7 @@ export default function NodeInvestigationPanel({
     abortRef.current = ctrl;
     setLoading(true);
     setError(null);
-    fetch(`/api/node/intelligence/${address}`, { signal: ctrl.signal })
+    fetch(`/api/node/intelligence/${address}?chain=${encodeURIComponent(chain)}`, { signal: ctrl.signal })
       .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
       .then(({ ok, j }) => {
         if (!ok) throw new Error(j?.error || "request failed");
@@ -55,7 +56,7 @@ export default function NodeInvestigationPanel({
         setLoading(false);
       });
     return () => ctrl.abort();
-  }, [address]);
+  }, [address, chain]);
 
   const intel = useMemo(
     () => normalizeTraceIntel({ address, apiData: data, edges, nodes }),

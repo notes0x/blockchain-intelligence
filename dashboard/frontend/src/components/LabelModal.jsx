@@ -43,7 +43,7 @@ const inputBase = {
   transition:   "border-color 0.12s",
 };
 
-export default function LabelModal({ address: initialAddress, onSave, onClose }) {
+export default function LabelModal({ address: initialAddress, chain = "ethereum", onSave, onClose }) {
   const [address,    setAddress]    = useState(initialAddress || "");
   const [label,      setLabel]      = useState("");
   const [category,   setCategory]   = useState("unknown");
@@ -97,6 +97,7 @@ export default function LabelModal({ address: initialAddress, onSave, onClose })
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           address:    addr,
+          chain,
           label:      label.trim(),
           category:   effectiveCategory,
           source,

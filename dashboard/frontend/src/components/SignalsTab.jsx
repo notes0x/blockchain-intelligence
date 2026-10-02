@@ -24,6 +24,10 @@ function walletOf(signal) {
   return signal.pattern_type === "cex_deposit" ? signal.from_address : signal.to_address;
 }
 
+function walletCacheKey(signal) {
+  return `${(signal.chain || "ethereum").toLowerCase()}:${walletOf(signal)}`;
+}
+
 function humanPattern(p) {
   return PATTERN_LABELS[p] || (p || "").replace(/_/g, " ");
 }
@@ -741,7 +745,7 @@ function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, gener
         </div>
         {/* Label / Watch this wallet — utility actions under the addresses block */}
         <div style={{ marginTop: "8px", display: "flex", gap: "6px", flexWrap: "wrap" }}>
-          <LabelButton address={walletOf(signal)} onLabelAddress={onLabelAddress} />
+          <LabelButton address={walletOf(signal)} chain={signal.chain} onLabelAddress={onLabelAddress} />
           <span style={{ marginLeft: 6 }}>
             <WatchButton
               address={walletOf(signal)}
@@ -1306,7 +1310,7 @@ function InlineDrawer({ signal, onInvestigate, onLabelAddress, onGenerate, gener
           <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: "180px" }}>
             <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", letterSpacing: "0.1em", color: "var(--text-secondary)" }}>TO</span>
             <CopyAddress address={signal.to_address} showFull />
-            <LabelButton address={walletOf(signal)} onLabelAddress={onLabelAddress} />
+            <LabelButton address={walletOf(signal)} chain={signal.chain} onLabelAddress={onLabelAddress} />
             <span style={{ marginLeft: 6 }}>
               <WatchButton
                 address={walletOf(signal)}
@@ -1484,25 +1488,27 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
     if (!sig) return;
     const wallet = walletOf(sig);
     if (!wallet) return;
+    const walletKey = walletCacheKey(sig);
+    const chainQuery = `?chain=${encodeURIComponent(sig.chain || "ethereum")}`;
 
-    if (!relatedById[wallet]) {
+    if (!relatedById[walletKey]) {
       setLoadingRelatedId(sig.id);
-      fetch(`/api/signals/wallet/${wallet}`)
+      fetch(`/api/signals/wallet/${wallet}${chainQuery}`)
         .then((r) => (r.ok ? r.json() : []))
         .then((data) => {
           const list = Array.isArray(data) ? data.filter((d) => d.id !== sig.id) : [];
-          setRelatedById((prev) => ({ ...prev, [wallet]: list }));
+          setRelatedById((prev) => ({ ...prev, [walletKey]: list }));
         })
-        .catch(() => setRelatedById((prev) => ({ ...prev, [wallet]: [] })))
+        .catch(() => setRelatedById((prev) => ({ ...prev, [walletKey]: [] })))
         .finally(() => setLoadingRelatedId((cur) => (cur === sig.id ? null : cur)));
     }
 
-    if (!lifecycleByWallet[wallet]) {
-      fetch(`/api/signals/wallet/${wallet}/lifecycle`)
+    if (!lifecycleByWallet[walletKey]) {
+      fetch(`/api/signals/wallet/${wallet}/lifecycle${chainQuery}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (data && !data.error) {
-            setLifecycleByWallet((prev) => ({ ...prev, [wallet]: data }));
+            setLifecycleByWallet((prev) => ({ ...prev, [walletKey]: data }));
           }
         })
         .catch(() => {});
@@ -1992,7 +1998,7 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
                             onGenerate={handleGenerate}
                             generating={isGenerating}
                             colCount={COL_COUNT}
-                            related={relatedById[walletOf(signal)]}
+                            related={relatedById[walletCacheKey(signal)]}
                             loadingRelated={loadingRelatedId === signal.id}
                             onSelectSignal={handleSelectRelated}
                             navHistory={navHistory}
@@ -2027,7 +2033,7 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
               onNotesChange={(text) => setNotesById((prev) => ({ ...prev, [selectedSignal.id]: text }))}
               onGenerateWithNotes={() => doGenerate(selectedSignal, notesById[selectedSignal.id] || "")}
               onSkipNotes={() => handleSkipNotes(selectedSignal)}
-              lifecycle={lifecycleByWallet[walletOf(selectedSignal)]}
+              lifecycle={lifecycleByWallet[walletCacheKey(selectedSignal)]}
               onReview={(disposition) => handleReview(selectedSignal, disposition)}
               reviewing={reviewingId === selectedSignal.id}
             />
