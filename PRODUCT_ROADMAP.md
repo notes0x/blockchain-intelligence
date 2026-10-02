@@ -662,6 +662,14 @@ Exit criteria:
 - trace results distinguish facts from inferred relationships;
 - output remains useful when enrichment providers fail.
 
+**Trace safety fixtures (October 2, 2026):** regression tests now verify that
+known exchanges, bridges, and mixers halt expansion before volume probes;
+unlabeled contracts remain traceable without an identity claim; failed volume
+probes do not falsely classify a wallet as high-volume infrastructure; and a
+successful high-volume probe still halts as expected. This improves coverage
+for false-positive and provider-failure paths but does not by itself complete
+the Phase 3 exit criteria.
+
 ### Phase 4 — Signal calibration and monitoring
 
 Implement or improve:

@@ -5,6 +5,8 @@ multi_hop_tracer.py. The pure helper functions are tested directly (no
 Web3/Etherscan mocking needed); MultiHopTracer.__init__ requires a live
 RPC connection so it is never instantiated here.
 """
+from unittest.mock import Mock
+
 from multi_hop_tracer import (
     _usd_value_or_none,
     _passes_usd_filter,
@@ -73,8 +75,44 @@ from multi_hop_tracer import (
     filter_eth_edges,
     filter_token_edges,
     MultiHopTracer,
+    NodeClassifier,
 )
 import multi_hop_tracer
+
+
+@pytest.fixture
+def make_node_classifier():
+    def _make_node_classifier(*, label_info=None, normal_probe=None, is_contract=False, nonce=0):
+        label_info = label_info or {}
+        normal_probe = normal_probe or (lambda address: [])
+
+        class FakeEnricher:
+            def lookup(self, address):
+                return label_info
+
+        class FakeEtherscan:
+            chain_name = "ethereum"
+
+            def get_normal_transactions_probe(self, address):
+                return normal_probe(address)
+
+            def _get(self, params):
+                return {"result": []}
+
+        class FakeEth:
+            def get_code(self, address):
+                return b"\x01\x02\x03" if is_contract else b""
+
+            def get_transaction_count(self, address):
+                return nonce
+
+        return NodeClassifier(
+            enricher=FakeEnricher(),
+            w3=Mock(eth=FakeEth()),
+            etherscan=FakeEtherscan(),
+        )
+
+    return _make_node_classifier
 
 
 def _eth_df():
@@ -192,6 +230,69 @@ class TestSafePriceAccess:
                 return 20.0
         monkeypatch.setattr(multi_hop_tracer, "PriceOracle", lambda: FakeOracle())
         assert tracer._safe_token_price("0xtoken", pd.Timestamp("2026-01-01", tz="UTC")) == 20.0
+
+
+class TestNodeClassifierTraceSafety:
+    ADDRESS = "0x" + "a" * 40
+
+    @pytest.mark.parametrize(
+        ("category", "label"),
+        [
+            ("cex", "Known Exchange"),
+            ("bridge", "Known Bridge"),
+            ("mixer", "Known Mixer"),
+        ],
+    )
+    def test_known_infrastructure_halts_before_volume_probes(
+        self, make_node_classifier, category, label
+    ):
+        classifier = make_node_classifier(
+            label_info={"category": category, "label": label},
+        )
+        classifier.etherscan.get_normal_transactions_probe = Mock(
+            side_effect=AssertionError("known infrastructure should not be probed")
+        )
+
+        result = classifier.classify(self.ADDRESS)
+
+        assert result["classification"] == category
+        assert result["should_expand"] is False
+        assert label in result["reason"]
+
+    def test_unknown_contract_is_traceable_without_identity_claim(self, make_node_classifier):
+        classifier = make_node_classifier(is_contract=True)
+
+        result = classifier.classify(self.ADDRESS)
+
+        assert result["classification"] == "unknown_contract"
+        assert result["should_expand"] is True
+        assert result["label"] is None
+
+    def test_failed_volume_probe_does_not_falsely_halt_wallet(
+        self, make_node_classifier, capsys
+    ):
+        def fail_probe(address):
+            raise RuntimeError("explorer unavailable")
+
+        classifier = make_node_classifier(normal_probe=fail_probe)
+
+        result = classifier.classify(self.ADDRESS)
+
+        assert result["classification"] == "wallet"
+        assert result["should_expand"] is True
+        assert "proceeding" in capsys.readouterr().out
+
+    def test_successful_high_volume_probe_still_halts_wallet(self, make_node_classifier):
+        classifier = make_node_classifier(
+            normal_probe=lambda address: [{}] * 10_000,
+            nonce=NodeClassifier.HIGH_VOLUME_THRESHOLD + 1,
+        )
+
+        result = classifier.classify(self.ADDRESS)
+
+        assert result["classification"] == "high_volume_infrastructure"
+        assert result["should_expand"] is False
+        assert classifier.unknown_high_volume[0]["reason"] == "nonce_threshold"
 
 
 class TestNativeEdgeWeight:
