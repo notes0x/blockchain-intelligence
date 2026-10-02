@@ -352,6 +352,20 @@ if _os.path.exists(_supplement_path):  # NEW: RiskLabelSupplement
     except Exception as _e:
         print(f"[KNOWN_LABELS] Warning: could not load supplement: {_e}")
 
+
+def get_known_label(
+    address: str,
+    chain: str = "ethereum",
+    labels: dict = None,
+) -> dict:  # NEW: ChainAwareSupplementLookup
+    """Return a static/supplement label only for its recorded chain."""  # NEW: ChainAwareSupplementLookup
+    _address = address.lower().strip()  # NEW: ChainAwareSupplementLookup
+    _chain = (chain or "ethereum").strip().lower()  # NEW: ChainAwareSupplementLookup
+    _key = _address if _chain == "ethereum" else f"{_chain}:{_address}"  # NEW: ChainAwareSupplementLookup
+    _labels = labels if labels is not None else KNOWN_LABELS  # NEW: ChainAwareSupplementLookup
+    return _labels.get(_key, {})  # NEW: ChainAwareSupplementLookup
+
+
 KNOWN_SELECTORS = {
     "0xa9059cbb": "transfer(address,uint256)",
     "0x23b872dd": "transferFrom(address,address,uint256)",

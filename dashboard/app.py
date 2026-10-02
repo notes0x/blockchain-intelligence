@@ -45,9 +45,13 @@ FRONTEND_DIST = Path(__file__).parent / "frontend" / "dist"
 # Fix 2: load KNOWN_LABELS from the toolkit for node-type classification in the graph endpoint
 sys.path.insert(0, PROJECT_ROOT)
 try:
-    from wallet_investigator import KNOWN_LABELS as _KNOWN_LABELS
+    from wallet_investigator import (
+        KNOWN_LABELS as _KNOWN_LABELS,
+        get_known_label as _get_known_label,
+    )
 except Exception:
     _KNOWN_LABELS = {}
+    _get_known_label = None
 
 # Layer 2 imports — add project root to path
 _L2_ROOT = os.path.dirname(PROJECT_ROOT) if 'dashboard' in PROJECT_ROOT else PROJECT_ROOT
@@ -100,15 +104,31 @@ def _category_to_indicator(category: str) -> str:
 
 
 def get_node_type(address: str, chain: str = "ethereum") -> str:
-    if (chain or "ethereum").strip().lower() != "ethereum":
-        return "unknown"
-    info = _KNOWN_LABELS.get(address.lower(), {})
+    normalized_chain = (chain or "ethereum").strip().lower()
+    if _get_known_label is not None:
+        info = _get_known_label(address, normalized_chain, labels=_KNOWN_LABELS)
+    else:
+        label_key = (
+            address.lower().strip()
+            if normalized_chain == "ethereum"
+            else f"{normalized_chain}:{address.lower().strip()}"
+        )
+        info = _KNOWN_LABELS.get(label_key, {})
     return _category_to_indicator(info.get("category", ""))
 
 
-def get_node_label(address: str) -> str:
+def get_node_label(address: str, chain: str = "ethereum") -> str:
     """Get human-readable label for an address, if known."""
-    info = _KNOWN_LABELS.get(address.lower(), {})
+    normalized_chain = (chain or "ethereum").strip().lower()
+    if _get_known_label is not None:
+        info = _get_known_label(address, normalized_chain, labels=_KNOWN_LABELS)
+    else:
+        label_key = (
+            address.lower().strip()
+            if normalized_chain == "ethereum"
+            else f"{normalized_chain}:{address.lower().strip()}"
+        )
+        info = _KNOWN_LABELS.get(label_key, {})
     return info.get("label", "")
 
 app = Flask(__name__, static_folder=str(FRONTEND_DIST), static_url_path="")
@@ -706,7 +726,7 @@ def api_trace_result(job_id: str):
         {
             "id": addr,
             "node_type": _node_type(addr),
-            "label": get_node_label(addr)
+            "label": get_node_label(addr, job.get("chain") or "ethereum")
         }
         for addr in node_ids
     ]
@@ -2447,7 +2467,9 @@ def get_node_intelligence(address):
 
     # ── 3. Watchlist check — reuse the in-memory _watchlist used by
     #       /api/watchlist/check/<address> (no internal HTTP sub-request) ──
-    is_watched = bool(_watchlist.contains(addr)) if _watchlist is not None else False
+    is_watched = (
+        bool(_watchlist.contains(addr, chain)) if _watchlist is not None else False
+    )
 
     # ── 4. Derive risk ────────────────────────────────────────────────
     risk_score = _derive_risk_score(address_type, signals)
@@ -2634,11 +2656,12 @@ def get_watchlist():
     """List all watched addresses with their metadata."""
     if _watchlist is None:
         return jsonify({"error": "watchlist not available"}), 503
-    entries = _watchlist.get_all()
+    chain = request.args.get("chain") or None
+    entries = _watchlist.get_all(chain=chain)
     return jsonify({
         "count": len(entries),
         "addresses": [
-            {"address": addr, **info}
+            {"address": info.get("address", addr), **info}
             for addr, info in sorted(entries.items())
         ]
     })
@@ -2649,8 +2672,9 @@ def check_watchlist(address):
     """Check if a single address is on the watchlist."""
     if _watchlist is None:
         return jsonify({"error": "watchlist not available"}), 503
-    watched = _watchlist.contains(address)
-    entry   = _watchlist.get_entry(address) if watched else None
+    chain = (request.args.get("chain") or "ethereum").strip().lower()
+    watched = _watchlist.contains(address, chain)
+    entry   = _watchlist.get_entry(address, chain) if watched else None
     return jsonify({"watched": watched, "entry": entry})
 
 
@@ -2667,14 +2691,16 @@ def add_to_watchlist():
     category = data.get("category", "high_risk")
     notes    = data.get("notes",    "")
     added_by = data.get("added_by", "dashboard")
+    chain    = (data.get("chain") or "ethereum").strip().lower()
     added    = _watchlist.add(
         address, label=label, category=category,
-        notes=notes, added_by=added_by
+        notes=notes, added_by=added_by, chain=chain
     )
     return jsonify({
         "success": True,
         "added":   added,          # False means it was already on the list
         "address": address.lower(),
+        "chain":   chain,
     })
 
 
@@ -2683,7 +2709,8 @@ def remove_from_watchlist(address):
     """Remove an address from the watchlist."""
     if _watchlist is None:
         return jsonify({"error": "watchlist not available"}), 503
-    removed = _watchlist.remove(address)
+    chain = (request.args.get("chain") or "ethereum").strip().lower()
+    removed = _watchlist.remove(address, chain)
     return jsonify({"success": True, "removed": removed})
 
 

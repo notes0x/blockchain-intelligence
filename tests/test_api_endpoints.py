@@ -1203,6 +1203,43 @@ class TestNodeIntelligenceEndpoint:
         assert app_module.get_node_type(self.ADDR) != "unknown"
         assert app_module.get_node_type(self.ADDR, "polygon") == "unknown"
 
+    def test_chain_namespaced_supplement_is_used_for_matching_chain(self, monkeypatch):
+        monkeypatch.setattr(
+            app_module,
+            "_KNOWN_LABELS",
+            {
+                self.ADDR.lower(): {"category": "mixer", "label": "Ethereum Mixer"},
+                f"polygon:{self.ADDR.lower()}": {
+                    "category": "high_risk",
+                    "label": "Polygon Risk",
+                },
+            },
+        )
+
+        assert app_module.get_node_type(self.ADDR, "ethereum") == "mixer"
+        assert app_module.get_node_type(self.ADDR, "polygon") == "high_risk"
+        assert app_module.get_node_label(self.ADDR, "polygon") == "Polygon Risk"
+        assert app_module.get_node_label(self.ADDR) == "Ethereum Mixer"
+
+    def test_known_label_helper_selects_chain_namespaced_supplement(self, monkeypatch):
+        import wallet_investigator
+
+        monkeypatch.setattr(
+            wallet_investigator,
+            "KNOWN_LABELS",
+            {
+                self.ADDR.lower(): {"label": "Ethereum label", "category": "mixer"},
+                f"polygon:{self.ADDR.lower()}": {
+                    "label": "Polygon label",
+                    "category": "high_risk",
+                },
+            },
+        )
+
+        assert wallet_investigator.get_known_label(self.ADDR, "ethereum")["label"] == "Ethereum label"
+        assert wallet_investigator.get_known_label(self.ADDR, "polygon")["label"] == "Polygon label"
+        assert wallet_investigator.get_known_label(self.ADDR, "arbitrum") == {}
+
     # ── Happy path: known address in DB ─────────────────────────────
 
     def test_known_address_returns_200(self, client, monkeypatch):

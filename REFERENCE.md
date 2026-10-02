@@ -463,7 +463,10 @@ the dashboard. Every item is additive and backward-compatible; all 483 Python +
 ## `watchlist.py` — Watchlist Manager
 
 The watchlist is a shared file (`watchlist.json`) that both `chain_monitor.py` and
-`signal_engine.py` read from. Addresses on the watchlist:
+`signal_engine.py` read from. Membership is chain-scoped: old entries without chain
+metadata load as Ethereum, while non-Ethereum records are keyed by `chain:address`.
+The current `chain_monitor.py` block subscription monitors Ethereum entries only.
+Addresses on the watchlist:
 
 - Get a **floor score of 75** in `signal_engine.py` (even if they'd score lower)
 - **Bypass the publish threshold** — signals are saved at a gate of 35 instead of the normal threshold
@@ -476,19 +479,19 @@ The watchlist is a shared file (`watchlist.json`) that both `chain_monitor.py` a
 from watchlist import watchlist   # module-level singleton
 
 # Add an address
-watchlist.add("0xADDRESS", label="Suspected drainer", category="high_risk", notes="flagged 2026-06-20")
+watchlist.add("0xADDRESS", label="Suspected drainer", category="high_risk", notes="flagged 2026-06-20", chain="polygon")
 
 # Check membership
-watchlist.contains("0xADDRESS")   # True/False
+watchlist.contains("0xADDRESS", chain="polygon")   # True/False
 
 # Get full entry
-watchlist.get_entry("0xADDRESS")  # {"label": ..., "category": ..., "added_at": ..., ...}
+watchlist.get_entry("0xADDRESS", chain="polygon")  # {"chain": ..., "label": ..., ...}
 
 # Remove
-watchlist.remove("0xADDRESS")
+watchlist.remove("0xADDRESS", chain="polygon")
 
 # All entries
-watchlist.get_all()               # { addr: {metadata}, ... }
+watchlist.get_all(chain="polygon")  # { addr: {metadata}, ... }
 
 # Force reload from disk (chain_monitor does this automatically every 30 blocks)
 watchlist.reload_if_changed()

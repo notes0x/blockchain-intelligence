@@ -170,8 +170,8 @@ class SignalEngine:
         score, factors = self.score(event, from_entity, to_entity)
 
         # Watchlist floor — watched addresses always score at least 75
-        _from_watched = _watchlist.contains(event.from_address)
-        _to_watched   = _watchlist.contains(event.to_address)
+        _from_watched = _watchlist.contains(event.from_address, chain)
+        _to_watched   = _watchlist.contains(event.to_address, chain)
         is_watched    = _from_watched or _to_watched
         if is_watched:
             pre_floor = score
@@ -194,7 +194,8 @@ class SignalEngine:
             if is_watched:
                 context['watchlist_match'] = True
                 wl_entry = _watchlist.get_entry(
-                    event.from_address if _from_watched else event.to_address
+                    event.from_address if _from_watched else event.to_address,
+                    chain,
                 )
                 if wl_entry:
                     context['watchlist_label'] = wl_entry.get('label', '')

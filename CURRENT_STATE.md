@@ -19,23 +19,33 @@ does not leak to a same-address node on another chain.
 
 The migration preserves existing rows, backfills legacy label/job chains,
 normalizes chain names, and replaces address-only keys and transaction
-deduplication constraints. It has **not** been run against a live database;
-review and apply it only through the normal backed-up migration process.
-Chain scoping is not yet complete for the file-backed watchlist or all
-Layer 1 supplemental label lookups, so this is an identity-foundation
-increment, not a declaration that every feature is multi-chain.
+deduplication constraints. It passed on a disposable restored clone and was
+applied to the configured local PostgreSQL database. The implementation was
+merged and pushed to `origin/main` in `1c9b40c`.
 
-**Validation:** all 625 Python tests pass. All 144 frontend tests pass and the
-Vite production build succeeds with its existing large-bundle advisory.
-Modified Python modules compile and `git diff --check` passes. The migration
-has been reviewed but not applied or executed against a database; database
-validation remains outstanding. The implementation is committed as `5e851a9`
-on the feature worktree; it has not been merged or pushed.
+## Follow-up — chain-scoped watchlist and supplemental lookup
 
-**Next step:** validate migration 006 against a disposable PostgreSQL database
-before applying it through the production migration process. Then continue
-reviewing the remaining Phase 1–2 exit criteria, including chain scope for the
-file-backed watchlist and Layer 1 supplemental label lookups.
+Watchlist entries now carry chain identity and are independently addressable;
+legacy version-1 entries without chain metadata load as Ethereum. Signal
+scoring and dashboard watchlist CRUD use the event/request chain, while the
+Ethereum-only `chain_monitor.py` filters its injection and hot-reload to
+Ethereum records. The Signals tab passes chain to watchlist check/add/remove.
+
+Dashboard trace node labels and categories use chain-aware supplement
+resolution: Ethereum uses unqualified keys and other chains use
+`chain:address`. There is no fallback from an unknown other-chain address to
+an Ethereum label. The older Layer 1 `LabelEnricher` and multi-hop classification
+still use address-only static lookup; that integration remains a known gap
+rather than being described as solved.
+
+**Validation:** the complete Python suite passes (632 tests); all 144
+frontend tests pass and the production build succeeds with its existing
+large-bundle advisory. Modified Python modules compile and `git diff --check`
+passes. The follow-up is not yet committed or merged.
+
+**Next step:** decide whether to extend chain-aware label resolution into the
+Layer 1 investigator/tracer without violating their additive-only constraint,
+then commit and merge the validated watchlist/dashboard increment.
 
 ## Latest implementation — Exchange route chronology
 

@@ -749,6 +749,7 @@ function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, gener
           <span style={{ marginLeft: 6 }}>
             <WatchButton
               address={walletOf(signal)}
+              chain={signal.chain}
               label={signal.from_entity_name || signal.to_entity_name || ""}
               notes={`Flagged from Signals tab — score ${signal.score}`}
             />
@@ -1314,6 +1315,7 @@ function InlineDrawer({ signal, onInvestigate, onLabelAddress, onGenerate, gener
             <span style={{ marginLeft: 6 }}>
               <WatchButton
                 address={walletOf(signal)}
+                chain={signal.chain}
                 label={signal.from_entity_name || signal.to_entity_name || ""}
                 notes={`Flagged from Signals tab — score ${signal.score}`}
               />

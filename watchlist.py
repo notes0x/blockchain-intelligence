@@ -23,7 +23,7 @@ logger = logging.getLogger("watchlist")
 WATCHLIST_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "watchlist.json")
 
 _EMPTY_TEMPLATE = {
-    "version": 1,
+    "version": 2,
     "updated_at": None,
     "addresses": {}
 }
@@ -36,7 +36,7 @@ class WatchlistManager:
     def __init__(self, path: str = WATCHLIST_PATH):
         self._path        = path
         self._lock        = threading.RLock()
-        self._data: dict  = {"version": 1, "updated_at": None, "addresses": {}}
+        self._data: dict  = {"version": 2, "updated_at": None, "addresses": {}}
         self._mtime       = 0.0
         self._last_check  = 0.0   # epoch seconds — throttle contains() disk checks
         self._ensure_file()
@@ -51,14 +51,19 @@ class WatchlistManager:
         category: str = "high_risk",
         notes:    str = "",
         added_by: str = "investigator",
+        chain: str = "ethereum",
     ) -> bool:
         """Add address to watchlist. Returns True if newly added, False if already present."""
         addr = address.lower().strip()
+        chain = self._normalize_chain(chain)
+        key = self._entry_key(addr, chain)
         with self._lock:
             self._load()
-            if addr in self._data["addresses"]:
+            if key in self._data["addresses"]:
                 return False
-            self._data["addresses"][addr] = {
+            self._data["addresses"][key] = {
+                "address":  addr,
+                "chain":    chain,
                 "label":    label,
                 "category": category,
                 "notes":    notes,
@@ -66,67 +71,90 @@ class WatchlistManager:
                 "added_at": datetime.now(timezone.utc).isoformat(),
             }
             self._save()
-            logger.info(f"[Watchlist] Added {addr} | label={label} | by={added_by}")
+            logger.info(
+                f"[Watchlist] Added {chain}:{addr} | label={label} | by={added_by}"
+            )
             return True
 
-    def remove(self, address: str) -> bool:
+    def remove(self, address: str, chain: str = "ethereum") -> bool:
         """Remove address. Returns True if removed, False if not found."""
         addr = address.lower().strip()
+        chain = self._normalize_chain(chain)
+        key = self._entry_key(addr, chain)
         with self._lock:
             self._load()
-            if addr not in self._data["addresses"]:
+            if key not in self._data["addresses"]:
                 return False
-            del self._data["addresses"][addr]
+            del self._data["addresses"][key]
             self._save()
-            logger.info(f"[Watchlist] Removed {addr}")
+            logger.info(f"[Watchlist] Removed {chain}:{addr}")
             return True
 
-    def update(self, address: str, **kwargs) -> bool:
+    def update(self, address: str, chain: str = "ethereum", **kwargs) -> bool:
         """Update label/category/notes for an existing entry. Returns True if updated."""
         addr = address.lower().strip()
+        chain = self._normalize_chain(chain)
+        key = self._entry_key(addr, chain)
         with self._lock:
             self._load()
-            if addr not in self._data["addresses"]:
+            if key not in self._data["addresses"]:
                 return False
             for k, v in kwargs.items():
                 if k in ("label", "category", "notes"):
-                    self._data["addresses"][addr][k] = v
+                    self._data["addresses"][key][k] = v
             self._save()
             return True
 
     # ── Public read API ──────────────────────────────────────────────
 
-    def contains(self, address: str) -> bool:
+    def contains(self, address: str, chain: str = "ethereum") -> bool:
         """
         O(1) membership test with throttled disk reload.
         Safe to call in hot paths (signal_engine per-event check).
         """
         import time
         addr = address.lower().strip()
+        chain = self._normalize_chain(chain)
+        key = self._entry_key(addr, chain)
         with self._lock:
             now = time.monotonic()
             if now - self._last_check >= self.RELOAD_INTERVAL_SECONDS:
                 self._reload_if_changed()
                 self._last_check = now
-            return addr in self._data["addresses"]
+            return key in self._data["addresses"]
 
-    def get_entry(self, address: str) -> Optional[dict]:
+    def get_entry(self, address: str, chain: str = "ethereum") -> Optional[dict]:
         """Return metadata dict for a watched address, or None."""
         addr = address.lower().strip()
+        chain = self._normalize_chain(chain)
+        key = self._entry_key(addr, chain)
         with self._lock:
-            return dict(self._data["addresses"].get(addr, {})) or None
+            return dict(self._data["addresses"].get(key, {})) or None
 
-    def get_all(self) -> Dict[str, dict]:
+    def get_all(self, chain: Optional[str] = None) -> Dict[str, dict]:
         """Return a shallow copy of the full addresses dict."""
         with self._lock:
             self._reload_if_changed()
-            return dict(self._data["addresses"])
+            entries = self._data["addresses"]
+            if chain is None:
+                return {key: dict(value) for key, value in entries.items()}
+            normalized_chain = self._normalize_chain(chain)
+            return {
+                value["address"]: dict(value)
+                for value in entries.values()
+                if value["chain"] == normalized_chain
+            }
 
-    def get_address_set(self) -> frozenset:
+    def get_address_set(self, chain: str = "ethereum") -> frozenset:
         """frozenset of all watched addresses (lowercase). Used by chain_monitor."""
         with self._lock:
             self._reload_if_changed()
-            return frozenset(self._data["addresses"].keys())
+            normalized_chain = self._normalize_chain(chain)
+            return frozenset(
+                value["address"]
+                for value in self._data["addresses"].values()
+                if value["chain"] == normalized_chain
+            )
 
     def reload_if_changed(self) -> bool:
         """
@@ -159,10 +187,24 @@ class WatchlistManager:
         try:
             with open(self._path) as f:
                 raw = json.load(f)
-            # Normalize addresses to lowercase
-            raw["addresses"] = {
-                k.lower(): v for k, v in raw.get("addresses", {}).items()
-            }
+            normalized = {}
+            for stored_key, stored_info in raw.get("addresses", {}).items():
+                info = dict(stored_info)
+                key_chain, separator, key_address = stored_key.partition(":")
+                if separator and key_address.lower().startswith("0x"):
+                    address = key_address.lower().strip()
+                    chain = self._normalize_chain(info.get("chain") or key_chain)
+                else:
+                    address = stored_key.lower().strip()
+                    chain = self._normalize_chain(info.get("chain", "ethereum"))
+                key = self._entry_key(address, chain)
+                normalized[key] = {
+                    **info,
+                    "address": address,
+                    "chain": chain,
+                }
+            raw["version"] = 2
+            raw["addresses"] = normalized
             self._data  = raw
             self._mtime = os.path.getmtime(self._path)
         except Exception as e:
@@ -187,6 +229,14 @@ class WatchlistManager:
         with open(self._path, "w") as f:
             json.dump(self._data, f, indent=2)
         self._mtime = os.path.getmtime(self._path)
+
+    @staticmethod
+    def _normalize_chain(chain: Optional[str]) -> str:
+        return (chain or "ethereum").strip().lower()
+
+    @staticmethod
+    def _entry_key(address: str, chain: str) -> str:
+        return address if chain == "ethereum" else f"{chain}:{address}"
 
 
 # Module-level singleton — import this everywhere

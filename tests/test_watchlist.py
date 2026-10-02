@@ -11,6 +11,7 @@ import os
 import json
 import time
 import pytest
+from unittest.mock import MagicMock
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -37,6 +38,20 @@ class TestWatchlistManager:
         addr = "0xbbbb000000000000000000000000000000000002"
         assert wl.add(addr) is True
         assert wl.add(addr) is False   # second add = already present
+
+    def test_same_address_is_independent_per_chain(self, wl):
+        addr = "0xaaaa000000000000000000000000000000000001"
+
+        assert wl.add(addr, label="Ethereum") is True
+        assert wl.add(addr, label="Polygon", chain="polygon") is True
+        assert wl.contains(addr, "ethereum")
+        assert wl.contains(addr, "polygon")
+        assert not wl.contains(addr, "arbitrum")
+        assert wl.get_entry(addr, "ethereum")["label"] == "Ethereum"
+        assert wl.get_entry(addr, "polygon")["label"] == "Polygon"
+        assert wl.get_address_set("ethereum") == frozenset({addr})
+        assert wl.get_address_set("polygon") == frozenset({addr})
+        assert len(wl.get_all()) == 2
 
     def test_remove(self, wl):
         addr = "0xcccc000000000000000000000000000000000003"
@@ -106,6 +121,22 @@ class TestWatchlistManager:
         assert reloaded is True
         assert wl.contains(addr2)
 
+    def test_loads_legacy_unscoped_entries_as_ethereum(self, tmp_path):
+        from watchlist import WatchlistManager
+        path = tmp_path / "legacy_watchlist.json"
+        addr = "0x1111000000000000000000000000000000000008"
+        path.write_text(json.dumps({
+            "version": 1,
+            "updated_at": None,
+            "addresses": {addr.upper(): {"label": "legacy"}},
+        }))
+
+        wl = WatchlistManager(path=str(path))
+
+        assert wl.contains(addr, "ethereum")
+        assert not wl.contains(addr, "polygon")
+        assert wl.get_entry(addr)["chain"] == "ethereum"
+
     def test_get_address_set_returns_frozenset(self, wl):
         addr = "0x3333000000000000000000000000000000000010"
         wl.add(addr)
@@ -167,6 +198,26 @@ class TestSignalEngineWatchlist:
         is_watched = isolated_watchlist.contains(unwatched)
         assert not is_watched
         assert score < 75
+
+    def test_ethereum_watch_does_not_raise_other_chain_signal(
+        self, isolated_watchlist, sample_flow_event, monkeypatch
+    ):
+        from signal_engine import SignalEngine
+
+        address = sample_flow_event.from_address
+        isolated_watchlist.add(address, chain="ethereum")
+        entity_manager = MagicMock()
+        entity_manager.get_entity_by_address.return_value = None
+        engine = SignalEngine(entity_manager=entity_manager)
+        event = _make_low_score_event(address)
+        event.chain = "polygon"
+        event.tx_hash = ""
+
+        result = engine.process_flow_event(event)
+
+        assert result is None
+        assert isolated_watchlist.contains(address, "ethereum")
+        assert not isolated_watchlist.contains(address, "polygon")
 
 
 def _make_low_score_event(from_addr: str):
@@ -231,6 +282,32 @@ class TestWatchlistAPI:
 
         resp2 = client.get("/api/watchlist")
         assert resp2.get_json()["count"] == 1
+
+    def test_same_address_can_be_watched_on_two_chains(self, client):
+        addr = "0x1234000000000000000000000000000000000099"
+        eth = client.post("/api/watchlist/add", json={
+            "address": addr, "chain": "ethereum", "label": "Ethereum entry",
+        })
+        polygon = client.post("/api/watchlist/add", json={
+            "address": addr, "chain": "polygon", "label": "Polygon entry",
+        })
+
+        assert eth.get_json()["added"] is True
+        assert polygon.get_json()["added"] is True
+        assert client.get(f"/api/watchlist/check/{addr}?chain=ethereum").get_json()["entry"]["label"] == "Ethereum entry"
+        assert client.get(f"/api/watchlist/check/{addr}?chain=polygon").get_json()["entry"]["label"] == "Polygon entry"
+        assert client.get("/api/watchlist?chain=polygon").get_json()["count"] == 1
+
+    def test_delete_only_removes_requested_chain(self, client):
+        addr = "0x1234000000000000000000000000000000000098"
+        client.post("/api/watchlist/add", json={"address": addr, "chain": "ethereum"})
+        client.post("/api/watchlist/add", json={"address": addr, "chain": "polygon"})
+
+        result = client.delete(f"/api/watchlist/{addr}?chain=polygon").get_json()
+
+        assert result["removed"] is True
+        assert client.get(f"/api/watchlist/check/{addr}?chain=ethereum").get_json()["watched"]
+        assert not client.get(f"/api/watchlist/check/{addr}?chain=polygon").get_json()["watched"]
 
     def test_check_watched(self, client):
         addr = "0xapi0000000000000000000000000000000098bb"

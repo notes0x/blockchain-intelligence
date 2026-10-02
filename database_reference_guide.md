@@ -192,9 +192,19 @@ Edit `known_labels_supplement.json` directly (it's just JSON):
   "0xlowercase_address": {
     "label": "Some Exploit: Description",
     "category": "high_risk"
+  },
+  "polygon:0xlowercase_address": {
+    "label": "Chain-specific attribution",
+    "category": "high_risk"
   }
 }
 ```
+
+Unqualified keys are Ethereum labels. Other-chain entries must use
+`chain:address`; the chain-aware dashboard resolver selects the matching key
+and never falls back to an Ethereum attribution for another chain. The legacy
+Layer 1 `LabelEnricher` still uses address-only lookups and does not yet
+consume namespaced entries.
 
 Valid `category` values for KNOWN_LABELS: `mixer`, `scam`, `high_risk`, `sanctioned`, `researcher`.
 
@@ -396,19 +406,35 @@ between Layer 1 and Layer 2 and must be treated with the same care as DB tables.
 **Schema:**
 ```json
 {
-  "version": 1,
+  "version": 2,
   "updated_at": "2026-06-20T10:00:00+00:00",
   "addresses": {
     "0xlowercase_address": {
+      "address": "0xlowercase_address",
+      "chain": "ethereum",
       "label":    "Human readable label",
       "category": "high_risk",
       "notes":    "Why this address was added",
       "added_by": "dashboard | investigator | chain_monitor",
       "added_at": "2026-06-20T10:00:00+00:00"
+    },
+    "polygon:0xlowercase_address": {
+      "address": "0xlowercase_address",
+      "chain": "polygon",
+      "label": "Chain-specific watch entry",
+      "category": "high_risk",
+      "notes": "",
+      "added_by": "dashboard",
+      "added_at": "2026-06-20T10:00:00+00:00"
     }
   }
 }
 ```
+
+Legacy version 1 entries without chain metadata are interpreted as Ethereum.
+Non-Ethereum entries use `chain:address` keys so one address can be watched
+independently on multiple chains. `chain_monitor.py` currently consumes only
+Ethereum entries.
 
 **Access rules:**
 - **Read:** Via `from watchlist import watchlist` — always use the singleton, never `open()` directly

@@ -1,16 +1,24 @@
 import { useState, useEffect, useCallback } from "react";
 
 /**
- * WatchButton — toggles watchlist membership for an Ethereum address.
+ * WatchButton — toggles watchlist membership for a chain-scoped address.
  *
  * Props:
  *   address       string    — the address to watch/unwatch
+ *   chain         string    — the address's chain (default: ethereum)
  *   label         string    — human label sent to API on add (optional)
  *   notes         string    — investigator notes (optional)
  *   onWatchChange fn(bool)  — callback called after toggle with new state (optional)
  *   size          "sm"|"md" — button size variant (default: "sm")
  */
-export function WatchButton({ address, label = "", notes = "", onWatchChange, size = "sm" }) {
+export function WatchButton({
+  address,
+  chain = "ethereum",
+  label = "",
+  notes = "",
+  onWatchChange,
+  size = "sm",
+}) {
   const [watched, setWatched] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState(null);
@@ -20,11 +28,11 @@ export function WatchButton({ address, label = "", notes = "", onWatchChange, si
     if (!address) { setLoading(false); return; }
     setLoading(true);
     setError(null);
-    fetch(`/api/watchlist/check/${address}`)
+    fetch(`/api/watchlist/check/${address}?chain=${encodeURIComponent(chain)}`)
       .then(r => r.json())
       .then(d => { setWatched(d.watched); setLoading(false); })
       .catch(() => { setLoading(false); setError("err"); });
-  }, [address]);
+  }, [address, chain]);
 
   const toggle = useCallback(async () => {
     if (!address || loading) return;
@@ -32,7 +40,10 @@ export function WatchButton({ address, label = "", notes = "", onWatchChange, si
     setError(null);
     try {
       if (watched) {
-        await fetch(`/api/watchlist/${address}`, { method: "DELETE" });
+        await fetch(
+          `/api/watchlist/${address}?chain=${encodeURIComponent(chain)}`,
+          { method: "DELETE" },
+        );
         setWatched(false);
         if (onWatchChange) onWatchChange(false);
       } else {
@@ -41,6 +52,7 @@ export function WatchButton({ address, label = "", notes = "", onWatchChange, si
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             address,
+            chain,
             label:    label || address.slice(0, 10) + "…",
             notes,
             added_by: "dashboard",
@@ -54,7 +66,7 @@ export function WatchButton({ address, label = "", notes = "", onWatchChange, si
     } finally {
       setLoading(false);
     }
-  }, [address, watched, loading, label, notes, onWatchChange]);
+  }, [address, chain, watched, loading, label, notes, onWatchChange]);
 
   const cls = [
     "watch-btn",

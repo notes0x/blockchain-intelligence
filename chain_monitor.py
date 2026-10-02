@@ -1176,7 +1176,7 @@ class KnownAddressMonitor(BaseDetector):
             for addr, info in extra.items():
                 wdict[addr.lower()] = info
         # Inject watchlist entries — tagged so sync_watchlist() can diff them
-        wl_entries = _watchlist.get_all()
+        wl_entries = _watchlist.get_all(chain="ethereum")
         for addr, info in wl_entries.items():
             if addr not in wdict:
                 wdict[addr] = {**info, "_from_watchlist": True}
@@ -1215,7 +1215,7 @@ class KnownAddressMonitor(BaseDetector):
             addr for addr, info in self._watchdict.items()
             if info.get("_from_watchlist")
         }
-        new_entries = wl.get_all()   # dict addr -> info
+        new_entries = wl.get_all(chain="ethereum")   # dict addr -> info
         new_set     = set(new_entries.keys())
         changes     = 0
 
