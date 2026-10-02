@@ -863,9 +863,25 @@ implemented, with local migrations `001`–`004` applied.
 
 Phase 5, on-demand web evidence, has a working initial release: exact-address
 matching, bounded source-tier-ranked results, citations, persistence, analyst
-reviews, and case attachments. It remains incomplete against the roadmap exit
-criteria. Phase 6 also has review and attachment capabilities, while broader
-reporting, chain-of-custody, and export goals remain future work.
+reviews, and case attachments. The initial implementation covers the four
+Phase 5 exit criteria: generated summaries/excerpts retain source citations,
+mentions remain `reported` rather than changing identity, failures are
+non-blocking and visible, and prompt-injection/unsupported-output tests are in
+place. The larger Phase 5 implementation list is not complete; in particular,
+the search service still uses one provider's request contract rather than a
+reusable multi-provider abstraction.
+
+**Provider rate-limit handling (October 2, 2026):** when a search provider
+returns HTTP 429, the service now honors `Retry-After` (seconds or HTTP date),
+uses a 60-second fallback when absent or invalid, and caps cooldowns at one
+hour. Repeated requests to that endpoint are suppressed during the
+process-local cooldown, while fresh cached evidence is still served. The
+Investigate panel explains when the provider is throttling requests and when
+to retry. This is intentionally a per-process guard; deployments with multiple
+Flask workers do not yet share cooldown state.
+
+Phase 6 also has review and attachment capabilities, while broader reporting,
+chain-of-custody, and export goals remain future work.
 
 **Public-intelligence hardening completed in the current implementation:**
 the excerpt-selection prompt treats titles and snippets as untrusted data,

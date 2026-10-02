@@ -2,9 +2,13 @@
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import logging
+import math
+import threading
+import time
 from typing import Any, Optional
 from urllib.parse import urlparse
 
@@ -14,6 +18,11 @@ from core.config import config
 from core.evidence import EvidenceStore
 
 logger = logging.getLogger(__name__)
+
+_PROVIDER_RATE_LIMIT_FALLBACK_SECONDS = 60
+_PROVIDER_RATE_LIMIT_MAX_SECONDS = 3600
+_provider_cooldown_until: dict[str, float] = {}
+_provider_cooldown_lock = threading.Lock()
 
 _SOURCE_GROUPS = (
     (
@@ -162,6 +171,10 @@ class WebIntelligenceService:
         if not self.endpoint:
             return self._state("not_configured")
 
+        retry_after = self._provider_retry_after()
+        if retry_after:
+            return self._rate_limited_state(retry_after)
+
         try:
             request_headers = {"Content-Type": "application/json"}
             if self.api_key:
@@ -197,9 +210,14 @@ class WebIntelligenceService:
                 self._classify_mentions(verified_mentions, normalized_address, related)
             )[:self.max_results]
         except httpx.HTTPStatusError as exc:
-            status = "rate_limited" if exc.response.status_code == 429 else "failed"
+            if exc.response.status_code == 429:
+                retry_after = self._parse_retry_after(exc.response)
+                self._set_provider_cooldown(retry_after)
+                return self._rate_limited_state(
+                    self._provider_retry_after() or retry_after
+                )
             logger.warning("Web search provider returned %s", exc.response.status_code)
-            return self._state(status, "Web search provider request failed")
+            return self._state("failed", "Web search provider request failed")
         except (httpx.HTTPError, TimeoutError, ValueError, TypeError) as exc:
             logger.warning("Web search provider request failed: %s", exc)
             return self._state("failed", "Web search provider request failed")
@@ -666,6 +684,53 @@ class WebIntelligenceService:
         }
         if message:
             state["warnings"] = [{"code": "WEB_SEARCH_UNAVAILABLE", "message": message}]
+        return state
+
+    @staticmethod
+    def _parse_retry_after(response: httpx.Response) -> int:
+        retry_after = response.headers.get("Retry-After", "")
+        try:
+            seconds = float(retry_after)
+        except (TypeError, ValueError):
+            try:
+                retry_at = parsedate_to_datetime(retry_after)
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+                seconds = (retry_at - datetime.now(timezone.utc)).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                seconds = _PROVIDER_RATE_LIMIT_FALLBACK_SECONDS
+        if not math.isfinite(seconds):
+            seconds = _PROVIDER_RATE_LIMIT_FALLBACK_SECONDS
+        return max(1, min(math.ceil(seconds), _PROVIDER_RATE_LIMIT_MAX_SECONDS))
+
+    def _set_provider_cooldown(self, seconds: int) -> None:
+        with _provider_cooldown_lock:
+            _provider_cooldown_until[self.endpoint] = max(
+                _provider_cooldown_until.get(self.endpoint, 0.0),
+                time.monotonic() + seconds,
+            )
+
+    def _provider_retry_after(self) -> int:
+        with _provider_cooldown_lock:
+            remaining = (
+                _provider_cooldown_until.get(self.endpoint, 0.0)
+                - time.monotonic()
+            )
+            if remaining <= 0:
+                _provider_cooldown_until.pop(self.endpoint, None)
+        return max(0, math.ceil(remaining))
+
+    @classmethod
+    def _rate_limited_state(cls, retry_after: int) -> dict:
+        state = cls._state("rate_limited")
+        state["retry_after_seconds"] = retry_after
+        state["warnings"] = [{
+            "code": "WEB_SEARCH_RATE_LIMITED",
+            "message": (
+                "The web search provider is rate-limiting requests. "
+                f"Retry in about {retry_after} seconds."
+            ),
+        }]
         return state
 
     @staticmethod
