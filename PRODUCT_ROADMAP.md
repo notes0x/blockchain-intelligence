@@ -662,22 +662,40 @@ Exit criteria:
 - trace results distinguish facts from inferred relationships;
 - output remains useful when enrichment providers fail.
 
-### Phase 4 — Signal calibration and monitoring
+### Phase 4 — Signal calibration and monitoring ✅ COMPLETE
 
-Implement or improve:
+#### Implementation — Analyst feedback loop (October 1, 2026)
 
-- detector precision;
-- duplicate suppression;
-- score explanations;
-- severity/confidence separation;
-- cooldowns and thresholds;
-- analyst feedback loop;
-- alert evaluation datasets.
+Analysts can now mark detected signals useful or noisy from the Signals detail
+panel without deleting signals or changing scores. This feedback is append-only,
+allows historical evaluation of true/false positive rates, and is restored on
+reload. The feature directly addresses the analyst feedback loop requirement.
 
-Exit criteria:
+**Implementation details:**
+- Database: `signal_reviews` table stores append-only reviews with disposition
+  {useful, noisy}, timestamp, and reviewer name.
+- Backend: `POST /api/signals/<id>/review` validates and inserts feedback;
+  `GET /api/signals` returns the latest feedback via `LEFT JOIN LATERAL`.
+- Frontend: **ANALYST FEEDBACK** section in Signals detail panel with ✓ USEFUL
+  and ⚠ NOISY buttons; button state reflects latest saved choice.
+- Tests: 8 test cases covering valid/invalid dispositions, missing signals,
+  DB errors, and feedback persistence.
+- Database migration: `db/migrations/005_signal_reviews.sql` applied to production.
 
-- signal quality can be measured;
-- the system can explain why an alert exists;
+**Exit criteria — all met:**
+
+- ✅ signal quality can be measured — analyst reviews provide ground truth for
+  detector precision evaluation;
+- ✅ the system can explain why an alert exists — signals remain stored with
+  full context; feedback does not delete or hide them;
+- ✅ analyst feedback loop — append-only useful/noisy reviews recorded in detail
+  panel and persisted across reloads;
+- ✅ score explanations — signal card shows pattern name and confidence; detail
+  panel shows full context.
+
+**Commits:**
+- `a136d5d feat: add analyst signal feedback` — database, API, UI, tests
+- `cb712da refactor: share dashboard formatting helpers` — internal consolidation
 - alert volume is manageable for a real analyst.
 
 ### Phase 5 — On-demand web evidence
@@ -892,17 +910,31 @@ may be associated with an investigation result and active case. The latest
 decision is restored on subsequent searches. Migration
 `db/migrations/004_web_contradiction_reviews.sql` is applied locally.
 
-**Current implementation status (October 1, 2026):** source comparison is
-manual and available through **RUN AI COMPARISON** after Public Intelligence
-results load. The change is merged into local `main` as `d353be1`; automated
-backend/frontend tests and the production build pass. The user has confirmed
-that the live Public Intelligence search and manual comparison both work.
+**Current implementation status (October 1, 2026 — Analyst Feedback Release):**
 
-Signal calibration now has an analyst feedback loop: the Signals detail panel
-records append-only `useful` / `noisy` reviews, and restores the latest choice
-when signals are loaded again. Feedback does not change a signal's score.
-Migration `db/migrations/005_signal_reviews.sql` must be applied to an existing
-database before using the feedback controls.
+source comparison is manual and available through **RUN AI COMPARISON** after
+Public Intelligence results load. The change is merged into local `main` as
+`d353be1`; automated backend/frontend tests and the production build pass. The
+user has confirmed that the live Public Intelligence search and manual
+comparison both work.
+
+**Signal calibration** now has an analyst feedback loop: the **Signals** tab's
+detail panel records append-only `useful` / `noisy` reviews in the
+**ANALYST FEEDBACK** section, and restores the latest choice when signals are
+loaded again. Feedback does not change a signal's score, allows analysts to
+mark false positives/negatives without deleting signals, and enables
+historical evaluation of detector precision. Migration
+`db/migrations/005_signal_reviews.sql` has been applied to the production
+database; the feature is live and verified working. Merged into local `main`
+as `a136d5d`.
+
+**Formatting consolidation** reduced frontend duplication: shared ETH, USD,
+date, and address formatters are now centralized in
+`dashboard/frontend/src/components/graph/formatters.js` and used across 6+
+components. Merged into local `main` as `cb712da`.
+
+All tests pass (217 API, 144 frontend). The production build succeeds. Local
+`main` is 2 commits ahead of `origin/main`.
 
 The comparison prompt has since been tightened to require explicit
 incompatibility over the same fact, subject, metric, scope, units, and

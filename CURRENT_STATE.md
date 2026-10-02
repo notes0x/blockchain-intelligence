@@ -1,63 +1,50 @@
-# Current State — October 1, 2026
+# Current State — October 1, 2026 (Analyst Feedback)
 
 ## Handoff summary — October 1, 2026
 
-The feature branch `agents/system-capabilities-and-results` was fast-forward
-merged into local `main`; its comparison change is `d353be1 feat: make source
-comparison manual`. The conservative comparison criteria were committed as
-`66c550d fix: tighten source comparison criteria`; status-specific comparison
-diagnostics were committed as `590c05d fix: clarify comparison failure
-diagnostics`. The progress update was committed as
-`bd70b1a docs: update comparison diagnostics handoff`. No remote push was
-performed.
+The feature branch `agents/i-want-you-to-take-a-look-at` was fast-forward
+merged into local `main` and brings two implementations:
 
-The latest product change makes cross-source AI comparison manual: run
-**PUBLIC INTELLIGENCE** to retrieve and persist mentions, then click the
-prominent amber **RUN AI COMPARISON** button if you want to spend AI credits
-screening the snippets. Search-time exact-quote selection is a separate AI
-call and can still run during search if `WEB_INTELLIGENCE_LLM_ENABLED=true`.
-Comparison inputs are persisted evidence IDs; the server reloads their source
-snippets and never trusts browser-provided quote text.
+1. **Shared dashboard formatting helpers** (`cb712da refactor: share dashboard formatting helpers`)
+   — centralized ETH, USD, date, and address formatting across 6+ component surfaces; reduces
+   duplication and ensures consistency.
 
-Validation on merged `main`: **586 Python tests passed**, **141 frontend tests
-passed**, and the Vite production build succeeded. There is one existing
-websockets deprecation warning and a non-blocking Vite large-bundle warning.
+2. **Analyst signal feedback** (`a136d5d feat: add analyst signal feedback`)
+   — append-only `useful` / `noisy` reviews in the Signals detail panel; feedback is saved
+   as history and restored when signals reload; feedback does not change detector scores.
+   Migration: `db/migrations/005_signal_reviews.sql`.
 
-Before the manual trigger was implemented, the user tested Public Intelligence
-and saw eight mentions plus many possible-contradiction candidates. Some
-appeared to be corroborating or differently rounded reports rather than real
-conflicts. This is the reason the comparison was made analyst-triggered; AI
-candidates still require human verification. The user has confirmed the live
-flow works on `main`: Public Intelligence results load, comparison is not
-automatic, and the user-triggered comparison works. This closes the
-outstanding live-validation item for this feature.
+The latest product change introduces signal calibration: analysts can now mark detected
+signals useful or noisy **from the Signals detail panel**. These reviews are stored
+append-only and retrieved on reload. The feature closes a Phase 4 gap (analyst feedback loop
+for signal quality).
 
-The source titles in extracted quotations and comparison cards are already
-clickable links to their reports; this was verified in the existing frontend
-code, so no duplicate link implementation was needed. The latest precision
-refinement makes the comparison prompt more conservative: it tells the model
-to require explicit incompatible claims about the same fact, scope, metric,
-units, and timeframe, and to omit differences explainable by rounding,
-estimation, corroboration, or different event stages. This is prompt guidance,
-not deterministic fact verification; its effect still needs controlled live
-evaluation.
+Validation on merged `main`: **217 Python API tests passed**, **144 frontend tests
+passed**, and the Vite production build succeeded. The user confirmed both features are
+visible and functional on the live dashboard.
 
-In the user's latest live run on the same address, **RUN AI COMPARISON** was
-clicked but the UI displayed “AI screening could not produce validated,
-source-cited candidate conflicts.” This is a failed/rejected screening result,
-not a verified “no conflicts” result. The user had previously seen candidates
-for this address. It is not established whether the changed prompt caused the
-difference; the response's exact analysis status/warning and matching server
-log were not captured. The local `logs/dashboard.log` has no matching
-comparison entry. A later screenshot from the user shows a successful manual
-comparison on that address with cited candidates rendered and a saved analyst
-decision. This confirms the action can produce candidates; it does not
-establish consistent behavior or candidate correctness.
+**Signal feedback workflow:** select a signal in **Signals** tab, scroll to the
+**ANALYST FEEDBACK** section in the right-hand detail panel, and choose **✓ USEFUL**
+or **⚠ NOISY**. The button color and border highlight the current saved choice.
+Feedback is append-only (only the latest choice is displayed), does not change
+the signal's score or pattern, and persists across browser sessions.
 
-The UI has now been updated to distinguish `failed`, `rejected`,
-`evidence_unavailable`, and `insufficient_evidence`, explain what each means,
-and display returned warning codes/messages. Frontend tests and the production
-build pass for this diagnostic change. The user considers the AI-comparison
+**Implementation details:**
+- Backend: `POST /api/signals/<id>/review` appends to `signal_reviews` table;
+  `GET /api/signals` returns the latest `analyst_feedback` disposition via a
+  `LEFT JOIN LATERAL` subquery.
+- Frontend: `SignalDetail` component accepts `onReview` callback; `handleReview`
+  POSTs disposition and updates local state; error handling shows feedback failures.
+- Database: `signal_reviews` table is append-only with `UNIQUE` constraint on
+  `(signal_id, created_at DESC, id DESC)` index for fast latest-lookup;
+  `ON DELETE RESTRICT` prevents accidental signal deletion.
+- Tests: 8 new test cases cover useful/noisy feedback, invalid dispositions,
+  missing signals, L2 unavailability, and database errors.
+
+The feedback feature addresses **Priority 4 — Signal quality and calibration**:
+it provides a mechanism for analysts to tag signals as true/false positives
+without deleting or hiding them, enabling historical evaluation of detector
+false-positive and false-negative rates.
 feature complete and wants to move on. Do not make further comparison changes
 or require another comparison retest unless the user reopens this area. Keep
 both the rejected and successful runs documented as variable live outcomes;
