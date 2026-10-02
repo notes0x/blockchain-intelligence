@@ -1224,6 +1224,8 @@ class MultiHopTracer:
                     "to": path[index + 1],  # NEW: RouteChronology
                     "tx_hash": transaction.get("hash") or transaction.get("tx_hash"),  # NEW: RouteChronology
                     "block_time": timestamp.isoformat(),  # NEW: RouteChronology
+                    "amount": transaction.get("weight"),  # NEW: RouteChronology
+                    "asset": transaction.get("token", "ETH"),  # NEW: RouteChronology
                 }  # NEW: RouteChronology
                 for index, (timestamp, transaction) in enumerate(selected_transactions)  # NEW: RouteChronology
             ],  # NEW: RouteChronology
@@ -1568,7 +1570,9 @@ class MultiHopTracer:
                 for item in p["chronology_evidence"]:
                     print(
                         f"      {item['from'][:10]} → {item['to'][:10]}: "
-                        f"{item['block_time']} (tx {item['tx_hash'] or 'unavailable'})"
+                        f"{item['block_time']} · "
+                        f"{item['amount'] if item['amount'] is not None else 'amount unavailable'} "
+                        f"{item['asset']} (tx {item['tx_hash'] or 'unavailable'})"
                     )
 
         print(f"\n{'═'*60}\n")

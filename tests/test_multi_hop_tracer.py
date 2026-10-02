@@ -372,14 +372,29 @@ class TestExchangePathEvidence:
             "seed",
             "middle",
             transactions=[
-                {"hash": "0xfirst-early", "block_time": "2026-01-01T00:00:00Z"},
-                {"hash": "0xfirst-late", "block_time": "2026-01-03T00:00:00Z"},
+                {
+                    "hash": "0xfirst-early",
+                    "block_time": "2026-01-01T00:00:00Z",
+                    "weight": 5.0,
+                    "token": "ETH",
+                },
+                {
+                    "hash": "0xfirst-late",
+                    "block_time": "2026-01-03T00:00:00Z",
+                    "weight": 2.0,
+                    "token": "ETH",
+                },
             ],
         )
         graph.add_edge(
             "middle",
             "exchange",
-            transactions=[{"hash": "0xsecond", "block_time": "2026-01-02T00:00:00Z"}],
+            transactions=[{
+                "hash": "0xsecond",
+                "block_time": "2026-01-02T00:00:00Z",
+                "weight": 100.0,
+                "token": "USDT",
+            }],
         )
 
         chronology = MultiHopTracer._route_chronology(
@@ -397,12 +412,16 @@ class TestExchangePathEvidence:
                     "to": "middle",
                     "tx_hash": "0xfirst-early",
                     "block_time": "2026-01-01T00:00:00+00:00",
+                    "amount": 5.0,
+                    "asset": "ETH",
                 },
                 {
                     "from": "middle",
                     "to": "exchange",
                     "tx_hash": "0xsecond",
                     "block_time": "2026-01-02T00:00:00+00:00",
+                    "amount": 100.0,
+                    "asset": "USDT",
                 },
             ],
         }

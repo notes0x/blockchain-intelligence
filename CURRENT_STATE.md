@@ -7,7 +7,9 @@ observed address-to-address edges but could lack a plausible temporal ordering.
 Exchange-route results now include `chronology_status`, `chronology_start`,
 `chronology_end`, and `chronology_evidence` fields. The evidence lists the
 specific observed transaction hash (when available), directed edge, and
-timestamp chosen for the nondecreasing candidate sequence:
+timestamp chosen for the nondecreasing candidate sequence, plus the observed
+amount and asset for that transaction. Amounts remain per-edge observations;
+they are not compared or presented as a continuous balance across the route.
 
 - `temporally_plausible` means the available edge timestamps admit at least
   one nondecreasing sequence along the route;
@@ -23,13 +25,13 @@ topology candidate, not proof of intent.
 
 **Validation:** all 43 tests in `tests/test_multi_hop_tracer.py` pass, and
 `multi_hop_tracer.py` compiles. The base chronology change is committed as
-`11b0a45`; this evidence-detail refinement is being committed on
-`agents/i-want-you-to-take-a-look-at`. Neither increment has been merged or
-pushed.
+`11b0a45`, with auditable evidence in `b0620a7`. Per-edge amount/asset display
+is pending commit on `agents/i-want-you-to-take-a-look-at`. These increments
+have not been merged or pushed.
 
-**Next step:** examine whether route-edge amounts can be reconciled across hops
-without implying that matching amounts prove fund continuity. Keep chronology
-advisory and never infer continuous ownership from timestamps alone.
+**Next step:** examine peel-chain false positives where linear topology comes
+from ordinary routing or service wallets. Keep the label as a candidate and
+require transaction-backed attributes for any additional inference.
 
 ## Background implementation notes
 

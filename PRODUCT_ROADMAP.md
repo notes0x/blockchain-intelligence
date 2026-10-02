@@ -681,7 +681,9 @@ chronology status based on whether observed edge-transaction timestamps admit
 at least one nondecreasing sequence along the directed path. Missing or
 incomplete timestamps produce `unknown`; incompatible known timestamps produce
 `not_supported`. Temporally plausible results expose the selected transaction
-hashes and timestamps per edge so the assessment can be audited. This does not
+hashes, timestamps, observed amounts, and asset denominations per edge so the
+assessment can be audited. Per-edge amounts are not compared across the route:
+they may use different assets and do not prove fund continuity. This does not
 filter paths or claim fund continuity.
 
 ### Phase 4 — Signal calibration and monitoring
