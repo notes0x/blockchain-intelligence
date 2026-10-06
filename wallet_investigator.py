@@ -366,6 +366,24 @@ def get_known_label(
     return _labels.get(_key, {})  # NEW: ChainAwareSupplementLookup
 
 
+def get_known_labels_for_chain(  # NEW: ChainAwareLayer1Labels
+    chain: str = "ethereum",  # NEW: ChainAwareLayer1Labels
+    labels: dict = None,  # NEW: ChainAwareLayer1Labels
+) -> dict:  # NEW: ChainAwareLayer1Labels
+    """Return only labels explicitly scoped to the requested chain."""  # NEW: ChainAwareLayer1Labels
+    _chain = (chain or "ethereum").strip().lower()  # NEW: ChainAwareLayer1Labels
+    _labels = labels if labels is not None else KNOWN_LABELS  # NEW: ChainAwareLayer1Labels
+    _prefix = f"{_chain}:"  # NEW: ChainAwareLayer1Labels
+    chain_labels = {}  # NEW: ChainAwareLayer1Labels
+    for key, value in _labels.items():  # NEW: ChainAwareLayer1Labels
+        normalized_key = key.lower()  # NEW: ChainAwareLayer1Labels
+        if _chain == "ethereum" and ":" not in normalized_key:  # NEW: ChainAwareLayer1Labels
+            chain_labels[normalized_key] = value  # NEW: ChainAwareLayer1Labels
+        elif _chain != "ethereum" and normalized_key.startswith(_prefix):  # NEW: ChainAwareLayer1Labels
+            chain_labels[normalized_key[len(_prefix):]] = value  # NEW: ChainAwareLayer1Labels
+    return chain_labels  # NEW: ChainAwareLayer1Labels
+
+
 KNOWN_SELECTORS = {
     "0xa9059cbb": "transfer(address,uint256)",
     "0x23b872dd": "transferFrom(address,address,uint256)",
@@ -1099,6 +1117,44 @@ class LabelEnricher:
                         on=address_col, how="left")
 
 
+class ChainAwareLabelEnricher(LabelEnricher):  # NEW: ChainAwareLayer1Labels
+    """Resolve static labels only from the selected chain's label namespace."""  # NEW: ChainAwareLayer1Labels
+
+    def __init__(self, w3: Web3 = None, chain: str = "ethereum"):  # NEW: ChainAwareLayer1Labels
+        super().__init__(w3=w3)  # NEW: ChainAwareLayer1Labels
+        self.chain = (chain or "ethereum").strip().lower()  # NEW: ChainAwareLayer1Labels
+
+    def lookup(self, address: str) -> dict:  # NEW: ChainAwareLayer1Labels
+        addr = address.lower()  # NEW: ChainAwareLayer1Labels
+        if addr in self._cache:  # NEW: ChainAwareLayer1Labels
+            return self._cache[addr]  # NEW: ChainAwareLayer1Labels
+
+        result = {  # NEW: ChainAwareLayer1Labels
+            "address": addr, "label": None, "category": None, "ens": None,  # NEW: ChainAwareLayer1Labels
+            "is_cex": False, "is_defi": False, "is_mixer": False, "is_bridge": False,  # NEW: ChainAwareLayer1Labels
+        }  # NEW: ChainAwareLayer1Labels
+        entry = get_known_label(addr, chain=self.chain)  # NEW: ChainAwareLayer1Labels
+        if entry:  # NEW: ChainAwareLayer1Labels
+            result["label"] = entry["label"]  # NEW: ChainAwareLayer1Labels
+            result["category"] = entry["category"]  # NEW: ChainAwareLayer1Labels
+            result["is_cex"] = entry["category"] == "cex"  # NEW: ChainAwareLayer1Labels
+            result["is_defi"] = entry["category"] == "defi"  # NEW: ChainAwareLayer1Labels
+            result["is_mixer"] = entry["category"] == "mixer"  # NEW: ChainAwareLayer1Labels
+            result["is_bridge"] = entry["category"] == "bridge"  # NEW: ChainAwareLayer1Labels
+
+        if self.chain == "ethereum" and self.w3 and not result["label"]:  # NEW: ChainAwareLayer1Labels
+            try:  # NEW: ChainAwareLayer1Labels
+                ens_name = self.w3.ens.name(Web3.to_checksum_address(address))  # NEW: ChainAwareLayer1Labels
+                if ens_name:  # NEW: ChainAwareLayer1Labels
+                    result["ens"] = ens_name  # NEW: ChainAwareLayer1Labels
+                    result["label"] = ens_name  # NEW: ChainAwareLayer1Labels
+            except Exception as exc:  # NEW: ChainAwareLayer1Labels
+                print(f"[LabelEnricher] ENS lookup unavailable for {addr}: {exc}")  # NEW: ChainAwareLayer1Labels
+
+        self._cache[addr] = result  # NEW: ChainAwareLayer1Labels
+        return result  # NEW: ChainAwareLayer1Labels
+
+
 # ─────────────────────────────────────────────────────────────────
 # PATTERN DETECTOR
 # ─────────────────────────────────────────────────────────────────
@@ -1624,7 +1680,9 @@ class ClusterAnalyzer:  # NEW: Feature4
 
         # Build known-bad set from KNOWN_LABELS high-risk / mixer entries  # NEW: Feature4
         known_bad = {  # NEW: Feature4
-            a.lower() for a, info in KNOWN_LABELS.items()  # NEW: Feature4
+            a.lower() for a, info in get_known_labels_for_chain(  # NEW: ChainAwareLayer1Labels
+                getattr(self.enricher, "chain", "ethereum")  # NEW: ChainAwareLayer1Labels
+            ).items()  # NEW: ChainAwareLayer1Labels
             if info.get("category") in ("mixer", "high_risk")  # NEW: Feature4
         }  # NEW: Feature4
 
@@ -2201,7 +2259,7 @@ class WalletInvestigator:
               f"Latest block: {self.w3.eth.block_number:,}")
 
         self.etherscan       = EtherscanClient(api_key=etherscan_key, chain=chain)
-        self.enricher        = LabelEnricher(w3=self.w3)
+        self.enricher        = ChainAwareLabelEnricher(w3=self.w3, chain=chain)  # NEW: ChainAwareLayer1Labels
         self.normalizer      = DataNormalizer()
         self.detector        = PatternDetector()
         self.grapher         = GraphBuilder()
@@ -2531,7 +2589,7 @@ class WalletInvestigator:
         if not internal.empty:
             mixer_addresses = {
                 a.lower()
-                for a, info in KNOWN_LABELS.items()
+                for a, info in get_known_labels_for_chain(self.chain).items()  # NEW: ChainAwareLayer1Labels
                 if info.get("category") == "mixer"
             }
             internal_from = internal["from"].str.lower()
@@ -2548,7 +2606,7 @@ class WalletInvestigator:
                         row["from"] if row["from"].lower() in mixer_addresses
                         else row["to"]
                     )
-                    label     = KNOWN_LABELS.get(addr_matched.lower(), {}).get("label", addr_matched)
+                    label     = get_known_label(addr_matched, self.chain).get("label", addr_matched)  # NEW: ChainAwareLayer1Labels
                     direction = "received from" if row["direction"] == "in" else "sent to"
                     flag(
                         "MIXER_INTERACTION_INTERNAL", "high",

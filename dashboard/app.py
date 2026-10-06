@@ -2100,12 +2100,23 @@ def api_signals_wallet(address: str):
 @app.get("/api/signals/wallet/<address>/lifecycle")
 def api_signals_wallet_lifecycle(address: str):
     """Structured lifecycle for a wallet: withdrawals received, deposits
-    made, net flow, and exchange interaction count over the last 30 days."""
+    made, net flow, and exchange interaction count in the 30 days before a
+    reference signal timestamp."""
     if not is_valid_eth_address(address):
         return jsonify({"error": "invalid address format"}), 400
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
     chain = (request.args.get("chain") or "ethereum").strip().lower()
+    reference_at = request.args.get("at")
+    if reference_at:
+        try:
+            reference_time = datetime.fromisoformat(reference_at.replace("Z", "+00:00"))
+            if reference_time.tzinfo is None:
+                reference_time = reference_time.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return jsonify({"error": "invalid reference timestamp"}), 400
+    else:
+        reference_time = datetime.now(timezone.utc)
     try:
         sql = """
             SELECT
@@ -2121,10 +2132,14 @@ def api_signals_wallet_lifecycle(address: str):
             )
               AND se.chain = %s
               AND se.tweet_status != 'ignored'
-              AND se.created_at >= NOW() - INTERVAL '30 days'
-            ORDER BY se.created_at DESC
+              AND COALESCE(se.block_time, se.created_at)
+                    BETWEEN %s::timestamptz - INTERVAL '30 days'
+                        AND %s::timestamptz
+            ORDER BY COALESCE(se.block_time, se.created_at) DESC
         """
-        rows = l2_db.fetch_all(sql, (address, address, chain))
+        rows = l2_db.fetch_all(
+            sql, (address, address, chain, reference_time, reference_time)
+        )
 
         addr_lower = address.lower()
         withdrawals, deposits = [], []
@@ -2160,6 +2175,10 @@ def api_signals_wallet_lifecycle(address: str):
         return jsonify({
             "address": addr_lower,
             "chain": chain,
+            "reference_at": reference_time.isoformat(),
+            "event_count": len(rows),
+            "withdrawal_count": len(withdrawals),
+            "deposit_count": len(deposits),
             "withdrawals": withdrawals,
             "deposits": deposits,
             "on_chain": [],  # future: DeFi/swap activity

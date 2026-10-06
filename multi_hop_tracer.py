@@ -44,6 +44,8 @@ from wallet_investigator import (
     EtherscanClient,
     DataNormalizer,
     LabelEnricher,
+    ChainAwareLabelEnricher,  # NEW: ChainAwareLayer1Labels
+    get_known_label,  # NEW: ChainAwareLayer1Labels
     GraphBuilder,
     BridgeDetector,
     ClusterAnalyzer,    # NEW: Feature4
@@ -509,7 +511,7 @@ class MultiHopTracer:
               f"Block: {self.w3.eth.block_number:,}")
 
         self.etherscan       = VolumeAwareEtherscanClient(api_key=etherscan_key, chain=chain)
-        self.enricher        = LabelEnricher(w3=self.w3)
+        self.enricher        = ChainAwareLabelEnricher(w3=self.w3, chain=chain)  # NEW: ChainAwareLayer1Labels
         self.normalizer      = DataNormalizer()
         self.classifier      = NodeClassifier(self.enricher, self.w3, self.etherscan)
         self.grapher         = GraphBuilder()
@@ -1000,7 +1002,7 @@ class MultiHopTracer:
         for node in G.nodes():
             info = self.enricher._cache.get(node.lower())
             if info is None:
-                info = KNOWN_LABELS.get(node.lower())
+                info = get_known_label(node, chain=self.chain)  # NEW: ChainAwareLayer1Labels
                 if info:
                     info = {
                         "label":    info["label"],

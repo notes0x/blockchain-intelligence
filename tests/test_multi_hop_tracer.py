@@ -130,6 +130,29 @@ class TestFilterEthEdges:
         assert list(out["hash"]) == ["0x1"]
         assert out["usd_value"].isna().all()
 
+    def test_multiple_subthreshold_transfers_do_not_create_a_dust_edge(self):
+        dust = pd.DataFrame([
+            {"hash": f"0xdust-{index}", "timeStamp": pd.Timestamp("2026-01-01", tz="UTC"),
+             "value_eth": 0.0004, "from": "0xa", "to": "0xb"}
+            for index in range(3)
+        ])
+
+        out = filter_eth_edges(dust, min_eth=0.001, min_usd=None)
+
+        assert out.empty
+
+    def test_eth_threshold_is_inclusive_at_boundary_and_excludes_below_threshold(self):
+        transfers = pd.DataFrame([
+            {"hash": "0xthreshold", "timeStamp": pd.Timestamp("2026-01-01", tz="UTC"),
+             "value_eth": 0.001, "from": "0xa", "to": "0xb"},
+            {"hash": "0xbelow", "timeStamp": pd.Timestamp("2026-01-01", tz="UTC"),
+             "value_eth": 0.000999, "from": "0xa", "to": "0xb"},
+        ])
+
+        out = filter_eth_edges(transfers, min_eth=0.001, min_usd=None)
+
+        assert list(out["hash"]) == ["0xthreshold"]
+
     def test_min_usd_set_uses_price_fn(self):
         out = filter_eth_edges(_eth_df(), min_eth=0.001, min_usd=100.0,
                                 price_fn=lambda ts: 3000.0)
@@ -458,6 +481,135 @@ class TestExchangePathEvidence:
             "end": None,
             "evidence": [],
         }
+
+    def test_router_path_with_reversed_timestamps_is_not_presented_as_temporally_plausible(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_node("seed", is_cex=False)
+        graph.add_node("router", is_cex=False)
+        graph.add_node("exchange", is_cex=True, label="Known Exchange")
+        graph.add_edge(
+            "seed",
+            "router",
+            weight=8.0,
+            token="ETH",
+            transactions=[{
+                "tx_hash": "0xlater-in",
+                "block_time": "2026-01-02T00:00:00Z",
+                "weight": 8.0,
+                "token": "ETH",
+            }],
+        )
+        graph.add_edge(
+            "router",
+            "exchange",
+            weight=7.5,
+            token="ETH",
+            transactions=[{
+                "tx_hash": "0xearlier-out",
+                "block_time": "2026-01-01T00:00:00Z",
+                "weight": 7.5,
+                "token": "ETH",
+            }],
+        )
+
+        paths = self._bare_tracer().find_paths_to_exchanges(graph, "seed")
+
+        assert len(paths) == 1
+        assert paths[0]["chronology_status"] == "not_supported"
+        assert paths[0]["chronology_evidence"] == []
+        assert paths[0]["fund_continuity"] == "unverified"
+        assert paths[0]["gross_edge_eth"] == 15.5
+
+    def test_repeated_equal_amount_activity_is_a_candidate_not_proof_of_continuity(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_node("source", is_cex=False)
+        graph.add_node("wallet", is_cex=False)
+        graph.add_node("destination", is_cex=True, label="Known Exchange")
+        amounts = [44.1, 93.209, 102.784]
+        graph.add_edge(
+            "source",
+            "wallet",
+            weight=sum(amounts),
+            token="ETH",
+            transactions=[
+                {
+                    "tx_hash": f"0xin-{index}",
+                    "block_time": f"2026-09-09T04:{index * 2:02d}:00Z",
+                    "weight": amount,
+                    "token": "ETH",
+                }
+                for index, amount in enumerate(amounts)
+            ],
+        )
+        graph.add_edge(
+            "wallet",
+            "destination",
+            weight=sum(amounts),
+            token="ETH",
+            transactions=[
+                {
+                    "tx_hash": f"0xout-{index}",
+                    "block_time": f"2026-09-09T04:{index * 2:02d}:24Z",
+                    "weight": amount,
+                    "token": "ETH",
+                }
+                for index, amount in enumerate(amounts)
+            ],
+        )
+
+        paths = self._bare_tracer().find_paths_to_exchanges(graph, "source")
+
+        assert len(paths) == 1
+        assert paths[0]["path"] == ["source", "wallet", "destination"]
+        assert paths[0]["chronology_status"] == "temporally_plausible"
+        assert paths[0]["fund_continuity"] == "unverified"
+        assert paths[0]["gross_edge_eth"] == 2 * sum(amounts)
+        assert len(paths[0]["chronology_evidence"]) == 2
+        assert "does not prove" in paths[0]["interpretation"]
+
+    def test_router_path_is_only_a_candidate_without_fund_continuity(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_node("seed", is_cex=False)
+        graph.add_node("router", is_cex=False)
+        graph.add_node("exchange", is_cex=True, label="Known Exchange")
+        graph.add_edge(
+            "seed",
+            "router",
+            weight=8.0,
+            token="ETH",
+            transactions=[{
+                "tx_hash": "0xseed-to-router",
+                "block_time": "2026-01-01T00:00:00Z",
+                "weight": 8.0,
+                "token": "ETH",
+            }],
+        )
+        graph.add_edge(
+            "router",
+            "exchange",
+            weight=7.5,
+            token="ETH",
+            transactions=[{
+                "tx_hash": "0xrouter-to-exchange",
+                "block_time": "2026-01-02T00:00:00Z",
+                "weight": 7.5,
+                "token": "ETH",
+            }],
+        )
+
+        paths = self._bare_tracer().find_paths_to_exchanges(graph, "seed")
+
+        assert len(paths) == 1
+        assert paths[0]["chronology_status"] == "temporally_plausible"
+        assert paths[0]["fund_continuity"] == "unverified"
+        assert paths[0]["gross_edge_eth"] == 15.5
+        assert "does not prove" in paths[0]["interpretation"]
 
 
 class TestPeelChainEvidence:
