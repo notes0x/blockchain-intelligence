@@ -1,6 +1,42 @@
-# Current State — October 2, 2026
+# Current State — October 6, 2026
 
-## Latest handoff — October 2, 2026
+## Latest handoff — October 6, 2026
+
+The Monitor tab now has a wallet-address search field. It searches the alert
+records returned by the existing `/api/alerts` endpoint, case-insensitively,
+across each alert's serialized fields; this includes matched addresses,
+counterparties, and sender/recipient data where present. It filters the
+currently loaded alert feed and works with the existing alert-type, ETH, and
+date filters. The Monitor feed continues polling every 10 seconds unless
+paused. This is a client-side feed filter, not a new server-side search API.
+
+The change was committed as `cca8cd9 feat(monitor): add wallet search to alert
+feed` and merged to local `main` in `7265c44`. At the time of this update,
+`main` and `origin/main` both point to `7265c44`. The user confirmed the
+search appeared and worked after the production frontend bundle was rebuilt
+and the page was hard-refreshed.
+
+**Validation actually run for the Monitor search:**
+- Frontend tests passed.
+- `cd dashboard/frontend && npm run build` succeeded; Vite reported its
+  existing non-blocking large-bundle advisory.
+- `git diff --check` passed.
+- The built bundle was verified to contain the search control and was served
+  by the local dashboard. The user visually confirmed the result.
+- No dedicated automated test was added for the new search interaction.
+
+**Current priorities from the roadmap review:**
+1. Review Phases 1–4 explicitly against their acceptance criteria; do not
+   treat feature presence or passing tests alone as proof that a phase is
+   complete.
+2. Address the known Layer 1 chain-identity gap: wallet-investigation and
+   multi-hop label enrichment still rely on address-only static lookups.
+3. Continue Phase 3 path-quality coverage for routing noise, dust, and other
+   false-positive classes.
+4. Keep the completed on-demand web-evidence workflow bounded; do not resume
+   AI-comparison work unless the user asks.
+
+## Historical handoff — October 2, 2026
 
 Local `main` includes merge commits `b3894d2` and `ab91b6a`. The latter brings
 in commit `40b045a test: cover exchange route evidence and cutoff`, adding
@@ -47,7 +83,7 @@ process-local, so separate Flask workers do not share it. Phase 3 has new
 classification-safety fixtures, but its broader path-quality exit criteria
 remain incomplete; the fixtures do not themselves change production behavior.
 
-## Latest implementation — Chain-aware address identity
+## Implementation history — Chain-aware address identity
 
 The Phase 1–2 audit confirmed that the `addresses` table treated a bare
 address as globally unique even though it already stored a chain. This could
@@ -89,15 +125,15 @@ rather than being described as solved.
 **Validation:** the complete Python suite passes (632 tests); all 144
 frontend tests pass and the production build succeeds with its existing
 large-bundle advisory. Modified Python modules compile and `git diff --check`
-passes. Implementation commit `c789303` is in the feature worktree and is
-being merged into `main`.
+passes. Implementation commit `c789303` was merged into `main` at `d612339`
+and pushed to `origin/main` as recorded in the October 2 handoff.
 
 **Remaining chain gap:** Layer 1 wallet-investigation and multi-hop
 classification still use address-only static label lookups. Continue by
 assessing an additive-only integration for these paths; do not claim full
 multi-chain identity until that behavior is addressed and tested.
 
-## Latest implementation — Exchange route chronology
+## Implementation history — Exchange route chronology
 
 The trace review found that paths to exchange endpoints were assembled from
 observed address-to-address edges but could lack a plausible temporal ordering.
@@ -208,15 +244,15 @@ the rejected run is not a “no conflicts” result, and the successful candidat
 are not verified contradictions. The separate “Excerpt selection: rejected”
 message applies to search-time quotation selection, not comparison.
 
-## Next actions
+## Historical next actions — October 2, 2026
 1. Continue Phase 3 trace-accuracy work with path-level false-positive fixtures.
 2. Keep `CURRENT_STATE.md` and `PRODUCT_ROADMAP.md` updated after each
    implementation, recording validation actually run and merge/push state.
 
 To resume in a new chat, read `CURRENT_STATE.md`, `PRODUCT_ROADMAP.md`,
 `CANONICAL_CONTRACTS.md`, and `INVESTIGATION_OUTPUT_SPEC.md`; verify the
-current branch and worktree before editing. Continue on local `main` unless a
-new feature branch is explicitly requested.
+current branch and worktree before editing. Continue in the user-selected
+worktree, and do not switch branches, merge, or push unless requested.
 
 **Progress-maintenance instruction:** update this handoff section and the
 relevant roadmap status after each implementation turn/result—include commit
@@ -224,7 +260,7 @@ or merge state, tests/builds actually run, current validation gaps, and the
 next concrete action. Never describe a change as merged or pushed unless
 verified.
 
-## Just completed
+## Historical completed-work notes
 - Watchlist system (watchlist.py singleton, watchlist.json, signal_engine
   floor score 75, chain_monitor hot-reload every 30 blocks, Flask CRUD API,
   WatchButton.jsx in SignalsTab, Watch + Label in TraceGraph context menu)
@@ -238,7 +274,7 @@ verified.
 - Graph enhancements: right-click menu, edge labels, category filters,
   node tooltips, risk indicators — all already built before this session
 
-## Current priority
+## Historical priority notes — October 1, 2026
 The scope audit and live PostgreSQL reconciliation are complete. Canonical
 contracts are documented in `CANONICAL_CONTRACTS.md`, implemented additively
 in `core/contracts.py`, and now exposed by investigation summaries and

@@ -664,8 +664,9 @@ still use address-only static lookup and are not yet chain-aware. They remain
 a known follow-up before claiming complete multi-chain identity.
 
 All 632 Python tests and 144 frontend tests pass, and the production frontend
-build succeeds. The follow-up is in commit `c789303` and is being merged; see
-`CURRENT_STATE.md` for current publish status.
+build succeeds. The follow-up is in commit `c789303`, included in merge
+`d612339`, and was pushed to `origin/main` at that time. See `CURRENT_STATE.md`
+for the newer October 6 handoff.
 
 ### Phase 3 — Trace and path-quality hardening
 
@@ -725,7 +726,14 @@ assessment can be audited. Per-edge amounts are not compared across the route:
 they may use different assets and do not prove fund continuity. This does not
 filter paths or claim fund continuity.
 
-### Phase 4 — Signal calibration and monitoring ✅ COMPLETE
+**Current gap (October 6, 2026):** Phase 3 remains incomplete. The documented
+fixtures cover selected infrastructure halts, provider failures, transaction-
+backed exchange routes, hop cutoffs, and peel-chain evidence, but broader
+path-quality coverage for routing noise, dust, and other false-positive
+classes is still needed. Chronology and per-edge observations are evidence
+checks, not proof that funds remained continuous across a route.
+
+### Phase 4 — Signal calibration and monitoring — PARTIAL
 
 #### Implementation — Analyst feedback loop (October 1, 2026)
 
@@ -745,16 +753,32 @@ reload. The feature directly addresses the analyst feedback loop requirement.
   DB errors, and feedback persistence.
 - Database migration: `db/migrations/005_signal_reviews.sql` applied to production.
 
-**Exit criteria — all met:**
+**Exit-criteria status (reviewed October 6, 2026):**
 
-- ✅ signal quality can be measured — analyst reviews provide ground truth for
-  detector precision evaluation;
-- ✅ the system can explain why an alert exists — signals remain stored with
-  full context; feedback does not delete or hide them;
-- ✅ analyst feedback loop — append-only useful/noisy reviews recorded in detail
-  panel and persisted across reloads;
-- ✅ score explanations — signal card shows pattern name and confidence; detail
-  panel shows full context.
+- Partial — analyst reviews provide feedback labels, but this roadmap does not
+  record a retrospective precision/recall evaluation using those reviews.
+- Met — the system retains signal context to explain why an alert exists;
+  feedback does not delete or hide signals.
+- Met — append-only useful/noisy reviews persist and are restored on reload.
+- Met — signal cards show pattern and confidence, and the detail panel shows
+  supporting context.
+- Unverified — calibrated thresholds, confidence/severity separation, and
+  duplicate/near-duplicate suppression have not been evidenced here as a
+  completed calibration process.
+
+**Status qualification (October 6, 2026):** the analyst-feedback mechanism is
+implemented and persists useful/noisy dispositions, but this roadmap does not
+record a completed retrospective analysis or threshold recalibration using
+those reviews. Feedback collection is complete; evidence that detector
+precision has been measured and scores calibrated remains to be established.
+
+**Monitor alert search (October 6, 2026):** the Monitor tab now filters the
+existing alert feed by case-insensitive text across each loaded alert record,
+including address fields and sender/recipient data where present. It uses the
+existing `/api/alerts` response and ten-second polling; it does not add a
+server-side search endpoint or change alert collection. The frontend tests and
+production build passed, and the user confirmed the control appeared and
+worked after rebuilding the frontend bundle and hard-refreshing the page.
 
 **Commits:**
 - `a136d5d feat: add analyst signal feedback` — database, API, UI, tests
@@ -933,6 +957,15 @@ interesting.
 
 ## 13. Current status and immediate next action
 
+**Current status snapshot (October 6, 2026):** Phase 0 is complete. Phases 1–2
+have substantial evidence and chain-aware identity foundations, but Phase 2
+still has the documented Layer 1 static-label chain-scope gap. Phase 3 remains
+incomplete. Phase 4's analyst-feedback workflow is implemented, while
+retrospective calibration is unverified. Phase 5 has a working bounded
+on-demand release; Phases 6–7 retain reporting, export, chain-of-custody, and
+grounded publication work. See the current handoff at the end of this section
+for the recommended order.
+
 Phase 0 scope audit is complete; findings and limitations are recorded in
 [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Canonical contracts are implemented
 additively in `core/contracts.py` and are exposed by wallet-investigation
@@ -1019,8 +1052,17 @@ date, and address formatters are now centralized in
 `dashboard/frontend/src/components/graph/formatters.js` and used across 6+
 components. Merged into local `main` as `cb712da`.
 
-All tests pass (217 API, 144 frontend). The production build succeeds. Local
-`main` is 2 commits ahead of `origin/main`.
+At the time of this October 1 implementation note, 217 API tests and 144
+frontend tests passed and the production build succeeded. The recorded local
+`main`-ahead-of-`origin/main` status is historical, not the current branch
+status.
+
+**Acceptance-status review (October 6, 2026):** the Phase 1–2 foundation and
+chain-aware database migration are implemented, but the known Layer 1
+address-only label lookups mean the chain-identity requirement is not fully
+closed. The Phase 1–4 acceptance criteria have not yet been reviewed
+criterion-by-criterion against current code, tests, and operational evidence.
+Do not infer full phase completion solely from the listed implementations.
 
 The comparison prompt has since been tightened to require explicit
 incompatibility over the same fact, subject, metric, scope, units, and
@@ -1041,14 +1083,30 @@ The user considers AI comparison complete and wants to move on; retain these
 outcomes as limitations and do not schedule further comparison work unless
 the user reopens the feature.
 
-**Recommended next step:** review Phases 1–4 against their acceptance
-criteria, identify the highest-impact accuracy gap outside AI comparison, and
-select the next bounded implementation based on verified gaps.
+**Current remaining work and recommended order (October 6, 2026):**
 
-Phases 1–4 still need explicit acceptance-status reviews against their exit
-criteria; existing functionality alone is not proof that those phases are
-complete. Use [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md)
-as the target contract for retained investigation and tracing behavior.
+1. Review Phase 1–4 exit criteria explicitly against implementation,
+   regression tests, and operational evidence. Record each criterion as met,
+   partial, unmet, or unverified; do not treat code presence as acceptance.
+2. Close or formally scope the Layer 1 chain-identity gap in
+   `wallet_investigator.py` and `multi_hop_tracer.py`. Static label sources
+   still use address-only lookups there, unlike the chain-aware dashboard and
+   watchlist paths.
+3. Continue Phase 3 accuracy work with path-level false-positive fixtures for
+   routing noise, dust, and other meaningful-path risks, using
+   [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md) as the output
+   contract.
+4. For Phase 4, use the persisted analyst feedback to evaluate signal quality
+   before claiming score calibration is complete. Keep this distinct from the
+   already implemented feedback-collection workflow.
+5. Continue Phase 6 reporting, export, and chain-of-custody work after the
+   higher-priority accuracy gaps are bounded. Phase 7 remains future work.
+
+Phase 5's on-demand web-evidence workflow is a working initial release with
+bounded search, citations, persistence, analyst dispositions, and visible
+failure states. It currently has one provider implementation, and rate-limit
+cooldown is process-local. AI comparison is explicitly out of the current
+work queue unless the user reopens it.
 
 The canonical contract design is recorded in
 [CANONICAL_CONTRACTS.md](./CANONICAL_CONTRACTS.md). The additive builders are
