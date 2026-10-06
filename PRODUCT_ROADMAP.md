@@ -750,19 +750,32 @@ assessment can be audited. Per-edge amounts are not compared across the route:
 they may use different assets and do not prove fund continuity. This does not
 filter paths or claim fund continuity.
 
-**Adjacent amount/time candidate evidence (October 6, 2026):** route output now
-also matches exact positive amounts across each pair of adjacent edges, only
-when timestamps are ordered and the asset identity agrees. ERC-20 candidates
-must share the same contract address; symbol-only matches are not accepted.
-The result reports a total count and retains up to ten transaction-pair
-examples, while the CLI prints up to three examples. Missing transaction
-evidence is reported as unknown; a successful match is explicitly only a lead,
-not proof that the same funds moved through the route. The code is additive,
-does not filter paths or change thresholds, and is covered for amount, time,
-asset-contract, evidence-cap, and missing-data behavior. An offline run against
-the user-supplied normal-transfer CSV found 70 candidate pairs across the four
-upstream-to-downstream paths; no external API was called and the supplied files
-were not modified.
+**Adjacent amount/time candidate evidence (October 6, 2026):** route output
+matches exact positive amounts across adjacent edges only when timestamps are
+ordered and asset identity agrees. ERC-20 candidates must share the same
+contract address; symbol-only matches are not accepted. A general collector
+also scans directed two-edge paths regardless of endpoint labels, so candidate
+activity is not gated on a CEX attribution. It checks at most 1,000 paths and
+retains at most 100 matching paths; the CLI reports both scan and result
+truncation, and prints up to ten retained paths with two transaction-pair
+examples each. Missing transaction evidence remains unknown; matches are
+leads, not proof that funds continued through the route. By default both edges
+must be in the directional trace graph. The optional
+`--include-seed-opposite-direction-candidates` flag adds the seed's opposite-
+direction native, internal, and significant legitimate token transfers to a
+matching-only graph. It reuses already-fetched seed transactions, does not
+change BFS expansion or the exported graph/CSV, and marks the candidate
+evidence scope in the result. It does not combine opposite-direction evidence
+at downstream hops. Tests cover the synthetic seed inbound/outbound match and
+confirm the returned trace graph remains unchanged. The focused multi-hop suite
+passes 59 tests and the full Python suite passes all 652 tests. Python
+compilation and `git diff --check` pass. An earlier offline run against the
+user-supplied normal-transfer CSV found 70 candidate pairs across four
+upstream-to-downstream paths; the generic collector has not yet been validated
+against that dataset. The supplied files were not modified. Commit `cbd83a3`
+contains the initial exchange-path matcher; elapsed seconds, generic two-edge
+path reporting, and optional seed-direction matching are uncommitted
+follow-ups.
 
 **Current gap (October 6, 2026):** Phase 3 remains incomplete. The documented
 fixtures cover selected infrastructure halts, provider failures, transaction-

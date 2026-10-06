@@ -155,25 +155,42 @@ identity without contract verification. The graph export also has blank
 labels/classifications and zero node ETH totals, so it is not self-sufficient
 for provenance or attribution.
 
-## Latest Trace improvement — Adjacent amount/time candidates
+## Latest Trace improvement — Adjacent and unlabeled amount/time candidates
 
-Exchange-path reports now identify exact positive-amount matches across each
-pair of adjacent route edges when the asset identity is available and the
-outgoing transfer is not earlier than the incoming transfer. Native ETH uses
-the native-asset marker; ERC-20 comparisons also require the same contract
-address, which is retained in graph transaction evidence. Results include a
-candidate-match count and up to ten transaction-pair examples; CLI output
-prints the count and up to three examples. Incomplete transaction evidence
-remains `unknown`, while observed non-matches are distinct from missing data.
-These matches are leads only and never change `fund_continuity: unverified`.
+Exchange-path reports identify exact positive-amount matches across each pair
+of adjacent route edges when asset identity is available and the outgoing
+transfer is not earlier than the incoming transfer. The general trace result
+also scans directed two-edge paths regardless of endpoint labels, so unlabeled
+wallet/contract paths can surface the same candidate evidence without being
+exchange routes. This scan is capped at 1,000 paths and retains at most 100
+candidate paths; the CLI reports scan or display truncation and prints at most
+ten candidate paths with up to two examples each. Native ETH uses the
+native-asset marker; ERC-20 comparisons require the same contract address.
+Incomplete transaction evidence remains `unknown`, while observed non-matches
+are distinct from missing data. Exact amount/time matches are leads only and
+never change `fund_continuity: unverified`.
 
-**Validation:** the multi-hop tests cover exact amount/time candidates,
-different ERC-20 contracts, reversed timestamps, bounded evidence, and missing
-transaction records. An offline run against the supplied normal-transfer CSV
-found 70 candidate pairs across the four upstream-to-downstream paths checked;
-each path retains at most ten example pairs. No API calls were made and the
-source CSV was not changed. The implementation remains uncommitted on the
-feature branch.
+By default, matching uses the trace-direction graph. Pass
+`--include-seed-opposite-direction-candidates` (or set
+`include_seed_opposite_direction_candidates=True` in the API) to add the
+seed's opposite-direction native, internal, and significant legitimate token
+transfers to a matching-only graph. This does not alter BFS expansion, the
+returned trace graph, or its CSV. The candidate result identifies the scope as
+`trace_direction_plus_opposite_seed_edges`. This lets a forward run compare
+transfers into the seed with its observed outflows; it does not add opposite-
+direction activity at downstream hops.
+
+**Validation:** 59 multi-hop tests and all 652 Python tests pass, including
+the synthetic seed inbound-plus-outbound candidate and verification that
+matching-only evidence does not modify the returned trace graph. Python
+compilation and `git diff --check` pass. An
+earlier offline run against the supplied normal-transfer CSV found 70
+candidate pairs across the four upstream-to-downstream paths checked; the
+generic graph-path collector has not yet been validated against that dataset.
+No new external API calls are introduced by the option; it reuses seed
+transactions already fetched by the trace. Commit `cbd83a3` contains the
+initial exchange-path matcher; elapsed seconds, generic two-edge path
+reporting, and optional seed-direction matching are uncommitted follow-ups.
 
 ## Historical handoff — October 2, 2026
 

@@ -574,12 +574,15 @@ class MultiHopTracer:
         trace_tokens:  bool  = True,
         min_token_usd: float = 100.0,
         min_usd:       float = None,  # NEW: Feature3(USD trace)
+        include_seed_opposite_direction_candidates: bool = False,  # NEW: RouteAmountMatching
     ) -> dict:
         print(f"\n{'='*60}")
         print(f"  MULTI-HOP TRACE")
         print(f"  Seed         : {seed_address}")
         print(f"  Chain        : {self.chain.upper()} ({self.chain_cfg['native_token']})")
         print(f"  Direction    : {direction}")
+        print(f"  Seed opposite-direction candidate evidence: "
+              f"{'ON' if include_seed_opposite_direction_candidates else 'OFF'}")  # NEW: RouteAmountMatching
         print(f"  Max depth    : {max_depth}")
         print(f"  Min ETH      : {min_eth} {self.chain_cfg['native_token']}")
         print(f"  Min USD      : {'$' + format(min_usd, ',.2f') if min_usd is not None else 'off (ETH-only)'}")  # NEW: Feature3(USD trace)
@@ -596,6 +599,7 @@ class MultiHopTracer:
         all_bridge_events = []   # Stage 1: accumulate bridge events across all hops
         token_flows       = []   # ERC-20 flows found across all hops
         all_internal_txs  = []   # NEW: Feature4 — collect internal txs for clustering
+        seed_candidate_edges = []  # NEW: RouteAmountMatching
 
         while queue:
             current_addr, depth, parent = queue.popleft()
@@ -732,6 +736,28 @@ class MultiHopTracer:
                 else:  # backward
                     sig = sig[sig["direction"] == "in"]
 
+                if include_seed_opposite_direction_candidates and depth == 0:  # NEW: RouteAmountMatching
+                    opposite_direction = "in" if direction == "forward" else "out"  # NEW: RouteAmountMatching
+                    opposite_sig = filter_eth_edges(  # NEW: RouteAmountMatching
+                        df[df["isError"] == 0], min_eth, min_usd, self._safe_eth_price  # NEW: RouteAmountMatching
+                    )  # NEW: RouteAmountMatching
+                    opposite_sig = opposite_sig[opposite_sig["direction"] == opposite_direction]  # NEW: RouteAmountMatching
+                    for _, tx in opposite_sig.iterrows():  # NEW: RouteAmountMatching
+                        if tx["from"] and tx["to"]:  # NEW: RouteAmountMatching
+                            seed_candidate_edges.append({  # NEW: RouteAmountMatching
+                                "from": tx["from"],  # NEW: RouteAmountMatching
+                                "to": tx["to"],  # NEW: RouteAmountMatching
+                                "weight": tx["value_eth"],  # NEW: RouteAmountMatching
+                                "record": {  # NEW: RouteAmountMatching
+                                    "hash": tx["hash"],  # NEW: RouteAmountMatching
+                                    "weight": tx["value_eth"],  # NEW: RouteAmountMatching
+                                    "block": tx["blockNumber"],  # NEW: RouteAmountMatching
+                                    "block_time": tx.get("timeStamp", ""),  # NEW: RouteAmountMatching
+                                    "token": "ETH",  # NEW: RouteAmountMatching
+                                    "usd_value": tx.get("usd_value"),  # NEW: RouteAmountMatching
+                                },  # NEW: RouteAmountMatching
+                            })  # NEW: RouteAmountMatching
+
                 # NEW: EdgeWeightAggregation + MultiTxEdges — sum weights and
                 # store each individual transaction for per-tx CSV output
                 for _, tx in sig.iterrows():
@@ -771,6 +797,31 @@ class MultiHopTracer:
                     int_sig = int_sig[int_sig["direction"] == "out"]
                 else:  # backward
                     int_sig = int_sig[int_sig["direction"] == "in"]
+
+                if include_seed_opposite_direction_candidates and depth == 0:  # NEW: RouteAmountMatching
+                    opposite_direction = "in" if direction == "forward" else "out"  # NEW: RouteAmountMatching
+                    opposite_int_sig = filter_eth_edges(  # NEW: RouteAmountMatching
+                        internal_df, min_eth, min_usd, self._safe_eth_price  # NEW: RouteAmountMatching
+                    )  # NEW: RouteAmountMatching
+                    opposite_int_sig = opposite_int_sig[  # NEW: RouteAmountMatching
+                        opposite_int_sig["direction"] == opposite_direction  # NEW: RouteAmountMatching
+                    ]  # NEW: RouteAmountMatching
+                    for _, tx in opposite_int_sig.iterrows():  # NEW: RouteAmountMatching
+                        if tx["from"] and tx["to"]:  # NEW: RouteAmountMatching
+                            seed_candidate_edges.append({  # NEW: RouteAmountMatching
+                                "from": tx["from"],  # NEW: RouteAmountMatching
+                                "to": tx["to"],  # NEW: RouteAmountMatching
+                                "weight": tx["value_eth"],  # NEW: RouteAmountMatching
+                                "record": {  # NEW: RouteAmountMatching
+                                    "hash": tx.get("hash", ""),  # NEW: RouteAmountMatching
+                                    "weight": tx["value_eth"],  # NEW: RouteAmountMatching
+                                    "block": 0,  # NEW: RouteAmountMatching
+                                    "block_time": tx.get("timeStamp", ""),  # NEW: RouteAmountMatching
+                                    "internal": True,  # NEW: RouteAmountMatching
+                                    "token": "ETH",  # NEW: RouteAmountMatching
+                                    "usd_value": tx.get("usd_value"),  # NEW: RouteAmountMatching
+                                },  # NEW: RouteAmountMatching
+                            })  # NEW: RouteAmountMatching
 
                 # NEW: EdgeWeightAggregation + MultiTxEdges — sum weights and
                 # store each individual internal tx for per-tx CSV output
@@ -925,6 +976,30 @@ class MultiHopTracer:
                             erc20_df["tokenSymbol"].str.lower().isin(stablecoins) |
                             (erc20_df["value_norm"] >= min_token_usd)
                         ]
+
+                        if include_seed_opposite_direction_candidates and depth == 0:  # NEW: RouteAmountMatching
+                            opposite_direction = "in" if direction == "forward" else "out"  # NEW: RouteAmountMatching
+                            opposite_token_rows = sig_erc20[  # NEW: RouteAmountMatching
+                                sig_erc20["direction"] == opposite_direction  # NEW: RouteAmountMatching
+                            ]  # NEW: RouteAmountMatching
+                            for _, tx in opposite_token_rows.iterrows():  # NEW: RouteAmountMatching
+                                if tx["from"] and tx["to"]:  # NEW: RouteAmountMatching
+                                    seed_candidate_edges.append({  # NEW: RouteAmountMatching
+                                        "from": tx["from"],  # NEW: RouteAmountMatching
+                                        "to": tx["to"],  # NEW: RouteAmountMatching
+                                        "weight": tx["value_norm"],  # NEW: RouteAmountMatching
+                                        "token": tx.get("tokenSymbol", "ERC20"),  # NEW: RouteAmountMatching
+                                        "contract_address": tx.get("contractAddress"),  # NEW: RouteAmountMatching
+                                        "record": {  # NEW: RouteAmountMatching
+                                            "hash": tx.get("hash", ""),  # NEW: RouteAmountMatching
+                                            "weight": tx["value_norm"],  # NEW: RouteAmountMatching
+                                            "block": 0,  # NEW: RouteAmountMatching
+                                            "block_time": tx.get("timeStamp", ""),  # NEW: RouteAmountMatching
+                                            "token": tx.get("tokenSymbol", "ERC20"),  # NEW: RouteAmountMatching
+                                            "contract_address": tx.get("contractAddress"),  # NEW: RouteAmountMatching
+                                            "usd_value": tx.get("usd_value"),  # NEW: RouteAmountMatching
+                                        },  # NEW: RouteAmountMatching
+                                    })  # NEW: RouteAmountMatching
 
                         # NEW: Feature3(USD trace) — render legitimate token
                         # transfers as graph edges once USD filtering is
@@ -1094,6 +1169,11 @@ class MultiHopTracer:
                 nonce_str = f"nonce={entry['nonce']:,}" if entry["nonce"] else "contract"
                 print(f"    {base_url}{entry['address']}  ({nonce_str})")
 
+        candidate_graph = G.copy()  # NEW: RouteAmountMatching
+        if include_seed_opposite_direction_candidates:  # NEW: RouteAmountMatching
+            self._add_candidate_evidence_edges(candidate_graph, seed_candidate_edges)  # NEW: RouteAmountMatching
+        route_paths = self.find_paths_to_exchanges(G, seed)  # NEW: RouteAmountMatching
+        all_path_candidates = self.find_two_edge_amount_candidates(candidate_graph)  # NEW: RouteAmountMatching
         return {
             "seed":                seed,
             "chain":               self.chain,
@@ -1105,6 +1185,13 @@ class MultiHopTracer:
             "token_flows":         combined_token_df,
             "peel_chain_evidence": peel_chain_result["assessments"],  # NEW: PeelChainEvidence
             "peel_chain_cycles_excluded": peel_chain_result["cycles_excluded"],  # NEW: PeelChainEvidence
+            "exchange_paths": route_paths,  # NEW: RouteAmountMatching
+            "two_edge_amount_candidates": all_path_candidates,  # NEW: RouteAmountMatching
+            "candidate_evidence_scope": (  # NEW: RouteAmountMatching
+                "trace_direction_plus_opposite_seed_edges"  # NEW: RouteAmountMatching
+                if include_seed_opposite_direction_candidates  # NEW: RouteAmountMatching
+                else "trace_direction_only"  # NEW: RouteAmountMatching
+            ),  # NEW: RouteAmountMatching
             "unknown_high_volume": pd.DataFrame(unknown_hv).drop_duplicates(subset="address")
                                    if unknown_hv else pd.DataFrame(),
         }
@@ -1438,12 +1525,92 @@ class MultiHopTracer:
                         "out_tx_hash": out_hash,  # NEW: RouteAmountMatching
                         "in_time": timestamp.isoformat(),  # NEW: RouteAmountMatching
                         "out_time": out_time.isoformat(),  # NEW: RouteAmountMatching
+                        "elapsed_seconds": (out_time - timestamp).total_seconds(),  # NEW: RouteAmountMatching
                         "amount": str(amount),  # NEW: RouteAmountMatching
                         "asset": token,  # NEW: RouteAmountMatching
                         "contract_address": contract or None,  # NEW: RouteAmountMatching
                     })  # NEW: RouteAmountMatching
         status = "candidate_matches" if match_count else "unknown" if incomplete else "no_candidate_matches"  # NEW: RouteAmountMatching
         return {"status": status, "count": match_count, "evidence": evidence}  # NEW: RouteAmountMatching
+
+    @staticmethod
+    def _add_candidate_evidence_edges(G, edge_records):  # NEW: RouteAmountMatching
+        """Add seed-only opposite-direction records to a matching-only graph."""  # NEW: RouteAmountMatching
+        for edge in edge_records:  # NEW: RouteAmountMatching
+            source = edge["from"].lower()  # NEW: RouteAmountMatching
+            destination = edge["to"].lower()  # NEW: RouteAmountMatching
+            record = edge["record"]  # NEW: RouteAmountMatching
+            weight = edge["weight"]  # NEW: RouteAmountMatching
+            if G.has_edge(source, destination):  # NEW: RouteAmountMatching
+                G[source][destination]["weight"] += weight  # NEW: RouteAmountMatching
+                G[source][destination]["tx_count"] += 1  # NEW: RouteAmountMatching
+                G[source][destination].setdefault("transactions", []).append(record)  # NEW: RouteAmountMatching
+            else:  # NEW: RouteAmountMatching
+                G.add_edge(  # NEW: RouteAmountMatching
+                    source, destination,  # NEW: RouteAmountMatching
+                    weight=weight,  # NEW: RouteAmountMatching
+                    tx_hash=record.get("hash", ""),  # NEW: RouteAmountMatching
+                    block=record.get("block", 0),  # NEW: RouteAmountMatching
+                    tx_count=1,  # NEW: RouteAmountMatching
+                    transactions=[record],  # NEW: RouteAmountMatching
+                    token=edge.get("token", record.get("token", "ETH")),  # NEW: RouteAmountMatching
+                    contract_address=edge.get("contract_address"),  # NEW: RouteAmountMatching
+                )  # NEW: RouteAmountMatching
+
+    @classmethod
+    def find_two_edge_amount_candidates(cls, G, max_paths=1000, max_candidates=100):  # NEW: RouteAmountMatching
+        """Find matched amount/time evidence on directed two-edge paths, regardless of labels."""  # NEW: RouteAmountMatching
+        candidates = []  # NEW: RouteAmountMatching
+        paths_scanned = 0  # NEW: RouteAmountMatching
+        candidate_paths_found = 0  # NEW: RouteAmountMatching
+        truncated = False  # NEW: RouteAmountMatching
+        candidates_truncated = False  # NEW: RouteAmountMatching
+        for middle in sorted(G.nodes(), key=str):  # NEW: RouteAmountMatching
+            predecessors = sorted(G.predecessors(middle), key=str)  # NEW: RouteAmountMatching
+            successors = sorted(G.successors(middle), key=str)  # NEW: RouteAmountMatching
+            for source in predecessors:  # NEW: RouteAmountMatching
+                for destination in successors:  # NEW: RouteAmountMatching
+                    if source == destination:  # NEW: RouteAmountMatching
+                        continue  # NEW: RouteAmountMatching
+                    if paths_scanned >= max_paths:  # NEW: RouteAmountMatching
+                        truncated = True  # NEW: RouteAmountMatching
+                        break  # NEW: RouteAmountMatching
+                    paths_scanned += 1  # NEW: RouteAmountMatching
+                    path = [source, middle, destination]  # NEW: RouteAmountMatching
+                    matches = cls._route_amount_matches(G, path)  # NEW: RouteAmountMatching
+                    if matches["count"] == 0:  # NEW: RouteAmountMatching
+                        continue  # NEW: RouteAmountMatching
+                    candidate_paths_found += 1  # NEW: RouteAmountMatching
+                    if len(candidates) < max_candidates:  # NEW: RouteAmountMatching
+                        candidates.append({  # NEW: RouteAmountMatching
+                            "path": path,  # NEW: RouteAmountMatching
+                            "source": source,  # NEW: RouteAmountMatching
+                            "via": middle,  # NEW: RouteAmountMatching
+                            "destination": destination,  # NEW: RouteAmountMatching
+                            "source_label": G.nodes[source].get("label") or None,  # NEW: RouteAmountMatching
+                            "via_label": G.nodes[middle].get("label") or None,  # NEW: RouteAmountMatching
+                            "destination_label": G.nodes[destination].get("label") or None,  # NEW: RouteAmountMatching
+                            "amount_match_status": matches["status"],  # NEW: RouteAmountMatching
+                            "amount_match_count": matches["count"],  # NEW: RouteAmountMatching
+                            "amount_match_evidence": matches["evidence"],  # NEW: RouteAmountMatching
+                            "fund_continuity": "unverified",  # NEW: RouteAmountMatching
+                            "interpretation": "Exact asset/amount matches with ordered timestamps are candidate evidence only; they do not prove fund continuity.",  # NEW: RouteAmountMatching
+                        })  # NEW: RouteAmountMatching
+                    else:  # NEW: RouteAmountMatching
+                        candidates_truncated = True  # NEW: RouteAmountMatching
+                if truncated:  # NEW: RouteAmountMatching
+                    break  # NEW: RouteAmountMatching
+            if truncated:  # NEW: RouteAmountMatching
+                break  # NEW: RouteAmountMatching
+        return {  # NEW: RouteAmountMatching
+            "candidates": candidates,  # NEW: RouteAmountMatching
+            "candidate_paths_found": candidate_paths_found,  # NEW: RouteAmountMatching
+            "paths_scanned": paths_scanned,  # NEW: RouteAmountMatching
+            "truncated": truncated,  # NEW: RouteAmountMatching
+            "candidates_truncated": candidates_truncated,  # NEW: RouteAmountMatching
+            "max_paths": max_paths,  # NEW: RouteAmountMatching
+            "max_candidates": max_candidates,  # NEW: RouteAmountMatching
+        }  # NEW: RouteAmountMatching
 
     def find_paths_to_exchanges(self, G, seed, cutoff=6):
         exchange_nodes = [n for n in G.nodes() if G.nodes[n].get("is_cex")]
@@ -1809,7 +1976,7 @@ class MultiHopTracer:
             self.bridge_detector.print_report(bridge_df, token=token)
 
         # ── Paths to exchanges ────────────────────────────────────
-        paths = self.find_paths_to_exchanges(G, seed)
+        paths = result.get("exchange_paths") or self.find_paths_to_exchanges(G, seed)
         if paths:
             print(f"\n{'─'*60}")
             print(f"  PATHS TO EXCHANGES")
@@ -1828,6 +1995,7 @@ class MultiHopTracer:
                     print(  # NEW: RouteAmountMatching
                         f"      {match['from'][:10]} → {match['via'][:10]} → {match['to'][:10]}: "  # NEW: RouteAmountMatching
                         f"{match['amount']} {match['asset']} · "  # NEW: RouteAmountMatching
+                        f"+{match['elapsed_seconds']:.1f}s · "  # NEW: RouteAmountMatching
                         f"{match['in_time']} → {match['out_time']} · "  # NEW: RouteAmountMatching
                         f"{match['in_tx_hash'] or 'unavailable'} → {match['out_tx_hash'] or 'unavailable'}"  # NEW: RouteAmountMatching
                     )  # NEW: RouteAmountMatching
@@ -1839,6 +2007,47 @@ class MultiHopTracer:
                         f"{item['amount'] if item['amount'] is not None else 'amount unavailable'} "
                         f"{item['asset']} (tx {item['tx_hash'] or 'unavailable'})"
                     )
+
+        pass_through = result.get("two_edge_amount_candidates", {})  # NEW: RouteAmountMatching
+        candidate_paths = pass_through.get("candidates", [])  # NEW: RouteAmountMatching
+        if pass_through.get("paths_scanned", 0):  # NEW: RouteAmountMatching
+            print(f"\n{'─'*60}")  # NEW: RouteAmountMatching
+            print("  TWO-EDGE PASS-THROUGH CANDIDATES")  # NEW: RouteAmountMatching
+            print(f"{'─'*60}")  # NEW: RouteAmountMatching
+            print(f"  Evidence scope: {result.get('candidate_evidence_scope', 'trace_direction_only')}")  # NEW: RouteAmountMatching
+            print(
+                f"  {pass_through.get('candidate_paths_found', len(candidate_paths))} "  # NEW: RouteAmountMatching
+                f"candidate path(s) from "  # NEW: RouteAmountMatching
+                f"{pass_through['paths_scanned']} two-edge path(s) checked"  # NEW: RouteAmountMatching
+            )  # NEW: RouteAmountMatching
+            if pass_through.get("truncated"):  # NEW: RouteAmountMatching
+                print(
+                    f"  Candidate scan capped at {pass_through['max_paths']} paths; "
+                    "results may be incomplete."  # NEW: RouteAmountMatching
+                )  # NEW: RouteAmountMatching
+            if pass_through.get("candidates_truncated"):  # NEW: RouteAmountMatching
+                print(
+                    f"  Candidate display capped at {pass_through['max_candidates']} "
+                    "paths; not all findings are listed."  # NEW: RouteAmountMatching
+                )  # NEW: RouteAmountMatching
+            if not candidate_paths:  # NEW: RouteAmountMatching
+                print("  No exact asset/amount matches with ordered timestamps were found in the scanned paths.")  # NEW: RouteAmountMatching
+            for candidate in candidate_paths[:10]:  # NEW: RouteAmountMatching
+                print(
+                    f"\n  {candidate['source'][:10]} → {candidate['via'][:10]} "
+                    f"→ {candidate['destination'][:10]}: "  # NEW: RouteAmountMatching
+                    f"{candidate['amount_match_count']} exact amount/time match(es)"  # NEW: RouteAmountMatching
+                )  # NEW: RouteAmountMatching
+                for match in candidate["amount_match_evidence"][:2]:  # NEW: RouteAmountMatching
+                    print(
+                        f"    {match['amount']} {match['asset']} · "
+                        f"+{match['elapsed_seconds']:.1f}s · "  # NEW: RouteAmountMatching
+                        f"{match['in_tx_hash']} → {match['out_tx_hash']}"  # NEW: RouteAmountMatching
+                    )  # NEW: RouteAmountMatching
+            print(
+                "  Candidate evidence only; it does not establish that the "
+                "same funds moved through the intermediate address."  # NEW: RouteAmountMatching
+            )  # NEW: RouteAmountMatching
 
         print(f"\n{'═'*60}\n")
 
@@ -2172,16 +2381,23 @@ class MempoolWatcher:  # NEW: MempoolWatcher
         print("[MempoolWatcher] Stopped.")  # NEW: MempoolWatcher
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python multi_hop_tracer.py <address> [forward|backward] [depth] [min_eth] [chain] [min_usd]")
+    include_seed_opposite_direction_candidates = (  # NEW: RouteAmountMatching
+        "--include-seed-opposite-direction-candidates" in sys.argv[1:]  # NEW: RouteAmountMatching
+    )  # NEW: RouteAmountMatching
+    cli_args = [  # NEW: RouteAmountMatching
+        arg for arg in sys.argv[1:]  # NEW: RouteAmountMatching
+        if arg != "--include-seed-opposite-direction-candidates"  # NEW: RouteAmountMatching
+    ]  # NEW: RouteAmountMatching
+    if len(cli_args) < 1:
+        print("Usage: python multi_hop_tracer.py <address> [forward|backward] [depth] [min_eth] [chain] [min_usd] [--include-seed-opposite-direction-candidates]")
         sys.exit(1)
 
-    target      = sys.argv[1]
-    direction   = sys.argv[2] if len(sys.argv) > 2 else "forward"
-    max_depth   = int(sys.argv[3])   if len(sys.argv) > 3 else 3
-    min_eth     = float(sys.argv[4]) if len(sys.argv) > 4 else 0.001
-    chain       = sys.argv[5]        if len(sys.argv) > 5 else "ethereum"
-    min_usd_arg = sys.argv[6]        if len(sys.argv) > 6 else ""  # NEW: Feature3(USD trace)
+    target      = cli_args[0]
+    direction   = cli_args[1] if len(cli_args) > 1 else "forward"
+    max_depth   = int(cli_args[2])   if len(cli_args) > 2 else 3
+    min_eth     = float(cli_args[3]) if len(cli_args) > 3 else 0.001
+    chain       = cli_args[4]        if len(cli_args) > 4 else "ethereum"
+    min_usd_arg = cli_args[5]        if len(cli_args) > 5 else ""  # NEW: Feature3(USD trace)
     min_usd     = float(min_usd_arg) if min_usd_arg not in ("", "None") else None  # NEW: Feature3(USD trace)
 
     tracer = MultiHopTracer(chain=chain)
@@ -2192,6 +2408,7 @@ if __name__ == "__main__":
         min_eth=min_eth,
         max_nodes=100,
         min_usd=min_usd,  # NEW: Feature3(USD trace)
+        include_seed_opposite_direction_candidates=include_seed_opposite_direction_candidates,  # NEW: RouteAmountMatching
     )
     tracer.print_trace(result)
 

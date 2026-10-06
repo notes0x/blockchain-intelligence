@@ -579,6 +579,7 @@ class TestExchangePathEvidence:
             "out_tx_hash": "0xout-0",
             "in_time": "2026-09-09T04:00:00+00:00",
             "out_time": "2026-09-09T04:00:24+00:00",
+            "elapsed_seconds": 24.0,
             "amount": "44.1",
             "asset": "ETH",
             "contract_address": None,
@@ -651,6 +652,155 @@ class TestExchangePathEvidence:
 
         assert result["status"] == "candidate_matches"
         assert result["evidence"][0]["in_time"] == "2026-09-01T01:20:00+00:00"
+        assert result["evidence"][0]["elapsed_seconds"] == 1.0
+
+    def test_two_edge_candidates_include_unlabeled_paths(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge(
+            "source",
+            "wallet",
+            transactions=[{
+                "hash": "0xin",
+                "block_time": "2026-01-01T00:00:00Z",
+                "weight": 5.0,
+                "token": "ETH",
+            }],
+        )
+        graph.add_edge(
+            "wallet",
+            "destination",
+            transactions=[{
+                "hash": "0xout",
+                "block_time": "2026-01-01T00:01:00Z",
+                "weight": 5.0,
+                "token": "ETH",
+            }],
+        )
+
+        result = MultiHopTracer.find_two_edge_amount_candidates(graph)
+
+        assert result["paths_scanned"] == 1
+        assert result["candidate_paths_found"] == 1
+        assert result["truncated"] is False
+        assert result["candidates_truncated"] is False
+        assert result["candidates"][0]["path"] == ["source", "wallet", "destination"]
+        assert result["candidates"][0]["source_label"] is None
+        assert result["candidates"][0]["destination_label"] is None
+        assert result["candidates"][0]["fund_continuity"] == "unverified"
+
+    def test_seed_opposite_direction_evidence_enables_matching_without_changing_trace_graph(self):
+        import networkx as nx
+
+        trace_graph = nx.DiGraph()
+        trace_graph.add_edge(
+            "seed",
+            "destination",
+            weight=5.0,
+            tx_count=1,
+            transactions=[{
+                "hash": "0xout",
+                "block_time": "2026-01-01T00:01:00Z",
+                "weight": 5.0,
+                "token": "ETH",
+            }],
+        )
+        matching_graph = trace_graph.copy()
+        MultiHopTracer._add_candidate_evidence_edges(
+            matching_graph,
+            [{
+                "from": "source",
+                "to": "seed",
+                "weight": 5.0,
+                "record": {
+                    "hash": "0xin",
+                    "block_time": "2026-01-01T00:00:00Z",
+                    "weight": 5.0,
+                    "token": "ETH",
+                },
+            }],
+        )
+
+        result = MultiHopTracer.find_two_edge_amount_candidates(matching_graph)
+
+        assert result["candidate_paths_found"] == 1
+        assert result["candidates"][0]["path"] == ["source", "seed", "destination"]
+        assert result["candidates"][0]["amount_match_evidence"][0]["in_tx_hash"] == "0xin"
+        assert result["candidates"][0]["amount_match_evidence"][0]["out_tx_hash"] == "0xout"
+        assert not trace_graph.has_edge("source", "seed")
+
+    def test_two_edge_candidate_scan_and_result_caps_are_reported(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge(
+            "source",
+            "wallet",
+            transactions=[{
+                "hash": "0xin",
+                "block_time": "2026-01-01T00:00:00Z",
+                "weight": 5.0,
+                "token": "ETH",
+            }],
+        )
+        for destination in ("a", "b"):
+            graph.add_edge(
+                "wallet",
+                destination,
+                transactions=[{
+                    "hash": f"0xout-{destination}",
+                    "block_time": "2026-01-01T00:01:00Z",
+                    "weight": 5.0,
+                    "token": "ETH",
+                }],
+            )
+
+        scan_limited = MultiHopTracer.find_two_edge_amount_candidates(
+            graph, max_paths=1
+        )
+        assert scan_limited["paths_scanned"] == 1
+        assert scan_limited["candidate_paths_found"] == 1
+        assert scan_limited["truncated"] is True
+
+        results_limited = MultiHopTracer.find_two_edge_amount_candidates(
+            graph, max_candidates=1
+        )
+        assert results_limited["paths_scanned"] == 2
+        assert results_limited["candidate_paths_found"] == 2
+        assert len(results_limited["candidates"]) == 1
+        assert results_limited["candidates_truncated"] is True
+
+    def test_two_edge_candidate_collector_omits_unmatched_paths(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge(
+            "source",
+            "wallet",
+            transactions=[{
+                "hash": "0xin",
+                "block_time": "2026-01-01T00:00:00Z",
+                "weight": 5.0,
+                "token": "ETH",
+            }],
+        )
+        graph.add_edge(
+            "wallet",
+            "destination",
+            transactions=[{
+                "hash": "0xout",
+                "block_time": "2025-12-31T23:59:00Z",
+                "weight": 5.0,
+                "token": "ETH",
+            }],
+        )
+
+        result = MultiHopTracer.find_two_edge_amount_candidates(graph)
+
+        assert result["paths_scanned"] == 1
+        assert result["candidate_paths_found"] == 0
+        assert result["candidates"] == []
 
     def test_amount_match_evidence_is_bounded_but_total_count_is_preserved(self):
         import networkx as nx
