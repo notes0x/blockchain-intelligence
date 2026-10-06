@@ -37,6 +37,7 @@ import pandas as pd
 import networkx as nx
 from collections import deque
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from dotenv import load_dotenv
 from web3 import Web3
 
@@ -943,6 +944,7 @@ class MultiHopTracer:
                                         "block":      0,  # NEW: Feature3(USD trace)
                                         "block_time": tx.get("timeStamp", ""),  # NEW: Feature3(USD trace)
                                         "token":      tx.get("tokenSymbol", "ERC20"),  # NEW: Feature3(USD trace)
+                                        "contract_address": tx.get("contractAddress"),  # NEW: RouteAmountMatching
                                         "usd_value":  tx.get("usd_value"),  # NEW: Feature3(USD trace)
                                     }  # NEW: Feature3(USD trace)
                                     if G.has_edge(tx["from"], tx["to"]):  # NEW: Feature3(USD trace)
@@ -1345,6 +1347,104 @@ class MultiHopTracer:
             ],  # NEW: RouteChronology
         }  # NEW: RouteChronology
 
+    @staticmethod
+    def _route_amount_matches(G, path):  # NEW: RouteAmountMatching
+        """Find exact amount/asset matches across adjacent observed route edges."""  # NEW: RouteAmountMatching
+        evidence = []  # NEW: RouteAmountMatching
+        match_count = 0  # NEW: RouteAmountMatching
+        incomplete = False  # NEW: RouteAmountMatching
+        if len(path) < 3:  # NEW: RouteAmountMatching
+            return {"status": "unknown", "count": 0, "evidence": []}  # NEW: RouteAmountMatching
+        for index in range(len(path) - 2):  # NEW: RouteAmountMatching
+            incoming_edge = G.edges.get((path[index], path[index + 1]), {})  # NEW: RouteAmountMatching
+            outgoing_edge = G.edges.get((path[index + 1], path[index + 2]), {})  # NEW: RouteAmountMatching
+            incoming_transactions = incoming_edge.get("transactions") or []  # NEW: RouteAmountMatching
+            outgoing_transactions = outgoing_edge.get("transactions") or []  # NEW: RouteAmountMatching
+            if not incoming_transactions or not outgoing_transactions:  # NEW: RouteAmountMatching
+                incomplete = True  # NEW: RouteAmountMatching
+                continue  # NEW: RouteAmountMatching
+            outgoing_by_key = {}  # NEW: RouteAmountMatching
+            for transaction in outgoing_transactions:  # NEW: RouteAmountMatching
+                if not isinstance(transaction, dict):  # NEW: RouteAmountMatching
+                    incomplete = True  # NEW: RouteAmountMatching
+                    continue  # NEW: RouteAmountMatching
+                tx_hash = transaction.get("hash") or transaction.get("tx_hash")  # NEW: RouteAmountMatching
+                token = str(transaction.get("token") or "ETH").strip().upper()  # NEW: RouteAmountMatching
+                contract = str(transaction.get("contract_address") or transaction.get("contractAddress") or "").strip().lower()  # NEW: RouteAmountMatching
+                try:  # NEW: RouteAmountMatching
+                    amount = Decimal(str(transaction.get("weight")))  # NEW: RouteAmountMatching
+                    time_value = transaction.get("block_time")  # NEW: RouteAmountMatching
+                    timestamp = pd.to_datetime(time_value, unit="s", utc=True, errors="coerce") if isinstance(time_value, (int, float)) else pd.to_datetime(time_value, utc=True, errors="coerce")  # NEW: RouteAmountMatching
+                except (InvalidOperation, TypeError, ValueError):  # NEW: RouteAmountMatching
+                    incomplete = True  # NEW: RouteAmountMatching
+                    continue  # NEW: RouteAmountMatching
+                if not tx_hash or pd.isna(timestamp) or not amount.is_finite():  # NEW: RouteAmountMatching
+                    incomplete = True  # NEW: RouteAmountMatching
+                    continue  # NEW: RouteAmountMatching
+                if amount <= 0:  # NEW: RouteAmountMatching
+                    continue  # NEW: RouteAmountMatching
+                if token != "ETH" and not contract:  # NEW: RouteAmountMatching
+                    incomplete = True  # NEW: RouteAmountMatching
+                    continue  # NEW: RouteAmountMatching
+                asset_key = ("native", "") if token == "ETH" and not contract else ("contract", contract)  # NEW: RouteAmountMatching
+                key = (asset_key, amount)  # NEW: RouteAmountMatching
+                outgoing_by_key.setdefault(key, []).append((timestamp, tx_hash, amount))  # NEW: RouteAmountMatching
+            for candidates in outgoing_by_key.values():  # NEW: RouteAmountMatching
+                candidates.sort(key=lambda item: item[0])  # NEW: RouteAmountMatching
+            next_candidate = {}  # NEW: RouteAmountMatching
+            incoming_valid = []  # NEW: RouteAmountMatching
+            for transaction in incoming_transactions:  # NEW: RouteAmountMatching
+                if not isinstance(transaction, dict):  # NEW: RouteAmountMatching
+                    incomplete = True  # NEW: RouteAmountMatching
+                    continue  # NEW: RouteAmountMatching
+                tx_hash = transaction.get("hash") or transaction.get("tx_hash")  # NEW: RouteAmountMatching
+                token = str(transaction.get("token") or "ETH").strip().upper()  # NEW: RouteAmountMatching
+                contract = str(transaction.get("contract_address") or transaction.get("contractAddress") or "").strip().lower()  # NEW: RouteAmountMatching
+                try:  # NEW: RouteAmountMatching
+                    amount = Decimal(str(transaction.get("weight")))  # NEW: RouteAmountMatching
+                    time_value = transaction.get("block_time")  # NEW: RouteAmountMatching
+                    timestamp = pd.to_datetime(time_value, unit="s", utc=True, errors="coerce") if isinstance(time_value, (int, float)) else pd.to_datetime(time_value, utc=True, errors="coerce")  # NEW: RouteAmountMatching
+                except (InvalidOperation, TypeError, ValueError):  # NEW: RouteAmountMatching
+                    incomplete = True  # NEW: RouteAmountMatching
+                    continue  # NEW: RouteAmountMatching
+                if not tx_hash or pd.isna(timestamp) or not amount.is_finite():  # NEW: RouteAmountMatching
+                    incomplete = True  # NEW: RouteAmountMatching
+                    continue  # NEW: RouteAmountMatching
+                if amount <= 0:  # NEW: RouteAmountMatching
+                    continue  # NEW: RouteAmountMatching
+                if token != "ETH" and not contract:  # NEW: RouteAmountMatching
+                    incomplete = True  # NEW: RouteAmountMatching
+                    continue  # NEW: RouteAmountMatching
+                asset_key = ("native", "") if token == "ETH" and not contract else ("contract", contract)  # NEW: RouteAmountMatching
+                incoming_valid.append((timestamp, tx_hash, token, contract, amount, asset_key))  # NEW: RouteAmountMatching
+            for timestamp, tx_hash, token, contract, amount, asset_key in sorted(incoming_valid, key=lambda item: item[0]):  # NEW: RouteAmountMatching
+                key = (asset_key, amount)  # NEW: RouteAmountMatching
+                candidates = outgoing_by_key.get(key, [])  # NEW: RouteAmountMatching
+                candidate_index = next_candidate.get(key, 0)  # NEW: RouteAmountMatching
+                while candidate_index < len(candidates) and candidates[candidate_index][0] < timestamp:  # NEW: RouteAmountMatching
+                    candidate_index += 1  # NEW: RouteAmountMatching
+                if candidate_index >= len(candidates):  # NEW: RouteAmountMatching
+                    next_candidate[key] = candidate_index  # NEW: RouteAmountMatching
+                    continue  # NEW: RouteAmountMatching
+                out_time, out_hash, _ = candidates[candidate_index]  # NEW: RouteAmountMatching
+                next_candidate[key] = candidate_index + 1  # NEW: RouteAmountMatching
+                match_count += 1  # NEW: RouteAmountMatching
+                if len(evidence) < 10:  # NEW: RouteAmountMatching
+                    evidence.append({  # NEW: RouteAmountMatching
+                        "from": path[index],  # NEW: RouteAmountMatching
+                        "via": path[index + 1],  # NEW: RouteAmountMatching
+                        "to": path[index + 2],  # NEW: RouteAmountMatching
+                        "in_tx_hash": tx_hash,  # NEW: RouteAmountMatching
+                        "out_tx_hash": out_hash,  # NEW: RouteAmountMatching
+                        "in_time": timestamp.isoformat(),  # NEW: RouteAmountMatching
+                        "out_time": out_time.isoformat(),  # NEW: RouteAmountMatching
+                        "amount": str(amount),  # NEW: RouteAmountMatching
+                        "asset": token,  # NEW: RouteAmountMatching
+                        "contract_address": contract or None,  # NEW: RouteAmountMatching
+                    })  # NEW: RouteAmountMatching
+        status = "candidate_matches" if match_count else "unknown" if incomplete else "no_candidate_matches"  # NEW: RouteAmountMatching
+        return {"status": status, "count": match_count, "evidence": evidence}  # NEW: RouteAmountMatching
+
     def find_paths_to_exchanges(self, G, seed, cutoff=6):
         exchange_nodes = [n for n in G.nodes() if G.nodes[n].get("is_cex")]
         all_paths      = []
@@ -1357,6 +1457,7 @@ class MultiHopTracer:
                         for i in range(len(path) - 1)
                     )
                     chronology = self._route_chronology(G, path)  # NEW: RouteChronology
+                    amount_matches = self._route_amount_matches(G, path)  # NEW: RouteAmountMatching
                     all_paths.append({
                         "destination":       exchange,
                         "destination_label": G.nodes[exchange].get("label", exchange),
@@ -1371,6 +1472,10 @@ class MultiHopTracer:
                         "chronology_start":  chronology["start"],  # NEW: RouteChronology
                         "chronology_end":    chronology["end"],  # NEW: RouteChronology
                         "chronology_evidence": chronology["evidence"],  # NEW: RouteChronology
+                        "amount_match_status": amount_matches["status"],  # NEW: RouteAmountMatching
+                        "amount_match_count": amount_matches["count"],  # NEW: RouteAmountMatching
+                        "amount_match_evidence": amount_matches["evidence"],  # NEW: RouteAmountMatching
+                        "amount_match_interpretation": "Exact asset/amount matches across adjacent edges are candidate evidence only; they do not prove fund continuity.",  # NEW: RouteAmountMatching
                     })
             except (nx.NetworkXNoPath, nx.NodeNotFound):
                 continue
@@ -1717,6 +1822,15 @@ class MultiHopTracer:
             print("    Amount is gross transfer volume across route edges, not funds proven to reach the exchange.")
             # NEW: RouteChronology — chronology is supporting evidence, not proof of fund continuity.
             print(f"    Chronology: {p['chronology_status']} (timestamps cannot prove fund continuity).")
+            if p["amount_match_count"]:  # NEW: RouteAmountMatching
+                print(f"    Exact asset/amount candidates across adjacent edges: {p['amount_match_count']} (not proof of fund continuity).")  # NEW: RouteAmountMatching
+                for match in p["amount_match_evidence"][:3]:  # NEW: RouteAmountMatching
+                    print(  # NEW: RouteAmountMatching
+                        f"      {match['from'][:10]} → {match['via'][:10]} → {match['to'][:10]}: "  # NEW: RouteAmountMatching
+                        f"{match['amount']} {match['asset']} · "  # NEW: RouteAmountMatching
+                        f"{match['in_time']} → {match['out_time']} · "  # NEW: RouteAmountMatching
+                        f"{match['in_tx_hash'] or 'unavailable'} → {match['out_tx_hash'] or 'unavailable'}"  # NEW: RouteAmountMatching
+                    )  # NEW: RouteAmountMatching
             if p["chronology_evidence"]:
                 for item in p["chronology_evidence"]:
                     print(

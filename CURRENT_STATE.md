@@ -39,9 +39,9 @@ preserved. The base `LabelEnricher` remains available with its legacy,
 Ethereum-default behavior for compatibility.
 
 **Validation actually run:**
-- All 645 Python tests pass, including new tests for chain selection,
+- All 648 Python tests pass, including new tests for chain selection,
   cross-chain no-leak behavior, cluster taint, and NodeClassifier halting.
-- The multi-hop suite passes all 52 tests. Phase 3 fixtures cover cumulative
+- The multi-hop suite passes all 55 tests. Phase 3 fixtures cover cumulative
   sub-threshold ETH transfers, the inclusive ETH threshold boundary, a
   temporally plausible router path with unverified fund continuity, and a
   router path with contradictory timestamps that is not marked
@@ -52,8 +52,8 @@ Ethereum-default behavior for compatibility.
   passes.
 - One existing `websockets.legacy` deprecation warning remains.
 
-The Layer 1 code is uncommitted on `agents/i-want-you-to-take-a-look-at`; it
-has not been merged into `main` or pushed.
+The Layer 1 code is included in feature-branch commit `c408deb`; it has not
+been merged into `main` or pushed.
 
 ## Latest dashboard implementation — Signal score explanation (October 6, 2026)
 
@@ -76,8 +76,8 @@ confidence estimate. No scoring weights or signal records were changed.
   dataset, so the missing-rationale state was not visually exercised; it
   remains explicitly handled by the UI.
 
-The JSX change is uncommitted in the feature worktree; it is not in `main` and
-has not been pushed.
+The score-explanation JSX is included in feature-branch commit `c408deb`; it
+is not in `main` and has not been pushed.
 
 ## Signals wallet lifecycle window (October 6, 2026)
 
@@ -97,9 +97,9 @@ before the signal. It remains a detected-signal summary, not a complete
 on-chain transaction history.
 
 **Validation actually run:**
-- Full Python suite: 645 passed, with one existing
+- Full Python suite: 648 passed, with one existing
   `websockets.legacy` deprecation warning.
-- `tests/test_api_endpoints.py`: 226 passed, including the anchored time
+- `tests/test_api_endpoints.py`: 229 passed, including the anchored time
   range, wallet-specific aggregation, chain filtering, invalid timestamp,
   and empty-result cases.
 - A read-only check against the configured database confirmed the eight
@@ -112,13 +112,14 @@ on-chain transaction history.
   feature-worktree dashboard. Restart Flask so it loads the API change, then
   refresh the Signals page.
 
-These lifecycle changes are uncommitted in the feature worktree and are not in
-`main` or pushed.
+These lifecycle changes are included in feature-branch commit `c408deb`; they
+are not in `main` or pushed.
 
 **Current remaining priorities:**
 1. Continue Phase 3 trace-accuracy work with additional false-positive
-   scenarios and analyst-reviewed fixtures; do not change thresholds based on
-   synthetic tests alone.
+   scenarios and analyst-reviewed fixtures. The new route amount/time matching
+   is candidate evidence only; do not infer fund continuity or change
+   thresholds based on synthetic tests alone.
 2. Collect more independent Phase 4 analyst reviews before estimating signal
    quality or changing score thresholds. The configured database currently
    has two review events for one distinct signal, which is too little evidence
@@ -153,6 +154,26 @@ contracts and often use ETH-like token symbols, which are not trusted as asset
 identity without contract verification. The graph export also has blank
 labels/classifications and zero node ETH totals, so it is not self-sufficient
 for provenance or attribution.
+
+## Latest Trace improvement — Adjacent amount/time candidates
+
+Exchange-path reports now identify exact positive-amount matches across each
+pair of adjacent route edges when the asset identity is available and the
+outgoing transfer is not earlier than the incoming transfer. Native ETH uses
+the native-asset marker; ERC-20 comparisons also require the same contract
+address, which is retained in graph transaction evidence. Results include a
+candidate-match count and up to ten transaction-pair examples; CLI output
+prints the count and up to three examples. Incomplete transaction evidence
+remains `unknown`, while observed non-matches are distinct from missing data.
+These matches are leads only and never change `fund_continuity: unverified`.
+
+**Validation:** the multi-hop tests cover exact amount/time candidates,
+different ERC-20 contracts, reversed timestamps, bounded evidence, and missing
+transaction records. An offline run against the supplied normal-transfer CSV
+found 70 candidate pairs across the four upstream-to-downstream paths checked;
+each path retains at most ten example pairs. No API calls were made and the
+source CSV was not changed. The implementation remains uncommitted on the
+feature branch.
 
 ## Historical handoff — October 2, 2026
 

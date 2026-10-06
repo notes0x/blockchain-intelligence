@@ -678,16 +678,19 @@ multi-hop graph fallback labels and to mixer/cluster risk checks. The
 remains available for compatibility and defaults to its previous Ethereum
 behavior.
 
-The full Python suite passes (645 tests), including regression tests for
+The full Python suite passes (648 tests), including regression tests for
 Ethereum-label non-leakage, matching-chain supplement lookup, cluster taint,
-and NodeClassifier halt behavior. The 52 multi-hop tests additionally cover
+and NodeClassifier halt behavior. The 55 multi-hop tests additionally cover
 cumulative sub-threshold ETH transfers, the inclusive threshold boundary, a
 temporally plausible router path with unverified fund continuity, and a
 router path with contradictory timestamps, plus an anonymized analyst-reviewed
-repeated exact-amount flow fixture. Both modified Layer 1 modules compile and
-`git diff --check` passes. These changes are uncommitted on the feature
-worktree and have not been merged into `main` or pushed; multi-chain identity
-should not be considered released until that merge is verified.
+repeated exact-amount flow fixture. The exact amount/time evidence addition
+reports candidate matches only and retains the unverified fund-continuity
+caveat. Both modified Layer 1 modules compile and `git diff --check` passes.
+The chain-aware label change is in feature-branch commit `c408deb`; the
+additional route amount/time evidence is uncommitted. Neither has been merged
+into `main` or pushed; multi-chain identity should not be considered released
+until that merge is verified.
 
 ### Phase 3 — Trace and path-quality hardening
 
@@ -746,6 +749,20 @@ hashes, timestamps, observed amounts, and asset denominations per edge so the
 assessment can be audited. Per-edge amounts are not compared across the route:
 they may use different assets and do not prove fund continuity. This does not
 filter paths or claim fund continuity.
+
+**Adjacent amount/time candidate evidence (October 6, 2026):** route output now
+also matches exact positive amounts across each pair of adjacent edges, only
+when timestamps are ordered and the asset identity agrees. ERC-20 candidates
+must share the same contract address; symbol-only matches are not accepted.
+The result reports a total count and retains up to ten transaction-pair
+examples, while the CLI prints up to three examples. Missing transaction
+evidence is reported as unknown; a successful match is explicitly only a lead,
+not proof that the same funds moved through the route. The code is additive,
+does not filter paths or change thresholds, and is covered for amount, time,
+asset-contract, evidence-cap, and missing-data behavior. An offline run against
+the user-supplied normal-transfer CSV found 70 candidate pairs across the four
+upstream-to-downstream paths; no external API was called and the supplied files
+were not modified.
 
 **Current gap (October 6, 2026):** Phase 3 remains incomplete. The documented
 fixtures cover selected infrastructure halts, provider failures, transaction-
@@ -824,8 +841,8 @@ date. The API and UI now anchor the window to the selected signal’s
 `block_time` (or `created_at` fallback), showing detected exchange activity
 in the preceding 30 days. Cache keys are signal-specific as well as
 wallet/chain-specific. A live read-only check found 1–12 matching events for
-each of the eight inspected signals. The full Python suite (645 tests), API
-tests (226), frontend tests (144), and production build pass; the updated
+each of the eight inspected signals. The full Python suite (648 tests), API
+tests (229), frontend tests (144), and production build pass; the updated
 display still needs user visual confirmation. This remains signal-derived
 data, not a complete on-chain history.
 
@@ -881,7 +898,7 @@ ETH-like symbols; symbols alone cannot establish token identity. Both graph
 exports have blank node labels/classifications and zero node ETH totals,
 limiting their standalone provenance value.
 
-All 52 multi-hop tests and the full 645-test Python suite pass. Further work
+All 55 multi-hop tests and the full 648-test Python suite pass. Further work
 should use additional analyst-reviewed traces before changing thresholds or
 asserting a generalized detector.
 
@@ -1080,9 +1097,9 @@ interesting.
 ## 13. Current status and immediate next action
 
 **Current status snapshot (October 6, 2026):** Phase 0 is complete. Phases 1–2
-have substantial evidence and chain-aware identity foundations; the remaining
-Layer 1 static-label gap has an implementation and regression tests in the
-feature worktree, pending merge. Phase 3 remains incomplete. Phase 4's
+have substantial evidence and chain-aware identity foundations; the Layer 1
+static-label change is committed on the feature branch but pending merge.
+Phase 3 remains incomplete. Phase 4's
 analyst-feedback workflow is implemented, while retrospective calibration is
 unverified. Phase 5 has a working bounded on-demand release; Phases 6–7 retain
 reporting, export, chain-of-custody, and grounded publication work. See the
@@ -1181,8 +1198,8 @@ status.
 
 **Acceptance-status review (October 6, 2026):** the criterion-by-criterion
 review of Phases 1–4 is recorded in the table under Phase 4. The Layer 1
-chain-label implementation now has targeted regression coverage, but it
-remains uncommitted in the feature worktree and is not yet released in `main`.
+chain-label implementation is committed on the feature branch but is not yet
+released in `main`.
 The review identifies partial or unverified criteria in each of Phases 1–4;
 do not infer full phase completion solely from feature presence or passing
 tests.
@@ -1220,9 +1237,9 @@ the user reopens the feature.
 4. Continue Phase 6 reporting, export, and chain-of-custody work after the
    higher-priority accuracy gaps are bounded. Phase 7 remains future work.
 
-The Layer 1 chain-label implementation described under Phase 2 is pending
-merge. Verify its integration in `main` before marking the remaining
-multi-chain identity gap closed.
+The Layer 1 chain-label implementation described under Phase 2 is committed
+on the feature branch but is not merged into `main`. Verify its integration in
+`main` before marking the remaining multi-chain identity gap closed.
 
 Phase 5's on-demand web-evidence workflow is a working initial release with
 bounded search, citations, persistence, analyst dispositions, and visible

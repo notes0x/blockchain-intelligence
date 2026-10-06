@@ -569,7 +569,152 @@ class TestExchangePathEvidence:
         assert paths[0]["fund_continuity"] == "unverified"
         assert paths[0]["gross_edge_eth"] == 2 * sum(amounts)
         assert len(paths[0]["chronology_evidence"]) == 2
+        assert paths[0]["amount_match_status"] == "candidate_matches"
+        assert paths[0]["amount_match_count"] == len(amounts)
+        assert paths[0]["amount_match_evidence"][0] == {
+            "from": "source",
+            "via": "wallet",
+            "to": "destination",
+            "in_tx_hash": "0xin-0",
+            "out_tx_hash": "0xout-0",
+            "in_time": "2026-09-09T04:00:00+00:00",
+            "out_time": "2026-09-09T04:00:24+00:00",
+            "amount": "44.1",
+            "asset": "ETH",
+            "contract_address": None,
+        }
+        assert "do not prove fund continuity" in paths[0]["amount_match_interpretation"]
         assert "does not prove" in paths[0]["interpretation"]
+
+    def test_amount_matches_require_same_token_contract_and_forward_time(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge(
+            "source",
+            "wallet",
+            transactions=[{
+                "hash": "0xin",
+                "block_time": "2026-01-02T00:00:00Z",
+                "weight": 5.0,
+                "token": "TOKEN",
+                "contract_address": "0x111",
+            }],
+        )
+        graph.add_edge(
+            "wallet",
+            "exchange",
+            transactions=[{
+                "hash": "0xout",
+                "block_time": "2026-01-01T00:00:00Z",
+                "weight": 5.0,
+                "token": "TOKEN",
+                "contract_address": "0x111",
+            }],
+        )
+
+        result = MultiHopTracer._route_amount_matches(
+            graph,
+            ["source", "wallet", "exchange"],
+        )
+
+        assert result == {"status": "no_candidate_matches", "count": 0, "evidence": []}
+
+        graph.edges["wallet", "exchange"]["transactions"][0]["block_time"] = "2026-01-03T00:00:00Z"
+        graph.edges["wallet", "exchange"]["transactions"][0]["contract_address"] = "0x222"
+
+        result = MultiHopTracer._route_amount_matches(
+            graph,
+            ["source", "wallet", "exchange"],
+        )
+
+        assert result == {"status": "no_candidate_matches", "count": 0, "evidence": []}
+
+        graph.edges["wallet", "exchange"]["transactions"][0]["contract_address"] = "0x111"
+        graph.edges["wallet", "exchange"]["transactions"][0]["token"] = "DIFFERENT_SYMBOL"
+
+        result = MultiHopTracer._route_amount_matches(
+            graph,
+            ["source", "wallet", "exchange"],
+        )
+
+        assert result["status"] == "candidate_matches"
+        assert result["count"] == 1
+
+        graph.edges["source", "wallet"]["transactions"][0]["block_time"] = 1_788_225_600
+        graph.edges["wallet", "exchange"]["transactions"][0]["block_time"] = 1_788_225_601
+
+        result = MultiHopTracer._route_amount_matches(
+            graph,
+            ["source", "wallet", "exchange"],
+        )
+
+        assert result["status"] == "candidate_matches"
+        assert result["evidence"][0]["in_time"] == "2026-09-01T01:20:00+00:00"
+
+    def test_amount_match_evidence_is_bounded_but_total_count_is_preserved(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        amounts = [float(index) for index in range(1, 13)]
+        graph.add_edge(
+            "source",
+            "wallet",
+            transactions=[
+                {
+                    "hash": f"0xin-{index}",
+                    "block_time": f"2026-01-01T00:{index:02d}:00Z",
+                    "weight": amount,
+                    "token": "ETH",
+                }
+                for index, amount in enumerate(amounts)
+            ],
+        )
+        graph.add_edge(
+            "wallet",
+            "exchange",
+            transactions=[
+                {
+                    "hash": f"0xout-{index}",
+                    "block_time": f"2026-01-01T01:{index:02d}:00Z",
+                    "weight": amount,
+                    "token": "ETH",
+                }
+                for index, amount in enumerate(amounts)
+            ],
+        )
+
+        result = MultiHopTracer._route_amount_matches(
+            graph,
+            ["source", "wallet", "exchange"],
+        )
+
+        assert result["status"] == "candidate_matches"
+        assert result["count"] == 12
+        assert len(result["evidence"]) == 10
+
+    def test_missing_edge_transactions_leave_amount_match_status_unknown(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge("source", "wallet", transactions=[])
+        graph.add_edge(
+            "wallet",
+            "exchange",
+            transactions=[{
+                "hash": "0xout",
+                "block_time": "2026-01-01T00:00:00Z",
+                "weight": 5.0,
+                "token": "ETH",
+            }],
+        )
+
+        result = MultiHopTracer._route_amount_matches(
+            graph,
+            ["source", "wallet", "exchange"],
+        )
+
+        assert result == {"status": "unknown", "count": 0, "evidence": []}
 
     def test_router_path_is_only_a_candidate_without_fund_continuity(self):
         import networkx as nx
