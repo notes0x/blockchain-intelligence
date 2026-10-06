@@ -10,11 +10,12 @@ currently loaded alert feed and works with the existing alert-type, ETH, and
 date filters. The Monitor feed continues polling every 10 seconds unless
 paused. This is a client-side feed filter, not a new server-side search API.
 
-The change was committed as `cca8cd9 feat(monitor): add wallet search to alert
-feed` and merged to local `main` in `7265c44`. At the time of this update,
-`main` and `origin/main` both point to `7265c44`. The user confirmed the
-search appeared and worked after the production frontend bundle was rebuilt
-and the page was hard-refreshed.
+The search change was committed as `cca8cd9 feat(monitor): add wallet search
+to alert feed` and merged to local `main` in `7265c44`. The October 6
+documentation update was merged in `9e58294`; local `main` is now two commits
+ahead of `origin/main`, and neither commit has been pushed. The user confirmed
+the search appeared and worked after the production frontend bundle was
+rebuilt and the page was hard-refreshed.
 
 **Validation actually run for the Monitor search:**
 - Frontend tests passed.
@@ -25,16 +26,171 @@ and the page was hard-refreshed.
   by the local dashboard. The user visually confirmed the result.
 - No dedicated automated test was added for the new search interaction.
 
-**Current priorities from the roadmap review:**
-1. Review Phases 1–4 explicitly against their acceptance criteria; do not
-   treat feature presence or passing tests alone as proof that a phase is
-   complete.
-2. Address the known Layer 1 chain-identity gap: wallet-investigation and
-   multi-hop label enrichment still rely on address-only static lookups.
-3. Continue Phase 3 path-quality coverage for routing noise, dust, and other
-   false-positive classes.
-4. Keep the completed on-demand web-evidence workflow bounded; do not resume
-   AI-comparison work unless the user asks.
+## Latest implementation — Chain-aware Layer 1 labels (October 6, 2026)
+
+The chain-aware helper existed but the Layer 1 investigator and tracer were
+still using the address-only `LabelEnricher`. Both entry points now use an
+additive `ChainAwareLabelEnricher`: unqualified static labels remain Ethereum
+labels, while non-Ethereum labels are resolved only from exact
+`chain:address` supplement keys. The implementation also applies that scope
+to trace graph fallback labels, mixer risk checks, and cluster risk tainting.
+The Ethereum lookup behavior and the NodeClassifier halt sequence are
+preserved. The base `LabelEnricher` remains available with its legacy,
+Ethereum-default behavior for compatibility.
+
+**Validation actually run:**
+- All 648 Python tests pass, including new tests for chain selection,
+  cross-chain no-leak behavior, cluster taint, and NodeClassifier halting.
+- The multi-hop suite passes all 55 tests. Phase 3 fixtures cover cumulative
+  sub-threshold ETH transfers, the inclusive ETH threshold boundary, a
+  temporally plausible router path with unverified fund continuity, and a
+  router path with contradictory timestamps that is not marked
+  temporally-plausible. An anonymized analyst-reviewed fixture also covers
+  repeated exact-amount in/out transfers as a candidate route without asserting
+  fund continuity.
+- `wallet_investigator.py` and `multi_hop_tracer.py` compile; `git diff --check`
+  passes.
+- One existing `websockets.legacy` deprecation warning remains.
+
+The Layer 1 code is included in feature-branch commit `c408deb`; it has not
+been merged into `main` or pushed.
+
+## Latest dashboard implementation — Signal score explanation (October 6, 2026)
+
+The Signals detail panel now renders the saved `context_json.score_factors`
+under **WHY THIS SCORE**. Positive and negative rule factors use distinct
+colors, malformed/missing factors are filtered, and older signals without
+stored factors show an explicit “Score rationale was not saved” state. The
+panel also clarifies that the score is rule-based and is not a probability or
+confidence estimate. No scoring weights or signal records were changed.
+
+**Validation actually run:**
+- `cd dashboard/frontend && npm test` passed.
+- `cd dashboard/frontend && npm run build` succeeded with the existing
+  non-blocking large-bundle advisory.
+- The generated bundle contains the new score explanation section;
+  `git diff --check` passes.
+- The user visually confirmed in the feature worktree that factors render,
+  positive and negative factors are distinguishable, and the score disclaimer
+  is visible. No signal without saved factors was available in the current
+  dataset, so the missing-rationale state was not visually exercised; it
+  remains explicitly handled by the UI.
+
+The score-explanation JSX is included in feature-branch commit `c408deb`; it
+is not in `main` and has not been pushed.
+
+## Signals wallet lifecycle window (October 6, 2026)
+
+The first empty-state correction still used a rolling 30-day window ending
+today. The user reported that every signal showed no lifecycle data. A
+read-only check of the configured database confirmed that the displayed signal
+batch was created on June 10; its event times are more than 30 days before
+October 6, so a wall-clock-relative window correctly returned no rows but did
+not provide useful context for those historical signals.
+
+The lifecycle API now accepts an `at` timestamp and aggregates detected
+exchange signals in the 30 days ending at the selected signal’s
+`block_time` (falling back to `created_at`). Results are cached separately per
+signal and chain, so selecting another event for the same wallet cannot reuse
+a summary anchored to a different date. The UI names the period as 30 days
+before the signal. It remains a detected-signal summary, not a complete
+on-chain transaction history.
+
+**Validation actually run:**
+- Full Python suite: 648 passed, with one existing
+  `websockets.legacy` deprecation warning.
+- `tests/test_api_endpoints.py`: 229 passed, including the anchored time
+  range, wallet-specific aggregation, chain filtering, invalid timestamp,
+  and empty-result cases.
+- A read-only check against the configured database confirmed the eight
+  inspected June signals now return 1–12 matched events in their
+  signal-relative windows.
+- Frontend tests and Vite production build passed; Vite retains its existing
+  non-blocking large-bundle advisory.
+- `python -m py_compile dashboard/app.py` and `git diff --check` passed.
+- The updated lifecycle display still needs visual confirmation in the
+  feature-worktree dashboard. Restart Flask so it loads the API change, then
+  refresh the Signals page.
+
+These lifecycle changes are included in feature-branch commit `c408deb`; they
+are not in `main` or pushed.
+
+**Current remaining priorities:**
+1. Continue Phase 3 trace-accuracy work with additional false-positive
+   scenarios and analyst-reviewed fixtures. The new route amount/time matching
+   is candidate evidence only; do not infer fund continuity or change
+   thresholds based on synthetic tests alone.
+2. Collect more independent Phase 4 analyst reviews before estimating signal
+   quality or changing score thresholds. The configured database currently
+   has two review events for one distinct signal, which is too little evidence
+   for calibration.
+3. Continue Phase 6 reporting, export, and chain-of-custody work after the
+   higher-priority accuracy gaps are bounded.
+4. Keep the web-evidence workflow bounded; do not resume AI-comparison work
+   unless the user asks.
+
+The October 6 criterion-by-criterion review of Phases 1–4 is recorded in
+`PRODUCT_ROADMAP.md`. It is a repository/code/test review, not a fresh live
+database or deployment audit; partial and unverified items remain open.
+
+**Phase 4 feedback-data check (October 6, 2026):** a read-only aggregate
+against the configured database found 396 signal events and two review events
+covering one distinct signal. Its latest disposition is noisy. This sample is
+not sufficient for precision/recall estimates, score-band comparisons, or
+threshold calibration; collect more independent analyst reviews first.
+
+**Phase 3 analyst-reviewed trace (October 6, 2026):** the user supplied a
+GEXF/GraphML export and matching normal, internal, and ERC-20 CSVs for a prior
+Ethereum run. The analyst judged the repeated high-value flow worth
+investigating. In the normal-transfer CSV, 70 of 73 high-value incoming
+transfers had an exact-amount outgoing counterpart within 13.2 minutes (67
+within 10 minutes); they involve two upstream and two downstream counterparties.
+This is a temporally compelling candidate, not proof the same funds continued
+through the wallet. The analyst also confirmed the tiny repeated transfers are
+not the main investigative signal. The 1,000-row internal-transfer CSV
+contains only 1e-10 and 1e-11 ETH incoming records from four senders; treat its
+coverage as potentially capped rather than complete. ERC-20 entries span 108
+contracts and often use ETH-like token symbols, which are not trusted as asset
+identity without contract verification. The graph export also has blank
+labels/classifications and zero node ETH totals, so it is not self-sufficient
+for provenance or attribution.
+
+## Latest Trace improvement — Adjacent and unlabeled amount/time candidates
+
+Exchange-path reports identify exact positive-amount matches across each pair
+of adjacent route edges when asset identity is available and the outgoing
+transfer is not earlier than the incoming transfer. The general trace result
+also scans directed two-edge paths regardless of endpoint labels, so unlabeled
+wallet/contract paths can surface the same candidate evidence without being
+exchange routes. This scan is capped at 1,000 paths and retains at most 100
+candidate paths; the CLI reports scan or display truncation and prints at most
+ten candidate paths with up to two examples each. Native ETH uses the
+native-asset marker; ERC-20 comparisons require the same contract address.
+Incomplete transaction evidence remains `unknown`, while observed non-matches
+are distinct from missing data. Exact amount/time matches are leads only and
+never change `fund_continuity: unverified`.
+
+By default, matching uses the trace-direction graph. Pass
+`--include-seed-opposite-direction-candidates` (or set
+`include_seed_opposite_direction_candidates=True` in the API) to add the
+seed's opposite-direction native, internal, and significant legitimate token
+transfers to a matching-only graph. This does not alter BFS expansion, the
+returned trace graph, or its CSV. The candidate result identifies the scope as
+`trace_direction_plus_opposite_seed_edges`. This lets a forward run compare
+transfers into the seed with its observed outflows; it does not add opposite-
+direction activity at downstream hops.
+
+**Validation:** 59 multi-hop tests and all 652 Python tests pass, including
+the synthetic seed inbound-plus-outbound candidate and verification that
+matching-only evidence does not modify the returned trace graph. Python
+compilation and `git diff --check` pass. An
+earlier offline run against the supplied normal-transfer CSV found 70
+candidate pairs across the four upstream-to-downstream paths checked; the
+generic graph-path collector has not yet been validated against that dataset.
+No new external API calls are introduced by the option; it reuses seed
+transactions already fetched by the trace. Commit `cbd83a3` contains the
+initial exchange-path matcher; elapsed seconds, generic two-edge path
+reporting, and optional seed-direction matching are uncommitted follow-ups.
 
 ## Historical handoff — October 2, 2026
 
@@ -118,9 +274,9 @@ Ethereum records. The Signals tab passes chain to watchlist check/add/remove.
 Dashboard trace node labels and categories use chain-aware supplement
 resolution: Ethereum uses unqualified keys and other chains use
 `chain:address`. There is no fallback from an unknown other-chain address to
-an Ethereum label. The older Layer 1 `LabelEnricher` and multi-hop classification
-still use address-only static lookup; that integration remains a known gap
-rather than being described as solved.
+an Ethereum label. At the October 2 handoff, the Layer 1 investigator and
+multi-hop classifier still used address-only static lookup; see the October 6
+implementation section above for the follow-up.
 
 **Validation:** the complete Python suite passes (632 tests); all 144
 frontend tests pass and the production build succeeds with its existing
@@ -128,10 +284,10 @@ large-bundle advisory. Modified Python modules compile and `git diff --check`
 passes. Implementation commit `c789303` was merged into `main` at `d612339`
 and pushed to `origin/main` as recorded in the October 2 handoff.
 
-**Remaining chain gap:** Layer 1 wallet-investigation and multi-hop
-classification still use address-only static label lookups. Continue by
-assessing an additive-only integration for these paths; do not claim full
-multi-chain identity until that behavior is addressed and tested.
+**Historical remaining chain gap (October 2):** Layer 1 wallet-investigation
+and multi-hop classification still used address-only static label lookups.
+This gap is addressed in the October 6 implementation section above, pending
+merge and integration in `main`.
 
 ## Implementation history — Exchange route chronology
 

@@ -25,7 +25,11 @@ function walletOf(signal) {
 }
 
 function walletCacheKey(signal) {
-  return `${(signal.chain || "ethereum").toLowerCase()}:${walletOf(signal)}`;
+  return `${(signal.chain || "ethereum").toLowerCase()}:${(walletOf(signal) || "").toLowerCase()}`;
+}
+
+function lifecycleCacheKey(signal) {
+  return `${walletCacheKey(signal)}:${signal.id}`;
 }
 
 function humanPattern(p) {
@@ -599,6 +603,9 @@ function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, gener
 
   const isDeposit = signal.pattern_type === "cex_deposit" || signal.flow_direction === "deposit";
   const ctxJson = typeof signal.context_json === "object" && signal.context_json ? signal.context_json : {};
+  const scoreFactors = Array.isArray(ctxJson.score_factors)
+    ? ctxJson.score_factors.filter((factor) => typeof factor === "string" && factor.trim())
+    : [];
   // For deposits the exchange is on the TO side; withdrawal path unchanged
   const exchangeName = isDeposit
     ? (signal.to_entity_name || signal.receiver_label || "Unknown Exchange")
@@ -637,6 +644,36 @@ function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, gener
             {Number(signal.amount).toLocaleString(undefined, { maximumFractionDigits: 2 })} {signal.token_symbol}
           </div>
         )}
+      </div>
+
+      <div>
+        <SectionLabel text="Why this score" />
+        {scoreFactors.length > 0 ? (
+          <ul style={{ margin: "0", padding: "0 0 0 16px", display: "flex", flexDirection: "column", gap: "5px" }}>
+            {scoreFactors.map((factor, index) => {
+              const isPositive = /^\+\d+:/.test(factor);
+              const isNegative = /^-\d+:/.test(factor);
+              return (
+                <li key={`${index}-${factor}`} style={{
+                  fontFamily: "var(--font-mono)",
+                  fontSize: "0.65rem",
+                  color: isPositive ? "var(--accent-green, #22c55e)" : isNegative ? "var(--accent-red, #ef4444)" : "var(--text-secondary)",
+                  lineHeight: 1.5,
+                  overflowWrap: "anywhere",
+                }}>
+                  {factor}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.62rem", color: "var(--text-dim)" }}>
+            Score rationale was not saved for this signal.
+          </div>
+        )}
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.58rem", color: "var(--text-dim)", marginTop: "7px" }}>
+          Rule-based score factors, not a probability or confidence estimate.
+        </div>
       </div>
 
       <div>
@@ -1199,6 +1236,33 @@ function RelatedActivity({ wallet, related, loading, onSelectSignal }) {
 function WalletLifecycle({ lifecycle }) {
   if (!lifecycle) return null;
 
+  const eventCount = lifecycle.event_count
+    ?? (lifecycle.withdrawals || []).length + (lifecycle.deposits || []).length;
+  if (eventCount === 0) {
+    return (
+      <div>
+        <div style={{
+          fontFamily: "var(--font-mono)",
+          fontSize: "0.65rem",
+          letterSpacing: "0.1em",
+          color: "var(--text-secondary)",
+          textTransform: "uppercase",
+          marginBottom: "8px",
+          paddingBottom: "4px",
+          borderBottom: "1px solid var(--border-dim)",
+        }}>
+          Wallet lifecycle (30 days before signal)
+        </div>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: "var(--text-dim)" }}>
+          No detected exchange signals for this wallet in the 30 days before this signal.
+        </div>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.58rem", color: "var(--text-dim)", marginTop: "6px" }}>
+          This summary covers detected signals, not all on-chain activity.
+        </div>
+      </div>
+    );
+  }
+
   const withdrawn  = lifecycle.total_withdrawn_usd || 0;
   const deposited  = lifecycle.total_deposited_usd || 0;
   const netFlow    = lifecycle.net_flow_usd ?? (withdrawn - deposited);
@@ -1236,7 +1300,7 @@ function WalletLifecycle({ lifecycle }) {
         paddingBottom: "4px",
         borderBottom:  "1px solid var(--border-dim)",
       }}>
-        Wallet lifecycle (last 30 days)
+        Wallet lifecycle (30 days before signal)
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
         <div style={rowStyle}>
@@ -1256,6 +1320,9 @@ function WalletLifecycle({ lifecycle }) {
           <span style={{ color: "#FFFFFF", fontWeight: 600 }}>{formatUSD(netFlow)}</span>
           <span style={{ color: verdictColor, letterSpacing: "0.04em" }}>{verdict}</span>
         </div>
+      </div>
+      <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.58rem", color: "var(--text-dim)", marginTop: "6px" }}>
+        Based on detected exchange signals before this event; not a complete on-chain history.
       </div>
     </div>
   );
@@ -1505,12 +1572,16 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
         .finally(() => setLoadingRelatedId((cur) => (cur === sig.id ? null : cur)));
     }
 
-    if (!lifecycleByWallet[walletKey]) {
-      fetch(`/api/signals/wallet/${wallet}/lifecycle${chainQuery}`)
+    const lifecycleKey = lifecycleCacheKey(sig);
+    if (!lifecycleByWallet[lifecycleKey]) {
+      const params = new URLSearchParams({ chain: sig.chain || "ethereum" });
+      const referenceAt = sig.block_time || sig.created_at;
+      if (referenceAt) params.set("at", referenceAt);
+      fetch(`/api/signals/wallet/${wallet}/lifecycle?${params}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (data && !data.error) {
-            setLifecycleByWallet((prev) => ({ ...prev, [walletKey]: data }));
+            setLifecycleByWallet((prev) => ({ ...prev, [lifecycleKey]: data }));
           }
         })
         .catch(() => {});
@@ -2035,7 +2106,7 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
               onNotesChange={(text) => setNotesById((prev) => ({ ...prev, [selectedSignal.id]: text }))}
               onGenerateWithNotes={() => doGenerate(selectedSignal, notesById[selectedSignal.id] || "")}
               onSkipNotes={() => handleSkipNotes(selectedSignal)}
-              lifecycle={lifecycleByWallet[walletCacheKey(selectedSignal)]}
+              lifecycle={lifecycleByWallet[lifecycleCacheKey(selectedSignal)]}
               onReview={(disposition) => handleReview(selectedSignal, disposition)}
               reviewing={reviewingId === selectedSignal.id}
             />

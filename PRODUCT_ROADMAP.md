@@ -659,13 +659,37 @@ legacy version-1 entries as Ethereum, scopes signal scoring and dashboard CRUD
 by chain, and keeps the Ethereum monitor from injecting non-Ethereum entries.
 trace dashboard node type/label lookup also reads namespaced supplement keys
 (`chain:address`) without leaking Ethereum labels to other chains. This closes
-those lookup leaks; Layer 1 wallet-investigation and multi-hop label-enrichment
-still use address-only static lookup and are not yet chain-aware. They remain
-a known follow-up before claiming complete multi-chain identity.
+those dashboard/watchlist lookup leaks. At that point, Layer 1
+wallet-investigation and multi-hop label-enrichment still used address-only
+static lookup; the October 6 follow-up below addresses that remaining code
+path.
 
 All 632 Python tests and 144 frontend tests pass, and the production frontend
 build succeeds. The implementation commit `c789303` is included in
 `d612339`, pushed to `origin/main`.
+
+**Layer 1 label lookup follow-up (October 6, 2026):** `WalletInvestigator` and
+`MultiHopTracer` now use `ChainAwareLabelEnricher`. Existing bare
+`KNOWN_LABELS` entries remain Ethereum-scoped; other chains match only
+namespaced `chain:address` entries. The same chain scoping is applied to
+multi-hop graph fallback labels and to mixer/cluster risk checks. The
+`NodeClassifier` halt hierarchy is unchanged. The legacy `LabelEnricher`
+remains available for compatibility and defaults to its previous Ethereum
+behavior.
+
+The full Python suite passes (648 tests), including regression tests for
+Ethereum-label non-leakage, matching-chain supplement lookup, cluster taint,
+and NodeClassifier halt behavior. The 55 multi-hop tests additionally cover
+cumulative sub-threshold ETH transfers, the inclusive threshold boundary, a
+temporally plausible router path with unverified fund continuity, and a
+router path with contradictory timestamps, plus an anonymized analyst-reviewed
+repeated exact-amount flow fixture. The exact amount/time evidence addition
+reports candidate matches only and retains the unverified fund-continuity
+caveat. Both modified Layer 1 modules compile and `git diff --check` passes.
+The chain-aware label change is in feature-branch commit `c408deb`; the
+additional route amount/time evidence is uncommitted. Neither has been merged
+into `main` or pushed; multi-chain identity should not be considered released
+until that merge is verified.
 
 ### Phase 3 — Trace and path-quality hardening
 
@@ -725,12 +749,43 @@ assessment can be audited. Per-edge amounts are not compared across the route:
 they may use different assets and do not prove fund continuity. This does not
 filter paths or claim fund continuity.
 
+**Adjacent amount/time candidate evidence (October 6, 2026):** route output
+matches exact positive amounts across adjacent edges only when timestamps are
+ordered and asset identity agrees. ERC-20 candidates must share the same
+contract address; symbol-only matches are not accepted. A general collector
+also scans directed two-edge paths regardless of endpoint labels, so candidate
+activity is not gated on a CEX attribution. It checks at most 1,000 paths and
+retains at most 100 matching paths; the CLI reports both scan and result
+truncation, and prints up to ten retained paths with two transaction-pair
+examples each. Missing transaction evidence remains unknown; matches are
+leads, not proof that funds continued through the route. By default both edges
+must be in the directional trace graph. The optional
+`--include-seed-opposite-direction-candidates` flag adds the seed's opposite-
+direction native, internal, and significant legitimate token transfers to a
+matching-only graph. It reuses already-fetched seed transactions, does not
+change BFS expansion or the exported graph/CSV, and marks the candidate
+evidence scope in the result. It does not combine opposite-direction evidence
+at downstream hops. Tests cover the synthetic seed inbound/outbound match and
+confirm the returned trace graph remains unchanged. The focused multi-hop suite
+passes 59 tests and the full Python suite passes all 652 tests. Python
+compilation and `git diff --check` pass. An earlier offline run against the
+user-supplied normal-transfer CSV found 70 candidate pairs across four
+upstream-to-downstream paths; the generic collector has not yet been validated
+against that dataset. The supplied files were not modified. Commit `cbd83a3`
+contains the initial exchange-path matcher; elapsed seconds, generic two-edge
+path reporting, and optional seed-direction matching are uncommitted
+follow-ups.
+
 **Current gap (October 6, 2026):** Phase 3 remains incomplete. The documented
 fixtures cover selected infrastructure halts, provider failures, transaction-
 backed exchange routes, hop cutoffs, and peel-chain evidence, but broader
 path-quality coverage for routing noise, dust, and other false-positive
-classes is still needed. Chronology and per-edge observations are evidence
-checks, not proof that funds remained continuous across a route.
+classes is still needed. New synthetic fixtures verify that individually
+sub-threshold ETH transfers do not accumulate into a dust edge and that a
+temporally plausible route through a router remains an unverified path
+candidate, not evidence of fund continuity. These are targeted regression
+fixtures, not broad empirical validation. Chronology and per-edge observations
+are evidence checks, not proof that funds remained continuous across a route.
 
 ### Phase 4 — Signal calibration and monitoring — PARTIAL
 
@@ -779,10 +834,107 @@ server-side search endpoint or change alert collection. The frontend tests and
 production build passed, and the user confirmed the control appeared and
 worked after rebuilding the frontend bundle and hard-refreshing the page.
 
+**Signal score explanation (October 6, 2026):** the Signals detail panel now
+renders stored `context_json.score_factors` in a **WHY THIS SCORE** section,
+distinguishing positive and negative factors. Missing/malformed rationale is
+handled explicitly, and the UI states that the rule-based score is not a
+probability or confidence estimate. The scoring algorithm and weights are
+unchanged. Frontend tests pass and the production build succeeds with its
+existing large-bundle advisory. The user visually confirmed the populated
+factor display, color distinction, and score disclaimer in the feature
+worktree. No signal without saved factors was available, so that fallback
+state was not visually exercised.
+
+**Signal wallet lifecycle window (October 6, 2026):** the initial empty-state
+clarification did not solve the user’s report that all signals lacked
+lifecycle data. Investigation established that the dashboard’s June 10
+signals were being compared against the 30 days before the current October 6
+date. The API and UI now anchor the window to the selected signal’s
+`block_time` (or `created_at` fallback), showing detected exchange activity
+in the preceding 30 days. Cache keys are signal-specific as well as
+wallet/chain-specific. A live read-only check found 1–12 matching events for
+each of the eight inspected signals. The full Python suite (648 tests), API
+tests (229), frontend tests (144), and production build pass; the updated
+display still needs user visual confirmation. This remains signal-derived
+data, not a complete on-chain history.
+
 **Commits:**
 - `a136d5d feat: add analyst signal feedback` — database, API, UI, tests
 - `cb712da refactor: share dashboard formatting helpers` — internal consolidation
 - alert volume is manageable for a real analyst.
+
+#### Acceptance review — Phases 1–4 (October 6, 2026)
+
+This review compares the stated phase exit criteria with the current
+implementation and repository tests. It is not a new live-database,
+deployment, or analyst-outcome audit. “Partial” means some supporting
+capability exists but the full criterion is not demonstrated; “unverified”
+means the repository does not establish the operational result.
+
+| Phase | Exit criterion | Status | Evidence and remaining gap |
+|---|---|---|---|
+| 1 | Inspectable provenance for every material fact | Partial | `core/contracts.py` and `core/evidence.py` define versioned provenance and result links; the evidence store and web-intelligence path persist source observations. The result envelopes also describe evidence placeholders. This does not demonstrate that every material fact in every investigation and trace is linked to persisted transaction/provider evidence. |
+| 1 | Missing data cannot masquerade as empty data | Partial | `ProviderState` distinguishes `unavailable` from `empty`, and evidence-schema availability is explicit and tested. Error-state coverage exists for selected providers and routes, but this guarantee has not been verified end-to-end across every collector and result surface. |
+| 1 | Repeated runs are idempotent | Partial | Signal writes use `(chain, tx_hash)` conflict handling and evidence-result links are idempotent. Evidence observations themselves are append-only by design; system-wide ingestion/replay idempotency is not established by these tests. |
+| 2 | Identity claims show evidence and confidence | Partial | Entity/address records carry confidence, labels retain source/confidence and optional source URL, and the dashboard surfaces identity metadata. There is no demonstrated evidence link and confidence rationale for every static, imported, inferred, and analyst identity claim. |
+| 2 | Contradictory labels are visible | Partial | Multiple label rows and aliases can be surfaced; web evidence also has a separately scoped possible-contradiction review. No complete cross-source identity conflict view or resolution workflow has been verified across all label sources. |
+| 2 | Analyst decisions are durable and auditable | Partial | Address labels, evidence reviews, contradiction reviews, and signal reviews retain append-only records; entity assignment/confirmation is supported. End-to-end auditability of every identity confirmation/rejection and its supporting evidence has not been verified. |
+| 3 | Fixtures cover common trace false positives | Partial | Tests cover infrastructure halt ordering, unknown contracts, failed/successful volume probes, transaction-backed routes and hop cutoff, chronology, peel-chain caveats, and native/token amount separation. New synthetic tests cover cumulative sub-threshold ETH transfers, the inclusive ETH threshold boundary, a temporally plausible router path, and a router path with contradictory timestamps. Broader analyst-reviewed routing-noise and dust scenarios remain. |
+| 3 | Trace results separate observed facts from inference | Partial | Route output carries observed edge transaction evidence, chronology status, and explicit fund-continuity caveats; peel chains are identified as topology candidates. A general path-confidence model and a consistent fact-versus-inference contract for all trace findings are not established. |
+| 3 | Output remains useful when enrichment providers fail | Partial | Selected price and volume-probe failures have tested fallbacks; failed classification probes do not falsely halt a wallet. End-to-end partial-result behavior for all enrichment and trace data providers remains unverified. |
+| 4 | Signal quality can be measured/calibrated | Partial | Persistent useful/noisy reviews provide feedback labels, but the configured database currently has only two review events covering one distinct signal (latest disposition: noisy) across 396 signals. This is insufficient for retrospective precision/recall analysis or threshold recalibration. |
+| 4 | Explain why a signal exists | Partial | `signal_engine.py` stores score factors in `context_json`, and the Signals detail UI now renders them with an explicit no-rationale state. Automated frontend tests/build pass; the user visually confirmed the populated state and wording. No no-rationale signal was available to inspect, and feedback does not delete or hide the event. |
+| 4 | Durable analyst feedback loop | Met for feedback collection | Useful/noisy reviews are append-only, restored on load, and covered by API/UI-related tests. This does not by itself prove detector calibration. |
+| 4 | Score explanations | Partial | Pattern and score are displayed, and the detail UI now lists stored factors while clarifying that the score is not a probability/confidence estimate. The populated UI and wording were visually confirmed; the no-rationale fallback was not available for visual inspection. A distinct confidence value is not clearly presented. Score bounds and factor behavior have unit tests. |
+| 4 | Alert volume is manageable for a real analyst | Unverified | No measured alert-volume review or operational analyst assessment is recorded. |
+
+**Phase 3 test increment (October 6, 2026):** the multi-hop suite now includes
+boundary coverage proving that a transfer exactly at `min_eth` is retained
+while a just-below-threshold transfer is excluded, and a router-path fixture
+whose edge timestamps run backwards. The latter remains a directed graph path
+with `chronology_status: not_supported`, no chronology evidence, and
+`fund_continuity: unverified`; it is not mislabeled as temporally plausible.
+An analyst-reviewed trace from the user's prior run was also provided. In its
+normal-transfer CSV, 70 of 73 high-value inbound transfers had exact-amount
+outbound counterparts within 13.2 minutes (67 within 10 minutes), through two
+upstream and two downstream counterparties. The user judged this a repeated
+pass-through pattern worth investigating. Matching values and close timing
+support a candidate route but do not prove fund continuity; the test fixture
+therefore asserts candidate chronology while retaining `fund_continuity:
+unverified`. The 372-row normal CSV also contains 223 transfers below
+1e-6 ETH, totalling about 0.000004 ETH, and the user identified these tiny
+transfers as incidental rather than the principal pattern. The 1,000-row
+internal CSV contains only 1e-10/1e-11 ETH entries from four sources and may
+reflect a capped collection. The ERC-20 CSV has 108 contracts and many
+ETH-like symbols; symbols alone cannot establish token identity. Both graph
+exports have blank node labels/classifications and zero node ETH totals,
+limiting their standalone provenance value.
+
+All 55 multi-hop tests and the full 648-test Python suite pass. Further work
+should use additional analyst-reviewed traces before changing thresholds or
+asserting a generalized detector.
+
+**Signals visual check (October 6, 2026):** the user inspected the built
+feature-worktree page and confirmed the saved-factor explanation, positive /
+negative distinction, and score disclaimer are visible. No signal lacking
+saved rationale was available; that fallback remains implemented but not
+visually confirmed. The user check unblocks continuing other roadmap work.
+
+**Lifecycle UI follow-up (October 6, 2026):** after the user reported every
+wallet was empty, investigation found the current-date cutoff excluded the
+historical June signal dataset. Lifecycle periods are now measured backward
+from the selected signal, not today, so historical signals show their
+contemporaneous preceding activity. An explicit empty state remains for
+signals with no matching events in that anchored window. The source
+limitation (detected signals, not full chain activity) remains visible. The
+user has not yet confirmed the updated display visually.
+
+**Phase 4 feedback-data check (October 6, 2026):** a read-only aggregate query
+against the configured database found 396 signal events and two append-only
+review events, both for the same signal; its latest disposition is noisy.
+One reviewed signal cannot establish precision/recall, compare score bands, or
+justify threshold recalibration. Continue collecting independent analyst
+reviews before attempting any calibration claim or changing score weights.
 
 ### Phase 5 — On-demand web evidence
 
@@ -957,13 +1109,13 @@ interesting.
 ## 13. Current status and immediate next action
 
 **Current status snapshot (October 6, 2026):** Phase 0 is complete. Phases 1–2
-have substantial evidence and chain-aware identity foundations, but Phase 2
-still has the documented Layer 1 static-label chain-scope gap. Phase 3 remains
-incomplete. Phase 4's analyst-feedback workflow is implemented, while
-retrospective calibration is unverified. Phase 5 has a working bounded
-on-demand release; Phases 6–7 retain reporting, export, chain-of-custody, and
-grounded publication work. See the current handoff at the end of this section
-for the recommended order.
+have substantial evidence and chain-aware identity foundations; the Layer 1
+static-label change is committed on the feature branch but pending merge.
+Phase 3 remains incomplete. Phase 4's
+analyst-feedback workflow is implemented, while retrospective calibration is
+unverified. Phase 5 has a working bounded on-demand release; Phases 6–7 retain
+reporting, export, chain-of-custody, and grounded publication work. See the
+current handoff at the end of this section for the recommended order.
 
 Phase 0 scope audit is complete; findings and limitations are recorded in
 [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Canonical contracts are implemented
@@ -1056,12 +1208,13 @@ frontend tests passed and the production build succeeded. The recorded local
 `main`-ahead-of-`origin/main` status is historical, not the current branch
 status.
 
-**Acceptance-status review (October 6, 2026):** the Phase 1–2 foundation and
-chain-aware database migration are implemented, but the known Layer 1
-address-only label lookups mean the chain-identity requirement is not fully
-closed. The Phase 1–4 acceptance criteria have not yet been reviewed
-criterion-by-criterion against current code, tests, and operational evidence.
-Do not infer full phase completion solely from the listed implementations.
+**Acceptance-status review (October 6, 2026):** the criterion-by-criterion
+review of Phases 1–4 is recorded in the table under Phase 4. The Layer 1
+chain-label implementation is committed on the feature branch but is not yet
+released in `main`.
+The review identifies partial or unverified criteria in each of Phases 1–4;
+do not infer full phase completion solely from feature presence or passing
+tests.
 
 The comparison prompt has since been tightened to require explicit
 incompatibility over the same fact, subject, metric, scope, units, and
@@ -1084,22 +1237,21 @@ the user reopens the feature.
 
 **Current remaining work and recommended order (October 6, 2026):**
 
-1. Review Phase 1–4 exit criteria explicitly against implementation,
-   regression tests, and operational evidence. Record each criterion as met,
-   partial, unmet, or unverified; do not treat code presence as acceptance.
-2. Close or formally scope the Layer 1 chain-identity gap in
-   `wallet_investigator.py` and `multi_hop_tracer.py`. Static label sources
-   still use address-only lookups there, unlike the chain-aware dashboard and
-   watchlist paths.
-3. Continue Phase 3 accuracy work with path-level false-positive fixtures for
+1. Close the partial/unverified Phase 1–4 gaps identified in the October 6
+   acceptance review; do not treat code presence as acceptance.
+2. Continue Phase 3 accuracy work with path-level false-positive fixtures for
    routing noise, dust, and other meaningful-path risks, using
    [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md) as the output
    contract.
-4. For Phase 4, use the persisted analyst feedback to evaluate signal quality
+3. For Phase 4, use the persisted analyst feedback to evaluate signal quality
    before claiming score calibration is complete. Keep this distinct from the
    already implemented feedback-collection workflow.
-5. Continue Phase 6 reporting, export, and chain-of-custody work after the
+4. Continue Phase 6 reporting, export, and chain-of-custody work after the
    higher-priority accuracy gaps are bounded. Phase 7 remains future work.
+
+The Layer 1 chain-label implementation described under Phase 2 is committed
+on the feature branch but is not merged into `main`. Verify its integration in
+`main` before marking the remaining multi-chain identity gap closed.
 
 Phase 5's on-demand web-evidence workflow is a working initial release with
 bounded search, citations, persistence, analyst dispositions, and visible

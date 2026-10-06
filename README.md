@@ -166,6 +166,11 @@ python wallet_investigator.py 0xADDRESS [chain] [--enrich-usd]
 # Trace funds (backward/forward). Optional 6th arg = USD threshold:
 # when set, edges are priced in USD and stablecoins/ERC-20s are traced too.
 python multi_hop_tracer.py 0xADDRESS backward 3 0.001 [chain] [min_usd]
+
+# Include the seed's opposite-direction transfers only in two-edge candidate
+# matching (does not change BFS expansion or the exported trace graph).
+python multi_hop_tracer.py 0xADDRESS forward 2 10 ethereum \
+  --include-seed-opposite-direction-candidates
 ```
 
 ### Layer 2: Automated Monitoring

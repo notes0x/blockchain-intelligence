@@ -350,6 +350,80 @@ class TestWalletSignalsEndpoint:
         assert resp.is_json
 
 
+class TestWalletLifecycleEndpoint:
+    ADDR = "0x1234567890123456789012345678901234567890"
+
+    def test_aggregates_activity_for_requested_wallet_and_chain(self, client, monkeypatch):
+        rows = [
+            {
+                "pattern_type": "cex_withdrawal_hold",
+                "from_address": "0xexchange",
+                "to_address": self.ADDR,
+                "from_entity_name": "Exchange A",
+                "to_entity_name": None,
+                "amount_usd": 500.0,
+                "block_time": None,
+                "created_at": datetime(2026, 6, 9, tzinfo=timezone.utc),
+            },
+            {
+                "pattern_type": "cex_deposit",
+                "from_address": self.ADDR,
+                "to_address": "0xexchange",
+                "from_entity_name": None,
+                "to_entity_name": "Exchange B",
+                "amount_usd": 120.0,
+                "block_time": None,
+                "created_at": datetime(2026, 6, 10, tzinfo=timezone.utc),
+            },
+        ]
+        fetch_all = MagicMock(return_value=rows)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
+        reference_at = "2026-06-10T10:21:11+01:00"
+
+        response = client.get(
+            f"/api/signals/wallet/{self.ADDR}/lifecycle",
+            query_string={"chain": "polygon", "at": reference_at},
+        )
+
+        assert response.status_code == 200
+        data = response.get_json()
+        assert data["address"] == self.ADDR.lower()
+        assert data["chain"] == "polygon"
+        assert data["reference_at"] == "2026-06-10T10:21:11+01:00"
+        assert data["event_count"] == 2
+        assert data["withdrawal_count"] == 1
+        assert data["deposit_count"] == 1
+        assert data["total_withdrawn_usd"] == 500.0
+        assert data["total_deposited_usd"] == 120.0
+        assert data["net_flow_usd"] == 380.0
+        assert fetch_all.call_args.args[1][:3] == (self.ADDR, self.ADDR, "polygon")
+        assert fetch_all.call_args.args[1][3:] == (
+            datetime.fromisoformat(reference_at),
+            datetime.fromisoformat(reference_at),
+        )
+
+    def test_invalid_reference_timestamp_is_rejected(self, client):
+        response = client.get(
+            f"/api/signals/wallet/{self.ADDR}/lifecycle?at=not-a-timestamp"
+        )
+
+        assert response.status_code == 400
+        assert response.get_json()["error"] == "invalid reference timestamp"
+
+    def test_empty_activity_is_reported_as_zero_events(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_all=[])
+
+        response = client.get(f"/api/signals/wallet/{self.ADDR}/lifecycle")
+
+        assert response.status_code == 200
+        data = response.get_json()
+        assert data["event_count"] == 0
+        assert data["withdrawal_count"] == 0
+        assert data["deposit_count"] == 0
+        assert data["total_withdrawn_usd"] == 0
+        assert data["total_deposited_usd"] == 0
+
+
 class TestInvestigateEnrichUsd:
     """/api/investigate — --enrich-usd threading (Deliverable 1)."""
 
