@@ -46,6 +46,7 @@ export default function MonitorTab({ onInvestigate, onLabelAddress }) {
   const [minEth, setMinEth]         = useState("");
   const [dateFrom, setDateFrom]     = useState("");
   const [dateTo, setDateTo]         = useState("");
+  const [addressSearch, setAddressSearch] = useState("");
 
   const fetchAlerts = useCallback(() => {
     fetch("/api/alerts")
@@ -75,6 +76,7 @@ export default function MonitorTab({ onInvestigate, onLabelAddress }) {
   }, {});
 
   const filtered = alerts.filter((a) => {
+    if (addressSearch.trim() && !JSON.stringify(a).toLowerCase().includes(addressSearch.trim().toLowerCase())) return false;
     if (typeFilter !== "ALL" && a.alert_type !== typeFilter) return false;
     if (minEth !== "") {
       const val = parseFloat(a.total_eth_received || a.value_eth || a.eth_received_window || 0);
@@ -85,7 +87,7 @@ export default function MonitorTab({ onInvestigate, onLabelAddress }) {
     return true;
   });
 
-  const hasFilters = typeFilter !== "ALL" || minEth || dateFrom || dateTo;
+  const hasFilters = typeFilter !== "ALL" || minEth || dateFrom || dateTo || addressSearch;
 
   const addressCounts = useMemo(() => {
     return filtered.reduce((acc, alert) => {
@@ -180,6 +182,15 @@ export default function MonitorTab({ onInvestigate, onLabelAddress }) {
         gap:          "10px",
         alignItems:   "center",
       }}>
+        <input
+          type="search"
+          aria-label="Search wallet address in alerts"
+          value={addressSearch}
+          onChange={(e) => setAddressSearch(e.target.value)}
+          placeholder="Search wallet address across alerts…"
+          style={{ ...inputStyle, flex: "1 1 260px", minWidth: "220px" }}
+        />
+
         <select
           value={typeFilter}
           onChange={(e) => setTypeFilter(e.target.value)}
@@ -214,7 +225,7 @@ export default function MonitorTab({ onInvestigate, onLabelAddress }) {
 
         {hasFilters && (
           <button
-            onClick={() => { setTypeFilter("ALL"); setMinEth(""); setDateFrom(""); setDateTo(""); }}
+            onClick={() => { setAddressSearch(""); setTypeFilter("ALL"); setMinEth(""); setDateFrom(""); setDateTo(""); }}
             style={{
               fontFamily:   "var(--font-mono)",
               fontSize:     "0.60rem",
@@ -262,7 +273,7 @@ export default function MonitorTab({ onInvestigate, onLabelAddress }) {
         )}
 
         {!loading && !error && alerts.length > 0 && filtered.length === 0 && (
-          <EmptyFeed message="No alerts match the current filters." />
+          <EmptyFeed message={addressSearch.trim() ? "No alerts contain this wallet address." : "No alerts match the current filters."} />
         )}
 
         {filtered.map((alert) => (
