@@ -787,6 +787,26 @@ candidate, not evidence of fund continuity. These are targeted regression
 fixtures, not broad empirical validation. Chronology and per-edge observations
 are evidence checks, not proof that funds remained continuous across a route.
 
+**Fetch and candidate completeness (October 6, 2026):** each trace now returns
+per-address/per-transaction-type fetch counts and reports when the tracer's
+local BFS record cap was reached. That indicates possible truncation, not proof
+that additional provider records exist. Exact result counts of 1,000 or 10,000
+are flagged as suspected common provider response boundaries, a heuristic
+rather than a claim that truncation occurred. This covers observed repeated
+1,000-row responses where the downstream local cap is 30,000. Fetches below
+these boundaries are not declared complete: the current Etherscan client does
+not expose provider-side result-limit or pagination-completeness metadata.
+Unknown transaction evidence on a two-edge path is counted separately from
+observed non-matches; the CLI cautions that no observed candidates do not
+establish absence of a matching flow. Local-cap hits or suspected boundaries
+qualify candidate output as potentially incomplete. API failures remain
+errors, not partial success reports. Tests cover cap and boundary detection,
+below-boundary uncertainty, skipped fetches, unknown candidate evidence, and
+the CLI warning language. More work is needed to collect provider page
+metadata without changing the frozen Layer 1 pagination behavior, and to
+validate completeness claims against provider responses and independently
+reviewed traces.
+
 ### Phase 4 — Signal calibration and monitoring — PARTIAL
 
 #### Implementation — Analyst feedback loop (October 1, 2026)
