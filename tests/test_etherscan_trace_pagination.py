@@ -178,7 +178,10 @@ def test_trace_fetch_helpers_use_paged_path(method_name, expected_action):
     params = client._paginate_by_page.call_args.args[0]
     assert params["action"] == expected_action
     assert params["address"] == "0xabc"
-    assert client._paginate_by_page.call_args.kwargs == {"max_records": 12}
+    assert client._paginate_by_page.call_args.kwargs == {
+        "max_records": 12,
+        "end_block": EtherscanClient.TRACE_MAX_BLOCK,
+    }
 
 
 def test_erc20_trace_fetch_helper_forwards_start_block_and_contract():
@@ -190,8 +193,53 @@ def test_erc20_trace_fetch_helper_forwards_start_block_and_contract():
         start_block=123,
         contract_address="0xtoken",
         max_records=12,
+        end_block=456,
     )
 
     params = client._paginate_by_page.call_args.args[0]
     assert params["startblock"] == 123
     assert params["contractaddress"] == "0xtoken"
+    assert client._paginate_by_page.call_args.kwargs == {
+        "max_records": 12,
+        "end_block": 456,
+    }
+
+
+def test_trace_fetch_helpers_forward_block_range():
+    client = make_client()
+    client._paginate_by_page = Mock(return_value=[])
+
+    client.get_normal_transactions_paged(
+        "0xabc", start_block=123, max_records=15, end_block=456
+    )
+
+    params = client._paginate_by_page.call_args.args[0]
+    assert params["startblock"] == 123
+    assert client._paginate_by_page.call_args.kwargs == {
+        "max_records": 15,
+        "end_block": 456,
+    }
+
+
+def test_page_paginator_rejects_reversed_block_range():
+    client = make_client()
+
+    with pytest.raises(ValueError, match="block range"):
+        client._paginate_by_page(
+            {"startblock": 20}, end_block=10, page_size=2
+        )
+
+
+def test_page_paginator_sends_requested_block_interval():
+    client = make_client()
+    requests = []
+    client._get = lambda params: (
+        requests.append(params.copy()) or
+        {"status": "0", "message": "No transactions found", "result": []}
+    )
+
+    assert client._paginate_by_page(
+        {"startblock": 12}, end_block=20, page_size=2
+    ) == []
+    assert requests[0]["startblock"] == 12
+    assert requests[0]["endblock"] == 20
