@@ -184,24 +184,36 @@ direction activity at downstream hops.
 record counts, the local record limit, whether that local limit was reached,
 and why a transfer type was not fetched. Reaching the configured BFS cap is
 reported as *possible* truncation; it does not assert that more records exist.
-Exact responses of 1,000 or 10,000 records are also flagged as *possible
-provider response boundaries* (heuristic only, not proof of truncation). This
-captures repeated 1,000-row responses in the supplied run even though the
-downstream local cap is 30,000. Below-boundary results are not labeled complete
-because the client does not expose provider-side completeness metadata. The
-CLI displays local cap hits and suspected response boundaries, and states that
-provider-level completeness is unverified. Candidate reporting counts paths
-whose transaction evidence is unknown separately from observed non-matches;
-local caps or suspected boundaries warn that candidate results may be
-incomplete. “No candidates observed” is explicitly not presented as proof
-that no matching flows exist. API exceptions continue to raise rather than
-being converted into a success-shaped partial result.
+Trace fetches use explicit Etherscan `page`/`offset` requests at 1,000 records
+per page for normal transactions, internal transactions, and ERC-20 transfers.
+This addresses the prior page-1-only fetch behavior without changing the
+existing investigator paginator. Reaching the configured BFS cap is still
+reported as *possible* truncation, not proof that additional records exist.
+The local cap is shared across pages; each extra page consumes API quota and is
+rate-limited. The client stops on a short or empty page, and fails explicitly
+on malformed results, API errors, or a repeated page that adds no records.
+Exact 1,000- or 10,000-record totals are no longer treated as suspected
+boundaries because the trace client now requests following pages. Results
+remain unverified for provider-level completeness. Candidate reporting counts
+paths whose transaction evidence is unknown separately from observed
+non-matches; local caps warn that candidate results may be incomplete. “No
+candidates observed” is explicitly not presented as proof that no matching
+flows exist. API exceptions continue to raise rather than being converted into
+a success-shaped partial result.
 
-**Validation:** all 63 multi-hop tests and all 656 Python tests pass, including
-local-cap, suspected-provider-boundary, provider-completeness, skipped-fetch,
-and unknown-candidate cases. The supplied October 6 trace predates this
-summary display. No additional API calls were made for this implementation.
-Trace completeness reporting remains uncommitted.
+**Trace pagination implementation:** mocked tests cover subsequent pages,
+empty-page exhaustion, exact local caps, overlapping-page deduplication,
+repeated-page and malformed-response protection, API error propagation, and all
+three trace endpoint wrappers. No live API call was made; provider-side
+completeness therefore remains unverified.
+
+**Validation:** all 672 Python tests pass, including page continuation,
+exhaustion, deduplication, malformed responses, API failures, local caps,
+provider-completeness caveats, skipped fetches, and unknown-candidate cases.
+`py_compile` and `git diff --check` pass. The supplied October 6 trace
+predates this page-based fetch implementation. No live API calls were made;
+the pagination changes and documentation updates remain uncommitted in the
+current feature worktree.
 
 ## Historical handoff — October 2, 2026
 

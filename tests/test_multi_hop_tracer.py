@@ -978,16 +978,7 @@ class TestTraceCompleteness:
         assert summary["provider_completeness_verified"] is False
         assert "provider-level completeness is not verified" in summary["coverage_note"]
 
-    def test_exact_return_count_without_local_limit_is_not_claimed_complete(self):
-        entry = MultiHopTracer._fetch_completeness_entry(
-            "0x" + "c" * 40, 0, "internal", 1_000, 0
-        )
-
-        assert entry["local_limit_reached"] is False
-        assert entry["provider_boundary_suspected"] is True
-        assert entry["status"] == "possible_provider_response_boundary"
-
-    def test_common_provider_response_boundaries_are_only_suspected(self):
+    def test_page_sized_results_are_not_flagged_as_provider_boundaries(self):
         entries = [
             MultiHopTracer._fetch_completeness_entry(
                 "0x" + "c" * 40, 1, "normal", boundary, 30_000
@@ -997,12 +988,12 @@ class TestTraceCompleteness:
 
         summary = MultiHopTracer._summarize_fetch_completeness(entries)
 
-        assert all(entry["provider_boundary_suspected"] for entry in entries)
+        assert all(not entry["provider_boundary_suspected"] for entry in entries)
         assert all(not entry["local_limit_reached"] for entry in entries)
-        assert summary["provider_boundary_suspected_hits"] == 2
-        assert summary["potentially_incomplete"] is True
+        assert summary["provider_boundary_suspected_hits"] == 0
+        assert summary["potentially_incomplete"] is False
         assert summary["provider_completeness_verified"] is False
-        assert "not confirmed truncation" in summary["coverage_note"]
+        assert "provider-level completeness is not verified" in summary["coverage_note"]
 
 
 class TestPeelChainEvidence:
