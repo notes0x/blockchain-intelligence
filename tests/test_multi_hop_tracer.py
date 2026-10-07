@@ -695,6 +695,18 @@ class TestExchangePathEvidence:
 
         trace_graph = nx.DiGraph()
         trace_graph.add_edge(
+            "source",
+            "seed",
+            weight=2.0,
+            tx_count=1,
+            transactions=[{
+                "hash": "0xother",
+                "block_time": "2025-12-31T00:00:00Z",
+                "weight": 2.0,
+                "token": "ETH",
+            }],
+        )
+        trace_graph.add_edge(
             "seed",
             "destination",
             weight=5.0,
@@ -706,7 +718,7 @@ class TestExchangePathEvidence:
                 "token": "ETH",
             }],
         )
-        matching_graph = trace_graph.copy()
+        matching_graph = MultiHopTracer._candidate_matching_graph(trace_graph)
         MultiHopTracer._add_candidate_evidence_edges(
             matching_graph,
             [{
@@ -728,7 +740,9 @@ class TestExchangePathEvidence:
         assert result["candidates"][0]["path"] == ["source", "seed", "destination"]
         assert result["candidates"][0]["amount_match_evidence"][0]["in_tx_hash"] == "0xin"
         assert result["candidates"][0]["amount_match_evidence"][0]["out_tx_hash"] == "0xout"
-        assert not trace_graph.has_edge("source", "seed")
+        assert trace_graph.edges["source", "seed"]["weight"] == 2.0
+        assert len(trace_graph.edges["source", "seed"]["transactions"]) == 1
+        assert matching_graph.edges["source", "seed"]["weight"] == 7.0
 
     def test_two_edge_candidate_scan_and_result_caps_are_reported(self):
         import networkx as nx
@@ -800,6 +814,29 @@ class TestExchangePathEvidence:
 
         assert result["paths_scanned"] == 1
         assert result["candidate_paths_found"] == 0
+        assert result["candidates"] == []
+
+    def test_two_edge_candidate_collector_counts_unknown_evidence(self):
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        graph.add_edge("source", "wallet", transactions=[])
+        graph.add_edge(
+            "wallet",
+            "destination",
+            transactions=[{
+                "hash": "0xout",
+                "block_time": "2026-01-01T00:01:00Z",
+                "weight": 5.0,
+                "token": "ETH",
+            }],
+        )
+
+        result = MultiHopTracer.find_two_edge_amount_candidates(graph)
+
+        assert result["paths_scanned"] == 1
+        assert result["candidate_paths_found"] == 0
+        assert result["unknown_paths_found"] == 1
         assert result["candidates"] == []
 
     def test_amount_match_evidence_is_bounded_but_total_count_is_preserved(self):
@@ -905,6 +942,67 @@ class TestExchangePathEvidence:
         assert paths[0]["fund_continuity"] == "unverified"
         assert paths[0]["gross_edge_eth"] == 15.5
         assert "does not prove" in paths[0]["interpretation"]
+
+
+class TestTraceCompleteness:
+    def test_local_record_cap_is_reported_as_possible_truncation(self):
+        capped = MultiHopTracer._fetch_completeness_entry(
+            "0x" + "a" * 40, 2, "internal", 30_000, 30_000
+        )
+        below_cap = MultiHopTracer._fetch_completeness_entry(
+            "0x" + "b" * 40, 0, "normal", 372, 0
+        )
+        not_fetched = MultiHopTracer._fetch_completeness_entry(
+            "0x" + "b" * 40,
+            0,
+            "erc20",
+            0,
+            0,
+            requested=False,
+            reason="not_fetched_no_native_or_internal_records",
+        )
+
+        summary = MultiHopTracer._summarize_fetch_completeness(
+            [capped, below_cap, not_fetched]
+        )
+
+        assert capped["status"] == "possible_truncation_local_limit_reached"
+        assert capped["local_limit_reached"] is True
+        assert capped["records_returned"] == 30_000
+        assert below_cap["status"] == "returned_below_local_limit_provider_completeness_unverified"
+        assert not_fetched["status"] == "not_requested"
+        assert not_fetched["reason"] == "not_fetched_no_native_or_internal_records"
+        assert summary["fetches"] == 2
+        assert summary["local_limit_hits"] == 1
+        assert summary["potentially_incomplete"] is True
+        assert summary["provider_completeness_verified"] is False
+        assert "provider-level completeness is not verified" in summary["coverage_note"]
+
+    def test_exact_return_count_without_local_limit_is_not_claimed_complete(self):
+        entry = MultiHopTracer._fetch_completeness_entry(
+            "0x" + "c" * 40, 0, "internal", 1_000, 0
+        )
+
+        assert entry["local_limit_reached"] is False
+        assert entry["provider_boundary_suspected"] is True
+        assert entry["status"] == "possible_provider_response_boundary"
+
+    def test_common_provider_response_boundaries_are_only_suspected(self):
+        entries = [
+            MultiHopTracer._fetch_completeness_entry(
+                "0x" + "c" * 40, 1, "normal", boundary, 30_000
+            )
+            for boundary in (1_000, 10_000)
+        ]
+
+        summary = MultiHopTracer._summarize_fetch_completeness(entries)
+
+        assert all(entry["provider_boundary_suspected"] for entry in entries)
+        assert all(not entry["local_limit_reached"] for entry in entries)
+        assert summary["provider_boundary_suspected_hits"] == 2
+        assert summary["potentially_incomplete"] is True
+        assert summary["provider_completeness_verified"] is False
+        assert "not confirmed truncation" in summary["coverage_note"]
 
 
 class TestPeelChainEvidence:
@@ -1028,6 +1126,26 @@ class TestPeelChainEvidence:
             "graph": graph,
             "summary": {},
             "peel_chain_evidence": [assessment],
+            "fetch_completeness": {
+                "fetches": 1,
+                "local_limit_hits": 1,
+                "potentially_incomplete": True,
+                "provider_completeness_verified": False,
+                "by_address_and_type": [{
+                    "address": "0x" + "a" * 40,
+                    "depth": 1,
+                    "transaction_type": "internal",
+                    "records_returned": 30_000,
+                    "local_record_limit": 30_000,
+                    "local_limit_reached": True,
+                }],
+            },
+            "two_edge_amount_candidates": {
+                "paths_scanned": 1,
+                "candidate_paths_found": 0,
+                "unknown_paths_found": 1,
+                "candidates": [],
+            },
         })
 
         output = capsys.readouterr().out
@@ -1036,6 +1154,11 @@ class TestPeelChainEvidence:
         assert "above_threshold" in output
         assert "2.0 ETH" in output
         assert "0xfirst" in output
+        assert "1 local limit(s) reached" in output
+        assert "Possible truncation" in output
+        assert "missing transaction evidence" in output
+        assert "No candidates observed" in output
+        assert "Provider-level result completeness is not verified" in output
 
 
 class TestNativeEdgeWeight:

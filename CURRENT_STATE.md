@@ -180,17 +180,28 @@ returned trace graph, or its CSV. The candidate result identifies the scope as
 transfers into the seed with its observed outflows; it does not add opposite-
 direction activity at downstream hops.
 
-**Validation:** 59 multi-hop tests and all 652 Python tests pass, including
-the synthetic seed inbound-plus-outbound candidate and verification that
-matching-only evidence does not modify the returned trace graph. Python
-compilation and `git diff --check` pass. An
-earlier offline run against the supplied normal-transfer CSV found 70
-candidate pairs across the four upstream-to-downstream paths checked; the
-generic graph-path collector has not yet been validated against that dataset.
-No new external API calls are introduced by the option; it reuses seed
-transactions already fetched by the trace. Commit `cbd83a3` contains the
-initial exchange-path matcher; elapsed seconds, generic two-edge path
-reporting, and optional seed-direction matching are uncommitted follow-ups.
+**Trace completeness reporting:** results now include per-address/per-type
+record counts, the local record limit, whether that local limit was reached,
+and why a transfer type was not fetched. Reaching the configured BFS cap is
+reported as *possible* truncation; it does not assert that more records exist.
+Exact responses of 1,000 or 10,000 records are also flagged as *possible
+provider response boundaries* (heuristic only, not proof of truncation). This
+captures repeated 1,000-row responses in the supplied run even though the
+downstream local cap is 30,000. Below-boundary results are not labeled complete
+because the client does not expose provider-side completeness metadata. The
+CLI displays local cap hits and suspected response boundaries, and states that
+provider-level completeness is unverified. Candidate reporting counts paths
+whose transaction evidence is unknown separately from observed non-matches;
+local caps or suspected boundaries warn that candidate results may be
+incomplete. “No candidates observed” is explicitly not presented as proof
+that no matching flows exist. API exceptions continue to raise rather than
+being converted into a success-shaped partial result.
+
+**Validation:** all 63 multi-hop tests and all 656 Python tests pass, including
+local-cap, suspected-provider-boundary, provider-completeness, skipped-fetch,
+and unknown-candidate cases. The supplied October 6 trace predates this
+summary display. No additional API calls were made for this implementation.
+Trace completeness reporting remains uncommitted.
 
 ## Historical handoff — October 2, 2026
 

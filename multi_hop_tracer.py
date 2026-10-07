@@ -31,6 +31,7 @@ CLI:
 """
 
 import os
+import copy  # NEW: TraceCompleteness
 import sys
 import time
 import pandas as pd
@@ -560,6 +561,55 @@ class MultiHopTracer:
     # All downstream hops are capped here. Raise this if you need deeper
     # data on intermediate wallets, but expect longer run times.
     MAX_BFS_RECORDS = 30_000
+    SUSPECTED_PROVIDER_RESULT_BOUNDARIES = (1_000, 10_000)  # NEW: TraceCompleteness
+
+    @staticmethod
+    def _fetch_completeness_entry(address, depth, tx_type, returned, local_limit, requested=True, reason=None):  # NEW: TraceCompleteness
+        """Describe local record-cap status without claiming provider completeness."""  # NEW: TraceCompleteness
+        limit_reached = bool(requested and local_limit > 0 and returned >= local_limit)  # NEW: TraceCompleteness
+        provider_boundary_suspected = bool(  # NEW: TraceCompleteness
+            requested and returned in MultiHopTracer.SUSPECTED_PROVIDER_RESULT_BOUNDARIES  # NEW: TraceCompleteness
+        )  # NEW: TraceCompleteness
+        if not requested:  # NEW: TraceCompleteness
+            status = "not_requested"  # NEW: TraceCompleteness
+        elif limit_reached:  # NEW: TraceCompleteness
+            status = "possible_truncation_local_limit_reached"  # NEW: TraceCompleteness
+        elif provider_boundary_suspected:  # NEW: TraceCompleteness
+            status = "possible_provider_response_boundary"  # NEW: TraceCompleteness
+        else:  # NEW: TraceCompleteness
+            status = "returned_below_local_limit_provider_completeness_unverified"  # NEW: TraceCompleteness
+        return {  # NEW: TraceCompleteness
+            "address": address.lower(),  # NEW: TraceCompleteness
+            "depth": depth,  # NEW: TraceCompleteness
+            "transaction_type": tx_type,  # NEW: TraceCompleteness
+            "records_returned": returned if requested else None,  # NEW: TraceCompleteness
+            "local_record_limit": local_limit if requested and local_limit > 0 else None,  # NEW: TraceCompleteness
+            "local_limit_reached": limit_reached,  # NEW: TraceCompleteness
+            "provider_boundary_suspected": provider_boundary_suspected,  # NEW: TraceCompleteness
+            "status": status,  # NEW: TraceCompleteness
+            "reason": reason,  # NEW: TraceCompleteness
+        }  # NEW: TraceCompleteness
+
+    @staticmethod
+    def _summarize_fetch_completeness(entries):  # NEW: TraceCompleteness
+        """Summarize local caps while keeping provider-level coverage unverified."""  # NEW: TraceCompleteness
+        limited = [entry for entry in entries if entry["local_limit_reached"]]  # NEW: TraceCompleteness
+        provider_boundary_hits = [  # NEW: TraceCompleteness
+            entry for entry in entries if entry.get("provider_boundary_suspected")  # NEW: TraceCompleteness
+        ]  # NEW: TraceCompleteness
+        requested = [entry for entry in entries if entry["status"] != "not_requested"]  # NEW: TraceCompleteness
+        return {  # NEW: TraceCompleteness
+            "fetches": len(requested),  # NEW: TraceCompleteness
+            "local_limit_hits": len(limited),  # NEW: TraceCompleteness
+            "provider_boundary_suspected_hits": len(provider_boundary_hits),  # NEW: TraceCompleteness
+            "potentially_incomplete": bool(limited or provider_boundary_hits),  # NEW: TraceCompleteness
+            "provider_completeness_verified": False,  # NEW: TraceCompleteness
+            "coverage_note": (  # NEW: TraceCompleteness
+                "A local record limit was reached for one or more address/type fetches; those results may be truncated. "  # NEW: TraceCompleteness
+                "Common exact response sizes are flagged as possible provider boundaries, not confirmed truncation. "  # NEW: TraceCompleteness
+                "Other below-limit results only show that this tool's cap was not reached; provider-level completeness is not verified."  # NEW: TraceCompleteness
+            ),  # NEW: TraceCompleteness
+        }  # NEW: TraceCompleteness
 
     # ── CORE TRACE ───────────────────────────────────────────────
 
@@ -600,6 +650,7 @@ class MultiHopTracer:
         token_flows       = []   # ERC-20 flows found across all hops
         all_internal_txs  = []   # NEW: Feature4 — collect internal txs for clustering
         seed_candidate_edges = []  # NEW: RouteAmountMatching
+        fetch_completeness = []  # NEW: TraceCompleteness
 
         while queue:
             current_addr, depth, parent = queue.popleft()
@@ -649,8 +700,21 @@ class MultiHopTracer:
                 current_addr, max_records=bfs_max_records)
             raw_internal = self.etherscan.get_internal_transactions(
                 current_addr, max_records=bfs_max_records)
-
+            fetch_completeness.append(self._fetch_completeness_entry(  # NEW: TraceCompleteness
+                current_addr, depth, "normal", len(raw_txs), bfs_max_records  # NEW: TraceCompleteness
+            ))  # NEW: TraceCompleteness
+            fetch_completeness.append(self._fetch_completeness_entry(  # NEW: TraceCompleteness
+                current_addr, depth, "internal", len(raw_internal), bfs_max_records  # NEW: TraceCompleteness
+            ))  # NEW: TraceCompleteness
             if not raw_txs and not raw_internal:
+                fetch_completeness.append(self._fetch_completeness_entry(  # NEW: TraceCompleteness
+                    current_addr, depth, "erc20", 0, bfs_max_records,  # NEW: TraceCompleteness
+                    requested=False,  # NEW: TraceCompleteness
+                    reason=(  # NEW: TraceCompleteness
+                        "disabled_by_trace_tokens" if not trace_tokens  # NEW: TraceCompleteness
+                        else "not_fetched_no_native_or_internal_records"  # NEW: TraceCompleteness
+                    ),  # NEW: TraceCompleteness
+                ))  # NEW: TraceCompleteness
                 hops[current_addr] = make_hop(
                     address=current_addr, depth=depth, parent=parent,
                     classification=cl["classification"], label=label,
@@ -900,6 +964,9 @@ class MultiHopTracer:
             if trace_tokens:
                 raw_erc20 = self.etherscan.get_erc20_transfers(
                     current_addr, max_records=bfs_max_records)
+                fetch_completeness.append(self._fetch_completeness_entry(  # NEW: TraceCompleteness
+                    current_addr, depth, "erc20", len(raw_erc20), bfs_max_records  # NEW: TraceCompleteness
+                ))  # NEW: TraceCompleteness
                 if raw_erc20:
                     erc20_df = self.normalizer.erc20_transfers(raw_erc20, current_addr)
 
@@ -1061,6 +1128,11 @@ class MultiHopTracer:
                             erc20_next = erc20_df[
                                 erc20_df["direction"] == "in"
                             ]["from"].dropna()
+            else:  # NEW: TraceCompleteness
+                fetch_completeness.append(self._fetch_completeness_entry(  # NEW: TraceCompleteness
+                    current_addr, depth, "erc20", 0, bfs_max_records,  # NEW: TraceCompleteness
+                    requested=False, reason="disabled_by_trace_tokens"  # NEW: TraceCompleteness
+                ))  # NEW: TraceCompleteness
 
             all_next = pd.concat([
                 pd.Series(next_addresses, dtype=str),
@@ -1169,11 +1241,12 @@ class MultiHopTracer:
                 nonce_str = f"nonce={entry['nonce']:,}" if entry["nonce"] else "contract"
                 print(f"    {base_url}{entry['address']}  ({nonce_str})")
 
-        candidate_graph = G.copy()  # NEW: RouteAmountMatching
+        candidate_graph = self._candidate_matching_graph(G)  # NEW: TraceCompleteness
         if include_seed_opposite_direction_candidates:  # NEW: RouteAmountMatching
             self._add_candidate_evidence_edges(candidate_graph, seed_candidate_edges)  # NEW: RouteAmountMatching
         route_paths = self.find_paths_to_exchanges(G, seed)  # NEW: RouteAmountMatching
         all_path_candidates = self.find_two_edge_amount_candidates(candidate_graph)  # NEW: RouteAmountMatching
+        fetch_completeness_summary = self._summarize_fetch_completeness(fetch_completeness)  # NEW: TraceCompleteness
         return {
             "seed":                seed,
             "chain":               self.chain,
@@ -1192,6 +1265,10 @@ class MultiHopTracer:
                 if include_seed_opposite_direction_candidates  # NEW: RouteAmountMatching
                 else "trace_direction_only"  # NEW: RouteAmountMatching
             ),  # NEW: RouteAmountMatching
+            "fetch_completeness": {  # NEW: TraceCompleteness
+                **fetch_completeness_summary,  # NEW: TraceCompleteness
+                "by_address_and_type": fetch_completeness,  # NEW: TraceCompleteness
+            },  # NEW: TraceCompleteness
             "unknown_high_volume": pd.DataFrame(unknown_hv).drop_duplicates(subset="address")
                                    if unknown_hv else pd.DataFrame(),
         }
@@ -1534,6 +1611,11 @@ class MultiHopTracer:
         return {"status": status, "count": match_count, "evidence": evidence}  # NEW: RouteAmountMatching
 
     @staticmethod
+    def _candidate_matching_graph(G):  # NEW: TraceCompleteness
+        """Copy edge evidence so matching-only records cannot mutate the trace graph."""  # NEW: TraceCompleteness
+        return copy.deepcopy(G)  # NEW: TraceCompleteness
+
+    @staticmethod
     def _add_candidate_evidence_edges(G, edge_records):  # NEW: RouteAmountMatching
         """Add seed-only opposite-direction records to a matching-only graph."""  # NEW: RouteAmountMatching
         for edge in edge_records:  # NEW: RouteAmountMatching
@@ -1563,6 +1645,7 @@ class MultiHopTracer:
         candidates = []  # NEW: RouteAmountMatching
         paths_scanned = 0  # NEW: RouteAmountMatching
         candidate_paths_found = 0  # NEW: RouteAmountMatching
+        unknown_paths_found = 0  # NEW: TraceCompleteness
         truncated = False  # NEW: RouteAmountMatching
         candidates_truncated = False  # NEW: RouteAmountMatching
         for middle in sorted(G.nodes(), key=str):  # NEW: RouteAmountMatching
@@ -1579,6 +1662,8 @@ class MultiHopTracer:
                     path = [source, middle, destination]  # NEW: RouteAmountMatching
                     matches = cls._route_amount_matches(G, path)  # NEW: RouteAmountMatching
                     if matches["count"] == 0:  # NEW: RouteAmountMatching
+                        if matches["status"] == "unknown":  # NEW: TraceCompleteness
+                            unknown_paths_found += 1  # NEW: TraceCompleteness
                         continue  # NEW: RouteAmountMatching
                     candidate_paths_found += 1  # NEW: RouteAmountMatching
                     if len(candidates) < max_candidates:  # NEW: RouteAmountMatching
@@ -1605,6 +1690,7 @@ class MultiHopTracer:
         return {  # NEW: RouteAmountMatching
             "candidates": candidates,  # NEW: RouteAmountMatching
             "candidate_paths_found": candidate_paths_found,  # NEW: RouteAmountMatching
+            "unknown_paths_found": unknown_paths_found,  # NEW: TraceCompleteness
             "paths_scanned": paths_scanned,  # NEW: RouteAmountMatching
             "truncated": truncated,  # NEW: RouteAmountMatching
             "candidates_truncated": candidates_truncated,  # NEW: RouteAmountMatching
@@ -1855,6 +1941,32 @@ class MultiHopTracer:
         if spoofs:
             print(f"  ⚠️  Spoof tokens at  : {len(spoofs)} address(es)")
         print(f"  Total {token} traced    : {summary.get('total_eth_traced', 0.0):.5f}")
+        fetch_status = result.get("fetch_completeness", {})  # NEW: TraceCompleteness
+        if fetch_status:  # NEW: TraceCompleteness
+            print(f"  Transaction fetches : {fetch_status.get('fetches', 0)} attempted; "  # NEW: TraceCompleteness
+                  f"{fetch_status.get('local_limit_hits', 0)} local limit(s) reached; "  # NEW: TraceCompleteness
+                  f"{fetch_status.get('provider_boundary_suspected_hits', 0)} possible provider boundary hit(s)")  # NEW: TraceCompleteness
+            print("  Coverage caveat     : provider-level completeness is not verified.")  # NEW: TraceCompleteness
+            limited_fetches = [  # NEW: TraceCompleteness
+                item for item in fetch_status.get("by_address_and_type", [])  # NEW: TraceCompleteness
+                if item.get("local_limit_reached") or item.get("provider_boundary_suspected")  # NEW: TraceCompleteness
+            ]  # NEW: TraceCompleteness
+            for item in limited_fetches[:5]:  # NEW: TraceCompleteness
+                if item.get("local_limit_reached"):  # NEW: TraceCompleteness
+                    print(  # NEW: TraceCompleteness
+                        f"    Possible truncation: {item['address'][:10]}... "  # NEW: TraceCompleteness
+                        f"depth {item['depth']} {item['transaction_type']} "  # NEW: TraceCompleteness
+                        f"returned {item['records_returned']:,} of local limit "  # NEW: TraceCompleteness
+                        f"{item['local_record_limit']:,}"  # NEW: TraceCompleteness
+                    )  # NEW: TraceCompleteness
+                else:  # NEW: TraceCompleteness
+                    print(  # NEW: TraceCompleteness
+                        f"    Possible provider response boundary (heuristic, not confirmation): "  # NEW: TraceCompleteness
+                        f"{item['address'][:10]}... depth {item['depth']} "  # NEW: TraceCompleteness
+                        f"{item['transaction_type']} returned {item['records_returned']:,} records."  # NEW: TraceCompleteness
+                    )  # NEW: TraceCompleteness
+            if len(limited_fetches) > 5:  # NEW: TraceCompleteness
+                print(f"    ... and {len(limited_fetches) - 5} more capped fetch(es).")  # NEW: TraceCompleteness
         if peel_cycles_excluded:
             print(f"  Peel-chain cycles excluded: {peel_cycles_excluded} node(s) for cycle-safe detection.")
 
@@ -2015,6 +2127,13 @@ class MultiHopTracer:
             print("  TWO-EDGE PASS-THROUGH CANDIDATES")  # NEW: RouteAmountMatching
             print(f"{'─'*60}")  # NEW: RouteAmountMatching
             print(f"  Evidence scope: {result.get('candidate_evidence_scope', 'trace_direction_only')}")  # NEW: RouteAmountMatching
+            if fetch_status.get("potentially_incomplete"):  # NEW: TraceCompleteness
+                print("  Warning: local caps or suspected provider boundaries mean candidate results may be incomplete.")  # NEW: TraceCompleteness
+            if pass_through.get("unknown_paths_found"):  # NEW: TraceCompleteness
+                print(  # NEW: TraceCompleteness
+                    f"  {pass_through['unknown_paths_found']} path(s) had missing transaction evidence; "  # NEW: TraceCompleteness
+                    "they cannot be counted as matches or non-matches."  # NEW: TraceCompleteness
+                )  # NEW: TraceCompleteness
             print(
                 f"  {pass_through.get('candidate_paths_found', len(candidate_paths))} "  # NEW: RouteAmountMatching
                 f"candidate path(s) from "  # NEW: RouteAmountMatching
@@ -2031,7 +2150,7 @@ class MultiHopTracer:
                     "paths; not all findings are listed."  # NEW: RouteAmountMatching
                 )  # NEW: RouteAmountMatching
             if not candidate_paths:  # NEW: RouteAmountMatching
-                print("  No exact asset/amount matches with ordered timestamps were found in the scanned paths.")  # NEW: RouteAmountMatching
+                print("  No candidates observed in the scanned paths; this does not establish absence of matching flows.")  # NEW: TraceCompleteness
             for candidate in candidate_paths[:10]:  # NEW: RouteAmountMatching
                 print(
                     f"\n  {candidate['source'][:10]} → {candidate['via'][:10]} "
@@ -2048,6 +2167,7 @@ class MultiHopTracer:
                 "  Candidate evidence only; it does not establish that the "
                 "same funds moved through the intermediate address."  # NEW: RouteAmountMatching
             )  # NEW: RouteAmountMatching
+            print("  Provider-level result completeness is not verified; negative findings are not conclusive.")  # NEW: TraceCompleteness
 
         print(f"\n{'═'*60}\n")
 
