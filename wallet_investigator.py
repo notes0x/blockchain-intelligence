@@ -914,6 +914,139 @@ class EtherscanClient:
 
         return all_results
 
+    # NEW: TracePagePagination — keep the established block-cursor paginator
+    # unchanged; tracing uses Etherscan's documented page/offset parameters.
+    TRACE_PAGE_SIZE = 1_000
+    TRACE_MIN_REQUEST_INTERVAL = 1 / 3
+
+    def _paginate_by_page(self, base_params: dict, max_records: int = 0,
+                          page_size: int = TRACE_PAGE_SIZE) -> list[dict]:
+        """Fetch trace records using explicit page numbers and bounded pages."""
+        if page_size <= 0:
+            raise ValueError("page_size must be greater than zero")
+        if max_records < 0:
+            raise ValueError("max_records cannot be negative")
+
+        all_results = []
+        seen_records = set()
+        page = 1
+
+        while True:
+            offset = page_size
+            if max_records > 0:
+                remaining = max_records - len(all_results)
+                if remaining <= 0:
+                    break
+                offset = min(page_size, remaining)
+
+            min_interval = max(self.rate_limit, self.TRACE_MIN_REQUEST_INTERVAL)
+            elapsed = time.time() - self._last_req
+            if elapsed < min_interval:
+                time.sleep(min_interval - elapsed)
+
+            params = {
+                **base_params,
+                "endblock": 99999999,
+                "sort": "asc",
+                "offset": offset,
+                "page": page,
+            }
+            data = self._get(params)
+            if not isinstance(data, dict) or "result" not in data:
+                raise RuntimeError(
+                    f"Malformed Etherscan response on page {page}: "
+                    "missing result field."
+                )
+            batch = data["result"]
+
+            if batch == [] or (
+                isinstance(batch, str) and "no transactions found" in batch.lower()
+            ):
+                break
+            if not isinstance(batch, list):
+                raise RuntimeError(
+                    f"Unexpected Etherscan result type on page {page}: "
+                    f"{type(batch).__name__}"
+                )
+
+            added = 0
+            for record in batch:
+                if not isinstance(record, dict):
+                    raise RuntimeError(
+                        f"Unexpected Etherscan record type on page {page}: "
+                        f"{type(record).__name__}"
+                    )
+                fingerprint = json.dumps(
+                    record, sort_keys=True, separators=(",", ":"), default=str
+                )
+                if fingerprint in seen_records:
+                    continue
+                seen_records.add(fingerprint)
+                all_results.append(record)
+                added += 1
+                if max_records > 0 and len(all_results) >= max_records:
+                    break
+
+            if added == 0:
+                raise RuntimeError(
+                    f"Etherscan page {page} returned no new records; "
+                    "stopping to avoid repeating a page indefinitely."
+                )
+
+            print(
+                f"    Fetched {len(all_results):,} records through page {page}..."
+            )
+            if len(batch) < offset or (
+                max_records > 0 and len(all_results) >= max_records
+            ):
+                break
+            page += 1
+
+        print(f"  Done. Total: {len(all_results):,} records.")
+        if max_records > 0 and len(all_results) >= max_records:
+            print(
+                f"  [!!] Trace record limit ({max_records:,}) reached; "
+                "additional records, if any, were not fetched."
+            )
+        return all_results
+
+    def get_normal_transactions_paged(self, address: str, start_block: int = 0,
+                                     max_records: int = 0) -> list[dict]:
+        """NEW: TracePagePagination — paginated normal transactions for tracing."""
+        print(f"  [*] Fetching normal transactions from block {start_block:,}...")
+        return self._paginate_by_page({
+            "module": "account",
+            "action": "txlist",
+            "address": address,
+            "startblock": start_block,
+        }, max_records=max_records)
+
+    def get_internal_transactions_paged(self, address: str, start_block: int = 0,
+                                        max_records: int = 0) -> list[dict]:
+        """NEW: TracePagePagination — paginated internal transactions for tracing."""
+        print("  [*] Fetching internal transactions...")
+        return self._paginate_by_page({
+            "module": "account",
+            "action": "txlistinternal",
+            "address": address,
+            "startblock": start_block,
+        }, max_records=max_records)
+
+    def get_erc20_transfers_paged(self, address: str, start_block: int = 0,
+                                  contract_address: str = None,
+                                  max_records: int = 0) -> list[dict]:
+        """NEW: TracePagePagination — paginated ERC-20 transfers for tracing."""
+        print("  [*] Fetching ERC-20 transfers...")
+        params = {
+            "module": "account",
+            "action": "tokentx",
+            "address": address,
+            "startblock": start_block,
+        }
+        if contract_address:
+            params["contractaddress"] = contract_address
+        return self._paginate_by_page(params, max_records=max_records)
+
     def get_normal_transactions(self, address: str, start_block: int = 0,
                                 max_records: int = 0) -> list[dict]:
         print(f"  [*] Fetching normal transactions from block {start_block:,}...")

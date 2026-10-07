@@ -29,6 +29,14 @@ Full-stack wallet profiler. Given a wallet address, produces a structured intell
 ### `multi_hop_tracer.py`
 BFS-based multi-hop fund tracer. Follows ETH flows forward (where did money go?) or backward (where did money come from?) across multiple hops with intelligent halt logic to avoid expanding into infrastructure.
 
+Trace transaction retrieval uses explicit Etherscan `page`/`offset` requests
+(1,000 records per request) for normal, internal, and ERC-20 transfers. This
+allows traces to continue beyond a single response page; deeper BFS requests
+still respect the configured local record cap. Each additional page consumes
+API quota and is rate-limited. A completed page scan is not a guarantee of
+provider-side completeness, and hitting the local cap is reported as possible
+truncation.
+
 ---
 
 ## Layer 2: Intelligence Platform (Monitoring)

@@ -561,21 +561,16 @@ class MultiHopTracer:
     # All downstream hops are capped here. Raise this if you need deeper
     # data on intermediate wallets, but expect longer run times.
     MAX_BFS_RECORDS = 30_000
-    SUSPECTED_PROVIDER_RESULT_BOUNDARIES = (1_000, 10_000)  # NEW: TraceCompleteness
 
     @staticmethod
     def _fetch_completeness_entry(address, depth, tx_type, returned, local_limit, requested=True, reason=None):  # NEW: TraceCompleteness
         """Describe local record-cap status without claiming provider completeness."""  # NEW: TraceCompleteness
         limit_reached = bool(requested and local_limit > 0 and returned >= local_limit)  # NEW: TraceCompleteness
-        provider_boundary_suspected = bool(  # NEW: TraceCompleteness
-            requested and returned in MultiHopTracer.SUSPECTED_PROVIDER_RESULT_BOUNDARIES  # NEW: TraceCompleteness
-        )  # NEW: TraceCompleteness
+        provider_boundary_suspected = False  # NEW: TracePagePagination — trace fetches now request subsequent pages.
         if not requested:  # NEW: TraceCompleteness
             status = "not_requested"  # NEW: TraceCompleteness
         elif limit_reached:  # NEW: TraceCompleteness
             status = "possible_truncation_local_limit_reached"  # NEW: TraceCompleteness
-        elif provider_boundary_suspected:  # NEW: TraceCompleteness
-            status = "possible_provider_response_boundary"  # NEW: TraceCompleteness
         else:  # NEW: TraceCompleteness
             status = "returned_below_local_limit_provider_completeness_unverified"  # NEW: TraceCompleteness
         return {  # NEW: TraceCompleteness
@@ -606,7 +601,6 @@ class MultiHopTracer:
             "provider_completeness_verified": False,  # NEW: TraceCompleteness
             "coverage_note": (  # NEW: TraceCompleteness
                 "A local record limit was reached for one or more address/type fetches; those results may be truncated. "  # NEW: TraceCompleteness
-                "Common exact response sizes are flagged as possible provider boundaries, not confirmed truncation. "  # NEW: TraceCompleteness
                 "Other below-limit results only show that this tool's cap was not reached; provider-level completeness is not verified."  # NEW: TraceCompleteness
             ),  # NEW: TraceCompleteness
         }  # NEW: TraceCompleteness
@@ -696,9 +690,9 @@ class MultiHopTracer:
             bfs_max_records = 0 if depth == 0 else self.MAX_BFS_RECORDS
 
             time.sleep(sleep_between)
-            raw_txs      = self.etherscan.get_normal_transactions(
+            raw_txs      = self.etherscan.get_normal_transactions_paged(  # NEW: TracePagePagination
                 current_addr, max_records=bfs_max_records)
-            raw_internal = self.etherscan.get_internal_transactions(
+            raw_internal = self.etherscan.get_internal_transactions_paged(  # NEW: TracePagePagination
                 current_addr, max_records=bfs_max_records)
             fetch_completeness.append(self._fetch_completeness_entry(  # NEW: TraceCompleteness
                 current_addr, depth, "normal", len(raw_txs), bfs_max_records  # NEW: TraceCompleteness
@@ -962,7 +956,7 @@ class MultiHopTracer:
             erc20_next    = pd.Series(dtype=str)
             spoof_symbols = []   # homoglyph / fake tokens flagged at this hop
             if trace_tokens:
-                raw_erc20 = self.etherscan.get_erc20_transfers(
+                raw_erc20 = self.etherscan.get_erc20_transfers_paged(  # NEW: TracePagePagination
                     current_addr, max_records=bfs_max_records)
                 fetch_completeness.append(self._fetch_completeness_entry(  # NEW: TraceCompleteness
                     current_addr, depth, "erc20", len(raw_erc20), bfs_max_records  # NEW: TraceCompleteness
@@ -1944,12 +1938,11 @@ class MultiHopTracer:
         fetch_status = result.get("fetch_completeness", {})  # NEW: TraceCompleteness
         if fetch_status:  # NEW: TraceCompleteness
             print(f"  Transaction fetches : {fetch_status.get('fetches', 0)} attempted; "  # NEW: TraceCompleteness
-                  f"{fetch_status.get('local_limit_hits', 0)} local limit(s) reached; "  # NEW: TraceCompleteness
-                  f"{fetch_status.get('provider_boundary_suspected_hits', 0)} possible provider boundary hit(s)")  # NEW: TraceCompleteness
+                  f"{fetch_status.get('local_limit_hits', 0)} local limit(s) reached")  # NEW: TraceCompleteness
             print("  Coverage caveat     : provider-level completeness is not verified.")  # NEW: TraceCompleteness
             limited_fetches = [  # NEW: TraceCompleteness
                 item for item in fetch_status.get("by_address_and_type", [])  # NEW: TraceCompleteness
-                if item.get("local_limit_reached") or item.get("provider_boundary_suspected")  # NEW: TraceCompleteness
+                if item.get("local_limit_reached")  # NEW: TraceCompleteness
             ]  # NEW: TraceCompleteness
             for item in limited_fetches[:5]:  # NEW: TraceCompleteness
                 if item.get("local_limit_reached"):  # NEW: TraceCompleteness
@@ -1958,12 +1951,6 @@ class MultiHopTracer:
                         f"depth {item['depth']} {item['transaction_type']} "  # NEW: TraceCompleteness
                         f"returned {item['records_returned']:,} of local limit "  # NEW: TraceCompleteness
                         f"{item['local_record_limit']:,}"  # NEW: TraceCompleteness
-                    )  # NEW: TraceCompleteness
-                else:  # NEW: TraceCompleteness
-                    print(  # NEW: TraceCompleteness
-                        f"    Possible provider response boundary (heuristic, not confirmation): "  # NEW: TraceCompleteness
-                        f"{item['address'][:10]}... depth {item['depth']} "  # NEW: TraceCompleteness
-                        f"{item['transaction_type']} returned {item['records_returned']:,} records."  # NEW: TraceCompleteness
                     )  # NEW: TraceCompleteness
             if len(limited_fetches) > 5:  # NEW: TraceCompleteness
                 print(f"    ... and {len(limited_fetches) - 5} more capped fetch(es).")  # NEW: TraceCompleteness
@@ -2128,7 +2115,7 @@ class MultiHopTracer:
             print(f"{'─'*60}")  # NEW: RouteAmountMatching
             print(f"  Evidence scope: {result.get('candidate_evidence_scope', 'trace_direction_only')}")  # NEW: RouteAmountMatching
             if fetch_status.get("potentially_incomplete"):  # NEW: TraceCompleteness
-                print("  Warning: local caps or suspected provider boundaries mean candidate results may be incomplete.")  # NEW: TraceCompleteness
+                print("  Warning: local record caps mean candidate results may be incomplete.")  # NEW: TracePagePagination
             if pass_through.get("unknown_paths_found"):  # NEW: TraceCompleteness
                 print(  # NEW: TraceCompleteness
                     f"  {pass_through['unknown_paths_found']} path(s) had missing transaction evidence; "  # NEW: TraceCompleteness
