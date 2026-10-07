@@ -30,6 +30,7 @@ CLI:
     python multi_hop_tracer.py <address> [forward|backward] [depth] [min_eth] [chain]
 """
 
+import argparse
 import os
 import copy  # NEW: TraceCompleteness
 import sys
@@ -605,6 +606,10 @@ class MultiHopTracer:
             ),  # NEW: TraceCompleteness
         }  # NEW: TraceCompleteness
 
+    @classmethod
+    def _record_cap_for_depth(cls, depth, seed_max_records):
+        return seed_max_records if depth == 0 else cls.MAX_BFS_RECORDS
+
     # ── CORE TRACE ───────────────────────────────────────────────
 
     def trace(
@@ -619,7 +624,15 @@ class MultiHopTracer:
         min_token_usd: float = 100.0,
         min_usd:       float = None,  # NEW: Feature3(USD trace)
         include_seed_opposite_direction_candidates: bool = False,  # NEW: RouteAmountMatching
+        start_block:   int   = 0,
+        end_block:     int   = EtherscanClient.TRACE_MAX_BLOCK,
+        seed_max_records: int = 0,
     ) -> dict:
+        if start_block < 0 or end_block < start_block:
+            raise ValueError("block range must satisfy 0 <= start_block <= end_block")
+        if seed_max_records < 0:
+            raise ValueError("seed_max_records cannot be negative")
+
         print(f"\n{'='*60}")
         print(f"  MULTI-HOP TRACE")
         print(f"  Seed         : {seed_address}")
@@ -631,8 +644,10 @@ class MultiHopTracer:
         print(f"  Min ETH      : {min_eth} {self.chain_cfg['native_token']}")
         print(f"  Min USD      : {'$' + format(min_usd, ',.2f') if min_usd is not None else 'off (ETH-only)'}")  # NEW: Feature3(USD trace)
         print(f"  Token tracing: {'ON (min ${:.0f})'.format(min_token_usd) if trace_tokens else 'OFF'}")
+        print(f"  Block range  : {start_block:,}–{end_block:,}")
+        print(f"  Seed rec. cap: {seed_max_records:,} (0 = unlimited)")
         print(f"  Vol. limit   : nonce > {NodeClassifier.HIGH_VOLUME_THRESHOLD:,}")
-        print(f"  BFS rec. cap : {self.MAX_BFS_RECORDS:,} per tx type per hop (seed unlimited)")
+        print(f"  BFS rec. cap : {self.MAX_BFS_RECORDS:,} per tx type per downstream hop")
         print(f"{'='*60}\n")
 
         seed              = seed_address.lower()
@@ -679,30 +694,30 @@ class MultiHopTracer:
                 continue
 
             # ── Record limit for BFS hops ─────────────────────────
-            # The seed wallet (depth=0) is always fetched in full —
-            # it's your investigation target and you need complete data.
-            # All downstream hops are capped to prevent runaway fetches
-            # on high-volume wallets that slipped past the probe check.
+            # The seed is unlimited by default; an explicit seed cap can
+            # bound it. Downstream hops always use the BFS cap.
             # The probe fires BEFORE classification, so a wallet that
             # returned <10k across all types in the probe but actually
             # has more (e.g. new activity since probe) can still slip
             # through. The cap is the last safety net.
-            bfs_max_records = 0 if depth == 0 else self.MAX_BFS_RECORDS
+            fetch_record_cap = self._record_cap_for_depth(depth, seed_max_records)
 
             time.sleep(sleep_between)
             raw_txs      = self.etherscan.get_normal_transactions_paged(  # NEW: TracePagePagination
-                current_addr, max_records=bfs_max_records)
+                current_addr, start_block=start_block,
+                max_records=fetch_record_cap, end_block=end_block)
             raw_internal = self.etherscan.get_internal_transactions_paged(  # NEW: TracePagePagination
-                current_addr, max_records=bfs_max_records)
+                current_addr, start_block=start_block,
+                max_records=fetch_record_cap, end_block=end_block)
             fetch_completeness.append(self._fetch_completeness_entry(  # NEW: TraceCompleteness
-                current_addr, depth, "normal", len(raw_txs), bfs_max_records  # NEW: TraceCompleteness
+                current_addr, depth, "normal", len(raw_txs), fetch_record_cap  # NEW: TraceCompleteness
             ))  # NEW: TraceCompleteness
             fetch_completeness.append(self._fetch_completeness_entry(  # NEW: TraceCompleteness
-                current_addr, depth, "internal", len(raw_internal), bfs_max_records  # NEW: TraceCompleteness
+                current_addr, depth, "internal", len(raw_internal), fetch_record_cap  # NEW: TraceCompleteness
             ))  # NEW: TraceCompleteness
             if not raw_txs and not raw_internal:
                 fetch_completeness.append(self._fetch_completeness_entry(  # NEW: TraceCompleteness
-                    current_addr, depth, "erc20", 0, bfs_max_records,  # NEW: TraceCompleteness
+                    current_addr, depth, "erc20", 0, fetch_record_cap,  # NEW: TraceCompleteness
                     requested=False,  # NEW: TraceCompleteness
                     reason=(  # NEW: TraceCompleteness
                         "disabled_by_trace_tokens" if not trace_tokens  # NEW: TraceCompleteness
@@ -957,9 +972,10 @@ class MultiHopTracer:
             spoof_symbols = []   # homoglyph / fake tokens flagged at this hop
             if trace_tokens:
                 raw_erc20 = self.etherscan.get_erc20_transfers_paged(  # NEW: TracePagePagination
-                    current_addr, max_records=bfs_max_records)
+                    current_addr, start_block=start_block,
+                    max_records=fetch_record_cap, end_block=end_block)
                 fetch_completeness.append(self._fetch_completeness_entry(  # NEW: TraceCompleteness
-                    current_addr, depth, "erc20", len(raw_erc20), bfs_max_records  # NEW: TraceCompleteness
+                    current_addr, depth, "erc20", len(raw_erc20), fetch_record_cap  # NEW: TraceCompleteness
                 ))  # NEW: TraceCompleteness
                 if raw_erc20:
                     erc20_df = self.normalizer.erc20_transfers(raw_erc20, current_addr)
@@ -1124,7 +1140,7 @@ class MultiHopTracer:
                             ]["from"].dropna()
             else:  # NEW: TraceCompleteness
                 fetch_completeness.append(self._fetch_completeness_entry(  # NEW: TraceCompleteness
-                    current_addr, depth, "erc20", 0, bfs_max_records,  # NEW: TraceCompleteness
+                    current_addr, depth, "erc20", 0, fetch_record_cap,  # NEW: TraceCompleteness
                     requested=False, reason="disabled_by_trace_tokens"  # NEW: TraceCompleteness
                 ))  # NEW: TraceCompleteness
 
@@ -1241,6 +1257,15 @@ class MultiHopTracer:
         route_paths = self.find_paths_to_exchanges(G, seed)  # NEW: RouteAmountMatching
         all_path_candidates = self.find_two_edge_amount_candidates(candidate_graph)  # NEW: RouteAmountMatching
         fetch_completeness_summary = self._summarize_fetch_completeness(fetch_completeness)  # NEW: TraceCompleteness
+        block_range_limited = (
+            start_block > 0 or end_block < EtherscanClient.TRACE_MAX_BLOCK
+        )
+        fetch_completeness_summary["block_range_limited"] = block_range_limited
+        if block_range_limited:
+            fetch_completeness_summary["potentially_incomplete"] = True
+            fetch_completeness_summary["coverage_note"] += (
+                " The requested block range excludes activity outside its bounds."
+            )
         return {
             "seed":                seed,
             "chain":               self.chain,
@@ -1263,6 +1288,13 @@ class MultiHopTracer:
                 **fetch_completeness_summary,  # NEW: TraceCompleteness
                 "by_address_and_type": fetch_completeness,  # NEW: TraceCompleteness
             },  # NEW: TraceCompleteness
+            "fetch_scope": {
+                "start_block": start_block,
+                "end_block": end_block,
+                "seed_record_cap_per_type": seed_max_records,
+                "downstream_record_cap_per_type": self.MAX_BFS_RECORDS,
+                "trace_tokens": trace_tokens,
+            },
             "unknown_high_volume": pd.DataFrame(unknown_hv).drop_duplicates(subset="address")
                                    if unknown_hv else pd.DataFrame(),
         }
@@ -2115,7 +2147,7 @@ class MultiHopTracer:
             print(f"{'─'*60}")  # NEW: RouteAmountMatching
             print(f"  Evidence scope: {result.get('candidate_evidence_scope', 'trace_direction_only')}")  # NEW: RouteAmountMatching
             if fetch_status.get("potentially_incomplete"):  # NEW: TraceCompleteness
-                print("  Warning: local record caps mean candidate results may be incomplete.")  # NEW: TracePagePagination
+                print("  Warning: requested block range or local record caps mean candidate results may be incomplete.")  # NEW: TracePagePagination
             if pass_through.get("unknown_paths_found"):  # NEW: TraceCompleteness
                 print(  # NEW: TraceCompleteness
                     f"  {pass_through['unknown_paths_found']} path(s) had missing transaction evidence; "  # NEW: TraceCompleteness
@@ -2487,40 +2519,91 @@ class MempoolWatcher:  # NEW: MempoolWatcher
 
         print("[MempoolWatcher] Stopped.")  # NEW: MempoolWatcher
 
-if __name__ == "__main__":
-    include_seed_opposite_direction_candidates = (  # NEW: RouteAmountMatching
-        "--include-seed-opposite-direction-candidates" in sys.argv[1:]  # NEW: RouteAmountMatching
-    )  # NEW: RouteAmountMatching
-    cli_args = [  # NEW: RouteAmountMatching
-        arg for arg in sys.argv[1:]  # NEW: RouteAmountMatching
-        if arg != "--include-seed-opposite-direction-candidates"  # NEW: RouteAmountMatching
-    ]  # NEW: RouteAmountMatching
-    if len(cli_args) < 1:
-        print("Usage: python multi_hop_tracer.py <address> [forward|backward] [depth] [min_eth] [chain] [min_usd] [--include-seed-opposite-direction-candidates]")
-        sys.exit(1)
+def _non_negative_int(value):
+    parsed = int(value)
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be zero or greater")
+    return parsed
 
-    target      = cli_args[0]
-    direction   = cli_args[1] if len(cli_args) > 1 else "forward"
-    max_depth   = int(cli_args[2])   if len(cli_args) > 2 else 3
-    min_eth     = float(cli_args[3]) if len(cli_args) > 3 else 0.001
-    chain       = cli_args[4]        if len(cli_args) > 4 else "ethereum"
-    min_usd_arg = cli_args[5]        if len(cli_args) > 5 else ""  # NEW: Feature3(USD trace)
-    min_usd     = float(min_usd_arg) if min_usd_arg not in ("", "None") else None  # NEW: Feature3(USD trace)
 
-    tracer = MultiHopTracer(chain=chain)
+def _parse_trace_cli_args(argv):
+    parser = argparse.ArgumentParser(
+        description="Trace native-asset and token flows across wallet hops."
+    )
+    parser.add_argument("trace_args", nargs="*")
+    parser.add_argument(
+        "--include-seed-opposite-direction-candidates",
+        action="store_true",
+        help="include opposite-direction seed edges for candidate matching only",
+    )
+    parser.add_argument("--start-block", type=_non_negative_int, default=0)
+    parser.add_argument(
+        "--end-block",
+        type=_non_negative_int,
+        default=EtherscanClient.TRACE_MAX_BLOCK,
+    )
+    parser.add_argument(
+        "--seed-record-cap",
+        type=_non_negative_int,
+        default=0,
+        help="maximum records per type at the seed (0 means unlimited)",
+    )
+    parser.add_argument(
+        "--no-token-tracing",
+        dest="trace_tokens",
+        action="store_false",
+        help="skip ERC-20 history requests",
+    )
+    parser.set_defaults(trace_tokens=True)
+    args = parser.parse_args(argv)
+    if not args.trace_args:
+        parser.error("an address is required")
+    if len(args.trace_args) > 6:
+        parser.error("expected at most 6 positional trace arguments")
+    if args.end_block < args.start_block:
+        parser.error("--end-block must be greater than or equal to --start-block")
+
+    positional = args.trace_args
+    min_usd_arg = positional[5] if len(positional) > 5 else ""
+    return {
+        "target": positional[0],
+        "direction": positional[1] if len(positional) > 1 else "forward",
+        "max_depth": int(positional[2]) if len(positional) > 2 else 3,
+        "min_eth": float(positional[3]) if len(positional) > 3 else 0.001,
+        "chain": positional[4] if len(positional) > 4 else "ethereum",
+        "min_usd": float(min_usd_arg)
+        if min_usd_arg not in ("", "None") else None,
+        "include_seed_opposite_direction_candidates":
+            args.include_seed_opposite_direction_candidates,
+        "start_block": args.start_block,
+        "end_block": args.end_block,
+        "seed_max_records": args.seed_record_cap,
+        "trace_tokens": args.trace_tokens,
+    }
+
+
+def main(argv=None):
+    options = _parse_trace_cli_args(argv)
+    target = options["target"]
+    direction = options["direction"]
+    tracer = MultiHopTracer(chain=options["chain"])
     result = tracer.trace(
         seed_address=target,
-        max_depth=max_depth,
-        direction=direction,
-        min_eth=min_eth,
+        max_depth=options["max_depth"],
+        direction=options["direction"],
+        min_eth=options["min_eth"],
         max_nodes=100,
-        min_usd=min_usd,  # NEW: Feature3(USD trace)
-        include_seed_opposite_direction_candidates=include_seed_opposite_direction_candidates,  # NEW: RouteAmountMatching
+        min_usd=options["min_usd"],
+        include_seed_opposite_direction_candidates=
+            options["include_seed_opposite_direction_candidates"],
+        start_block=options["start_block"],
+        end_block=options["end_block"],
+        seed_max_records=options["seed_max_records"],
+        trace_tokens=options["trace_tokens"],
     )
     tracer.print_trace(result)
 
-    # ── Save outputs ─────────────────────────────────────────────
-    short   = f"{target[:8]}...{target[-4:]}"
+    short = f"{target[:8]}...{target[-4:]}"
     out_dir = os.path.join(_SCRIPT_DIR, short)
     os.makedirs(out_dir, exist_ok=True)
 
@@ -2591,3 +2674,7 @@ if __name__ == "__main__":
             signal_path = os.path.join(out_dir, f"token_flows_{short}_{direction}_signal.csv")
             signal_df.to_csv(signal_path, index=False)
             print(f"[+] Token flows saved (signal only): {signal_path}")
+
+
+if __name__ == "__main__":
+    main()

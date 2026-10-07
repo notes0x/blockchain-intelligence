@@ -832,6 +832,10 @@ class TestErrorsAreJsonNotHtml:
             "status": "done",
             "chain": "ethereum",
             "depth": 2,
+            "start_block": 100,
+            "end_block": 200,
+            "seed_record_cap": 5000,
+            "trace_tokens": False,
         })
 
         resp = client.get(f"/api/trace/result/{job_id}")
@@ -843,6 +847,10 @@ class TestErrorsAreJsonNotHtml:
         assert data["result_id"] == f"trace:{job_id}"
         assert data["status"] == "completed"
         assert data["request"]["seed_address"] == address
+        assert data["request"]["start_block"] == 100
+        assert data["request"]["end_block"] == 200
+        assert data["request"]["seed_record_cap_per_type"] == 5000
+        assert data["request"]["trace_tokens"] is False
         assert len(data["edges"]) == 1
         assert len(data["nodes"]) == 2
 
@@ -1683,14 +1691,17 @@ class TestTraceMinUsd:
                             json={"address": "0x1234567890123456789012345678901234567890",
                                   "min_usd": 50})
         assert resp.status_code == 200
-        assert captured["cmd"][-1] == "50"
+        assert captured["cmd"][7] == "50"
 
     def test_min_usd_empty_string_when_absent(self, client, monkeypatch):
         captured = self._capture_cmd(monkeypatch)
         resp = client.post("/api/trace",
                             json={"address": "0x1234567890123456789012345678901234567890"})
         assert resp.status_code == 200
-        assert captured["cmd"][-1] == ""
+        assert captured["cmd"][7] == ""
+        assert "--start-block" in captured["cmd"]
+        assert "--end-block" in captured["cmd"]
+        assert "--seed-record-cap" in captured["cmd"]
 
     def test_cmd_arg_order_unchanged_ahead_of_min_usd(self, client, monkeypatch):
         captured = self._capture_cmd(monkeypatch)
@@ -1700,10 +1711,54 @@ class TestTraceMinUsd:
                                   "chain": "arbitrum", "min_usd": 25})
         assert resp.status_code == 200
         cmd = captured["cmd"]
-        assert cmd[-6:] == [
+        assert cmd[2:8] == [
             "0x1234567890123456789012345678901234567890",
             "backward", "4", "0.5", "arbitrum", "25",
         ]
+
+    def test_custom_fetch_controls_are_forwarded_and_saved_in_job_metadata(
+        self, client, monkeypatch
+    ):
+        captured = self._capture_cmd(monkeypatch)
+        resp = client.post(
+            "/api/trace",
+            json={
+                "address": "0x1234567890123456789012345678901234567890",
+                "start_block": 100,
+                "end_block": 200,
+                "seed_record_cap": 5000,
+                "trace_tokens": False,
+            },
+        )
+
+        assert resp.status_code == 200
+        assert captured["cmd"][-7:] == [
+            "--start-block", "100",
+            "--end-block", "200",
+            "--seed-record-cap", "5000",
+            "--no-token-tracing",
+        ]
+        assert captured["meta"]["start_block"] == 100
+        assert captured["meta"]["end_block"] == 200
+        assert captured["meta"]["seed_record_cap"] == 5000
+        assert captured["meta"]["trace_tokens"] is False
+
+    @pytest.mark.parametrize(
+        ("payload", "error"),
+        [
+            ({"start_block": -1}, "start_block"),
+            ({"end_block": "latest"}, "end_block"),
+            ({"seed_record_cap": 1.5}, "seed_record_cap"),
+            ({"start_block": 10, "end_block": 9}, "end_block"),
+            ({"trace_tokens": "false"}, "trace_tokens"),
+        ],
+    )
+    def test_invalid_fetch_controls_return_400(self, client, payload, error):
+        payload["address"] = "0x1234567890123456789012345678901234567890"
+        resp = client.post("/api/trace", json=payload)
+
+        assert resp.status_code == 400
+        assert error in resp.get_json()["error"]
 
 
 class TestStateEndpoint:

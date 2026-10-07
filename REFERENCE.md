@@ -40,6 +40,27 @@ python wallet_investigator.py 0xADDRESS avalanche
 python multi_hop_tracer.py <address> <direction> <depth> <min_eth> <chain> [min_usd]
 ```
 
+Optional fetch controls apply to the full trace unless described as seed-only:
+
+```bash
+--start-block <block>       First block to query (default 0)
+--end-block <block>         Last block to query (default 99999999)
+--seed-record-cap <count>   Per transaction type at the seed; 0 is unlimited
+--no-token-tracing          Skip ERC-20 transaction requests and follow-through
+```
+
+The downstream BFS cap remains 30,000 records per transaction type. A selected
+block range excludes activity outside that range; a record cap can truncate
+matching history. The trace reports local cap hits, and provider-level
+completeness remains unverified.
+
+```bash
+# Scan a bounded block interval, cap seed history, and omit ERC-20 requests
+python multi_hop_tracer.py 0xADDRESS forward 2 20 ethereum \
+  --start-block 21000000 --end-block 26140000 \
+  --seed-record-cap 5000 --no-token-tracing
+```
+
 > **`min_usd` (optional 6th argument — added July 2026).** When supplied, edges are
 > priced in USD (DefiLlama) and the trace filters on **USD value** instead of ETH:
 > ERC-20/stablecoin transfers become graph edges (not just ETH), and `min_eth`

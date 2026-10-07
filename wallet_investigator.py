@@ -918,14 +918,19 @@ class EtherscanClient:
     # unchanged; tracing uses Etherscan's documented page/offset parameters.
     TRACE_PAGE_SIZE = 1_000
     TRACE_MIN_REQUEST_INTERVAL = 1 / 3
+    TRACE_MAX_BLOCK = 99_999_999
 
     def _paginate_by_page(self, base_params: dict, max_records: int = 0,
-                          page_size: int = TRACE_PAGE_SIZE) -> list[dict]:
+                          page_size: int = TRACE_PAGE_SIZE,
+                          end_block: int = TRACE_MAX_BLOCK) -> list[dict]:
         """Fetch trace records using explicit page numbers and bounded pages."""
         if page_size <= 0:
             raise ValueError("page_size must be greater than zero")
         if max_records < 0:
             raise ValueError("max_records cannot be negative")
+        start_block = int(base_params.get("startblock", 0))
+        if start_block < 0 or end_block < start_block:
+            raise ValueError("block range must satisfy 0 <= start_block <= end_block")
 
         all_results = []
         seen_records = set()
@@ -946,7 +951,7 @@ class EtherscanClient:
 
             params = {
                 **base_params,
-                "endblock": 99999999,
+                "endblock": end_block,
                 "sort": "asc",
                 "offset": offset,
                 "page": page,
@@ -1011,7 +1016,8 @@ class EtherscanClient:
         return all_results
 
     def get_normal_transactions_paged(self, address: str, start_block: int = 0,
-                                     max_records: int = 0) -> list[dict]:
+                                     max_records: int = 0,
+                                     end_block: int = TRACE_MAX_BLOCK) -> list[dict]:
         """NEW: TracePagePagination — paginated normal transactions for tracing."""
         print(f"  [*] Fetching normal transactions from block {start_block:,}...")
         return self._paginate_by_page({
@@ -1019,10 +1025,11 @@ class EtherscanClient:
             "action": "txlist",
             "address": address,
             "startblock": start_block,
-        }, max_records=max_records)
+        }, max_records=max_records, end_block=end_block)
 
     def get_internal_transactions_paged(self, address: str, start_block: int = 0,
-                                        max_records: int = 0) -> list[dict]:
+                                        max_records: int = 0,
+                                        end_block: int = TRACE_MAX_BLOCK) -> list[dict]:
         """NEW: TracePagePagination — paginated internal transactions for tracing."""
         print("  [*] Fetching internal transactions...")
         return self._paginate_by_page({
@@ -1030,11 +1037,12 @@ class EtherscanClient:
             "action": "txlistinternal",
             "address": address,
             "startblock": start_block,
-        }, max_records=max_records)
+        }, max_records=max_records, end_block=end_block)
 
     def get_erc20_transfers_paged(self, address: str, start_block: int = 0,
                                   contract_address: str = None,
-                                  max_records: int = 0) -> list[dict]:
+                                  max_records: int = 0,
+                                  end_block: int = TRACE_MAX_BLOCK) -> list[dict]:
         """NEW: TracePagePagination — paginated ERC-20 transfers for tracing."""
         print("  [*] Fetching ERC-20 transfers...")
         params = {
@@ -1045,7 +1053,9 @@ class EtherscanClient:
         }
         if contract_address:
             params["contractaddress"] = contract_address
-        return self._paginate_by_page(params, max_records=max_records)
+        return self._paginate_by_page(
+            params, max_records=max_records, end_block=end_block
+        )
 
     def get_normal_transactions(self, address: str, start_block: int = 0,
                                 max_records: int = 0) -> list[dict]:

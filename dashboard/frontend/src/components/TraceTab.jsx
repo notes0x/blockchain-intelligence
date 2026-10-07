@@ -122,7 +122,8 @@ function TerminalIcon() {
   );
 }
 
-// job prop = { jobId, address, chain, direction, depth, minEth, minUsd } | null — lifted from App.jsx.
+// job prop = { jobId, address, chain, direction, depth, minEth, minUsd,
+//              startBlock, endBlock, seedRecordCap, traceTokens } | null — lifted from App.jsx.
 // Lazy initialisers read it once on mount; subsequent prop changes are ignored by useState.
 export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDirection = null, onConsumed, onInvestigate, caseSnapshot = null, onCaseSnapshotConsumed }) {
   const { activeCaseId } = useActiveCase(); // NEW: ActiveCase
@@ -138,6 +139,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
   // NEW: Feature3(USD trace) — optional USD threshold alongside min ETH. Blank
   // by default so an unset value doesn't change existing ETH-only behavior.
   const [minUsd, setMinUsd] = useState(() => job?.minUsd ?? "");
+  const [startBlock, setStartBlock] = useState(() => job?.startBlock ?? "");
+  const [endBlock, setEndBlock] = useState(() => job?.endBlock ?? "");
+  const [seedRecordCap, setSeedRecordCap] = useState(() => job?.seedRecordCap ?? "");
+  const [traceTokens, setTraceTokens] = useState(() => job?.traceTokens ?? true);
 
   const [jobId, setJobId] = useState(() => job?.jobId ?? null);
   const [streaming, setStreaming] = useState(() => !!job?.jobId);
@@ -327,6 +332,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
     setDepth(state.depth);
     setMinEth(state.minEth);
     setMinUsd(state.minUsd ?? ""); // NEW: Feature3(USD trace)
+    setStartBlock(state.startBlock ?? "");
+    setEndBlock(state.endBlock ?? "");
+    setSeedRecordCap(state.seedRecordCap ?? "");
+    setTraceTokens(state.traceTokens ?? true);
     setChain(state.chain);
     setEdges(state.edges || []);
     setHiddenNodes(new Set(state.hiddenNodes || []));   // NEW: VisibilityWorkspace
@@ -409,6 +418,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
       setDepth(caseSnapshot.depth);
       setMinEth(caseSnapshot.minEth);
       setMinUsd(caseSnapshot.minUsd ?? ""); // NEW: Feature3(USD trace)
+      setStartBlock(caseSnapshot.startBlock ?? "");
+      setEndBlock(caseSnapshot.endBlock ?? "");
+      setSeedRecordCap(caseSnapshot.seedRecordCap ?? "");
+      setTraceTokens(caseSnapshot.traceTokens ?? true);
       setChain(caseSnapshot.chain);
       setEdges(caseSnapshot.edges || []);
       setHiddenNodes(new Set(caseSnapshot.hiddenNodes || [])); // NEW: VisibilityWorkspace
@@ -466,6 +479,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
           depth:       caseSnapshot.depth,
           minEth:      caseSnapshot.minEth,
           minUsd:      caseSnapshot.minUsd ?? "",
+          startBlock:  caseSnapshot.startBlock ?? "",
+          endBlock:    caseSnapshot.endBlock ?? "",
+          seedRecordCap: caseSnapshot.seedRecordCap ?? "",
+          traceTokens: caseSnapshot.traceTokens ?? true,
           chain:       caseSnapshot.chain,
           edges:       caseSnapshot.edges || [],
           nodes:       caseSnapshot.nodes || [],
@@ -563,6 +580,21 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
       // NEW: Feature3(USD trace) — min_usd only sent when set; blank leaves
       // the trace ETH-only (unchanged behavior).
       const minUsdNum = minUsd !== "" ? parseFloat(minUsd) : NaN;
+      const parsedStartBlock = startBlock === "" ? undefined : Number(startBlock);
+      const parsedEndBlock = endBlock === "" ? undefined : Number(endBlock);
+      const parsedSeedCap = seedRecordCap === "" ? undefined : Number(seedRecordCap);
+      if ([parsedStartBlock, parsedEndBlock, parsedSeedCap].some(
+        (value) => value !== undefined && (!Number.isSafeInteger(value) || value < 0)
+      )) {
+        setError("Block bounds and seed record cap must be non-negative whole numbers.");
+        return;
+      }
+      if (parsedStartBlock !== undefined && parsedEndBlock !== undefined &&
+          parsedEndBlock < parsedStartBlock) {
+        setError("End block must be greater than or equal to start block.");
+        return;
+      }
+
       const res = await fetch("/api/trace", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -570,11 +602,18 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
           address: addr, direction: effectiveDir, depth,
           min_eth: parseFloat(minEth) || 0.1, chain,
           min_usd: Number.isFinite(minUsdNum) ? minUsdNum : undefined,
+          start_block: parsedStartBlock,
+          end_block: parsedEndBlock,
+          seed_record_cap: parsedSeedCap,
+          trace_tokens: traceTokens,
         }),
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error || "Server error"); return; }
-      onJobStart?.({ jobId: data.job_id, address: addr, chain, direction: dir, depth, minEth, minUsd });
+      onJobStart?.({
+        jobId: data.job_id, address: addr, chain, direction: dir, depth,
+        minEth, minUsd, startBlock, endBlock, seedRecordCap, traceTokens,
+      });
       setJobId(data.job_id);
       setStreaming(true);
     } catch (e) {
@@ -660,6 +699,10 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
       depth,
       minEth: parseFloat(minEth) || 0.1,
       minUsd: minUsd === "" ? "" : (parseFloat(minUsd) || ""), // NEW: Feature3(USD trace)
+      startBlock,
+      endBlock,
+      seedRecordCap,
+      traceTokens,
       chain,
       edges,
       nodes: traceNodes.map(n => { const p = posMap.get(n.id); return p ? { ...n, x: p[0], y: p[1] } : n; }),
@@ -802,6 +845,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
                 direction, depth,
                 minEth: parseFloat(minEth) || 0.1,
                 minUsd: minUsd === "" ? "" : (parseFloat(minUsd) || ""), // NEW: Feature3(USD trace)
+                startBlock, endBlock, seedRecordCap, traceTokens,
                 chain,
                 edges: newEdges,
                 nodes: newNodes.map(n => { const p = posMap.get(n.id); return { ...n, x: p?.[0], y: p?.[1] }; }),
@@ -850,6 +894,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
                 direction, depth,
                 minEth: parseFloat(minEth) || 0.1,
                 minUsd: minUsd === "" ? "" : (parseFloat(minUsd) || ""), // NEW: Feature3(USD trace)
+                startBlock, endBlock, seedRecordCap, traceTokens,
                 chain,
                 edges: newEdges,
                 nodes: newNodes.map(n => { const p = posMap.get(n.id); return { ...n, x: p?.[0], y: p?.[1] }; }),
@@ -886,6 +931,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
                 direction, depth,
                 minEth: parseFloat(minEth) || 0.1,
                 minUsd: minUsd === "" ? "" : (parseFloat(minUsd) || ""), // NEW: Feature3(USD trace)
+                startBlock, endBlock, seedRecordCap, traceTokens,
                 chain,
                 edges: newEdges,
                 nodes: newNodes.map(n => { const p = posMap.get(n.id); return { ...n, x: p?.[0], y: p?.[1] }; }),
@@ -1122,6 +1168,9 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
               boxSizing:    "border-box",
             }}
           />
+          <div style={{ color: "var(--text-dim)", fontSize: "0.63rem", marginTop: "4px", lineHeight: 1.4 }}>
+            Filters qualifying native transfers; use fetch scope below to reduce records requested.
+          </div>
         </div>
 
         {/* NEW: Feature3(USD trace) — optional USD threshold; blank = ETH-only (unchanged behavior) */}
@@ -1146,6 +1195,56 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
               boxSizing:    "border-box",
             }}
           />
+        </div>
+
+        <div style={{ borderTop: "1px solid var(--border-normal)", paddingTop: "12px" }}>
+          <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", letterSpacing: "0.08em", marginBottom: "4px" }}>
+            FETCH SCOPE (OPTIONAL)
+          </div>
+          <div style={{ color: "var(--text-dim)", fontSize: "0.65rem", marginBottom: "9px", lineHeight: 1.4 }}>
+            Blank bounds scan full history; blank seed cap is unlimited. The cap applies separately to each transaction type.
+          </div>
+          {[
+            { label: "START BLOCK", value: startBlock, setter: setStartBlock, placeholder: "0" },
+            { label: "END BLOCK", value: endBlock, setter: setEndBlock, placeholder: "latest" },
+            { label: "SEED CAP / TX TYPE", value: seedRecordCap, setter: setSeedRecordCap, placeholder: "unlimited" },
+          ].map(({ label, value, setter, placeholder }) => (
+            <div key={label} style={{ marginBottom: "9px" }}>
+              <label style={{ fontFamily: "var(--font-mono)", fontSize: "0.58rem", color: "var(--text-secondary)", letterSpacing: "0.06em", display: "block", marginBottom: "4px" }}>
+                {label}
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={value}
+                placeholder={placeholder}
+                onChange={(e) => setter(e.target.value)}
+                style={{
+                  width: "100%", background: "var(--bg-input)",
+                  border: "1px solid var(--border-normal)",
+                  color: "var(--text-primary)", fontFamily: "var(--font-mono)",
+                  fontSize: "var(--text-xs)", borderRadius: "2px",
+                  padding: "7px 10px", outline: "none", boxSizing: "border-box",
+                }}
+              />
+            </div>
+          ))}
+          <label style={{
+            display: "flex", alignItems: "center", gap: "7px",
+            color: "var(--text-secondary)", fontSize: "0.68rem",
+            fontFamily: "var(--font-mono)", cursor: "pointer",
+          }}>
+            <input
+              type="checkbox"
+              checked={traceTokens}
+              onChange={(e) => setTraceTokens(e.target.checked)}
+            />
+            FETCH ERC-20 HISTORY
+          </label>
+          <div style={{ color: "var(--text-dim)", fontSize: "0.63rem", marginTop: "4px", lineHeight: 1.4 }}>
+            Off skips token requests and token follow-through.
+          </div>
         </div>
 
         <div>

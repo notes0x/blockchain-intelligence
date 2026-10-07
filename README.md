@@ -30,12 +30,13 @@ Full-stack wallet profiler. Given a wallet address, produces a structured intell
 BFS-based multi-hop fund tracer. Follows ETH flows forward (where did money go?) or backward (where did money come from?) across multiple hops with intelligent halt logic to avoid expanding into infrastructure.
 
 Trace transaction retrieval uses explicit Etherscan `page`/`offset` requests
-(1,000 records per request) for normal, internal, and ERC-20 transfers. This
-allows traces to continue beyond a single response page; deeper BFS requests
-still respect the configured local record cap. Each additional page consumes
-API quota and is rate-limited. A completed page scan is not a guarantee of
-provider-side completeness, and hitting the local cap is reported as possible
-truncation.
+(1,000 records per request) for normal, internal, and ERC-20 transfers. The
+dashboard and CLI allow an optional block range, an optional per-type seed
+record cap, and disabling ERC-20 history. Defaults retain full-range,
+unlimited-seed, token-enabled behavior; downstream hops remain capped at
+30,000 records per type. Each extra page consumes API quota and is
+rate-limited. A completed page scan is not a guarantee of provider-side
+completeness, and hitting a local cap is reported as possible truncation.
 
 ---
 
@@ -179,6 +180,11 @@ python multi_hop_tracer.py 0xADDRESS backward 3 0.001 [chain] [min_usd]
 # matching (does not change BFS expansion or the exported trace graph).
 python multi_hop_tracer.py 0xADDRESS forward 2 10 ethereum \
   --include-seed-opposite-direction-candidates
+
+# Bound fetch scope, limit seed records per transaction type, and skip ERC-20
+python multi_hop_tracer.py 0xADDRESS forward 2 20 ethereum \
+  --start-block 21000000 --end-block 26140000 \
+  --seed-record-cap 5000 --no-token-tracing
 ```
 
 ### Layer 2: Automated Monitoring

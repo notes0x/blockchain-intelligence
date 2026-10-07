@@ -531,6 +531,32 @@ def api_trace():
     chain = (data.get("chain") or "ethereum").strip().lower()
     min_usd_raw = data.get("min_usd")  # NEW: Feature3(USD trace)
     min_usd = str(min_usd_raw) if min_usd_raw not in (None, "") else ""  # NEW: Feature3(USD trace)
+    integer_options = {
+        "start_block": 0,
+        "end_block": 99_999_999,
+        "seed_record_cap": 0,
+    }
+    parsed_options = {}
+    for name, default in integer_options.items():
+        raw_value = data.get(name)
+        if raw_value in (None, ""):
+            parsed_options[name] = default
+            continue
+        if isinstance(raw_value, bool):
+            return jsonify({"error": f"{name} must be a non-negative integer"}), 400
+        try:
+            parsed = int(raw_value)
+        except (TypeError, ValueError):
+            return jsonify({"error": f"{name} must be a non-negative integer"}), 400
+        if parsed < 0 or str(parsed) != str(raw_value).strip():
+            return jsonify({"error": f"{name} must be a non-negative integer"}), 400
+        parsed_options[name] = parsed
+
+    if parsed_options["end_block"] < parsed_options["start_block"]:
+        return jsonify({"error": "end_block must be greater than or equal to start_block"}), 400
+    trace_tokens = data.get("trace_tokens", True)
+    if not isinstance(trace_tokens, bool):
+        return jsonify({"error": "trace_tokens must be a boolean"}), 400
     if not address:
         return jsonify({"error": "address required"}), 400
     if active_job_count() >= MAX_JOBS:
@@ -539,12 +565,20 @@ def api_trace():
     cmd = [
         sys.executable, str(PROJECT_DIR / "multi_hop_tracer.py"),
         address, direction, depth, min_eth, chain, min_usd,  # NEW: Feature3(USD trace)
+        "--start-block", str(parsed_options["start_block"]),
+        "--end-block", str(parsed_options["end_block"]),
+        "--seed-record-cap", str(parsed_options["seed_record_cap"]),
     ]
+    if not trace_tokens:
+        cmd.append("--no-token-tracing")
     job_id = spawn_job(
         cmd,
         {"type": "trace", "address": address, "direction": direction,
          "depth": depth, "min_eth": min_eth, "chain": chain,
-         "min_usd": min_usd},  # NEW: Feature3(USD trace)
+         "min_usd": min_usd, "start_block": parsed_options["start_block"],
+         "end_block": parsed_options["end_block"],
+         "seed_record_cap": parsed_options["seed_record_cap"],
+         "trace_tokens": trace_tokens},  # NEW: Feature3(USD trace)
     )
     return jsonify({"job_id": job_id})
 
@@ -748,6 +782,10 @@ def api_trace_result(job_id: str):
             "max_depth": job.get("depth"),
             "min_eth": job.get("min_eth"),
             "min_usd": job.get("min_usd") or None,
+            "start_block": job.get("start_block", 0),
+            "end_block": job.get("end_block", 99_999_999),
+            "seed_record_cap_per_type": job.get("seed_record_cap", 0),
+            "trace_tokens": job.get("trace_tokens", True),
         },
         # Legacy dashboard fields remain at the top level for compatibility.
         "edges": edges,
