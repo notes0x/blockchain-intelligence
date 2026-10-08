@@ -1,0 +1,236 @@
+# Wallet Investigation Balance-Sheet Audit
+
+**Date:** October 8, 2026
+**Status:** Critical accuracy blocker; audit only, no implementation changes made
+**Scope:** Native ETH balance-sheet calculations, ETH direction handling, recipient
+classification, counterparty totals, and dashboard display
+
+## Handoff — read before taking the next roadmap item
+
+This is an important product correctness issue. The current balance sheet is
+not yet a dependable reconciliation ledger. **The next agent must fix and
+verify the findings below before moving forward to the next roadmap feature.**
+Do not close this blocker because the UI renders, tests pass unrelated to this
+path, or the balance sheet happens to show a small residual for one wallet.
+
+The roadmap links to this audit in its mandatory agent guidance, current-status
+snapshot, and immediate work order. Implement the repair as a focused,
+test-driven accuracy change. Do not combine it with unrelated roadmap work.
+
+## Current calculation
+
+The balance sheet is built in `WalletInvestigator.get_balance_sheet()` in
+`wallet_investigator.py`.
+
+- `total_received` is the sum of normal incoming ETH value and internal
+  incoming ETH value.
+- `fees_paid` sums `gasUsed × gasPrice` for normal transactions whose top-level
+  sender is the investigated address.
+- Successful normal outgoing transaction values are grouped by the direct
+  recipient's address category: CEX, DeFi, bridge, mixer, or unknown.
+- `current_balance` is the latest native balance read by the configured RPC.
+- `unaccounted` is calculated as
+  `total_received - normal_outflows - fees_paid - current_balance`.
+- `accounted_pct` is the known-category normal outflows divided by
+  `total_received`. It measures the share sent to recognized labels; it is not
+  a reconciliation percentage.
+
+The raw transaction data is normalized in `DataNormalizer.normal_txs()` and
+`DataNormalizer.internal_txs()`. Top funders and recipients are aggregated in
+`WalletInvestigator.get_counterparties()`, then rendered through the text
+report and structured dashboard summary.
+
+## Findings
+
+### Critical — the reconciliation omits successful internal ETH outflows
+
+Internal ETH inflows are included in `total_received`, but internal outflows
+are not subtracted or categorized. Contract-mediated native-ETH transfers
+from the investigated address can therefore appear as unexplained residuals.
+The volume panel already reports internal ETH in and out, but the balance-sheet
+formula does not use internal ETH out.
+
+**Required:** Include successful internal ETH outflows in both the reconciliation
+and destination categorization, without double-counting normal transaction
+value or trace rows.
+
+### Critical — failed rows can be included as received ETH
+
+Normal incoming rows are summed without filtering `isError`. Internal rows
+are also summed without filtering failure status, and `DataNormalizer`
+currently discards the internal error field. A reverted transaction or failed
+internal call must not contribute a value transfer. Fees from a failed
+top-level transaction are still a real sender cost and should remain counted.
+
+The counterparty aggregation similarly does not exclude failed normal
+transactions, so failed rows can inflate funder/recipient amounts and counts.
+
+**Required:** Preserve success/failure state for internal transactions and
+apply success filtering consistently to transfer amounts, while retaining
+fees paid for failed top-level transactions.
+
+### Critical — RPC balance failure becomes a success-shaped zero
+
+`get_identity()` retries its live balance read and then uses `0.0` as fallback.
+The warning in console output does not prevent the returned report and
+dashboard from presenting that numeric value as a real current balance.
+
+**Required:** Keep unavailable balance distinct from a confirmed zero; propagate
+an explicit warning/error or unavailable status to the structured result.
+
+### High — Etherscan fetch failures can look like empty history
+
+`EtherscanClient._paginate()` treats a non-list result as completion without
+validating response status/message. Etherscan documents that status `0` may
+represent either no records or an error. If an error payload is treated as
+empty data, downstream metrics can display zeros without communicating that
+the investigation is incomplete.
+
+**Required:** Distinguish valid empty responses from API errors, rate limits,
+malformed responses, and incomplete pagination. Expose fetch completeness in
+the investigation result and do not label incomplete figures as reconciled.
+
+### High — fetched history and current balance can refer to different scopes
+
+Investigation supports a `start_block`, but compares the returned partial
+flows with the latest on-chain balance. A partial-history flow sum cannot
+reconcile with a live balance unless the opening balance at the beginning of
+that history window is included. Record caps and pagination limitations can
+create the same mismatch.
+
+**Required:** Either reconcile complete history from a known zero/opening
+balance, or obtain an opening balance at the history boundary and clearly
+record the exact end-block balance snapshot. If neither is available, present
+the result as partial activity, not an account reconciliation. Ensure normal
+and internal fetch pagination both report whether their full requested range
+was retrieved.
+
+### High — direct recipient labels are incomplete for service flows
+
+Outgoing categorization relies on an exact category label for the normal
+transaction's direct `to` address. An EOA call into a router is categorized by
+the router's label; native ETH transferred through internal calls is
+currently omitted; an unlabeled service falls into “unknown.” This does not
+reliably identify the ultimate economic destination or the protocol involved.
+ERC-20 transfers and swap assets are not native ETH and should not be silently
+treated as ETH flows.
+
+**Required:** Report the actual native-ETH movement endpoints available from
+normal transactions and successful internal traces. Keep “transaction call
+target” distinct from “ETH value recipient” where they differ. Classify only
+using evidenced labels and preserve an explicit unknown category. Do not imply
+that token-only DeFi, bridge, or mixer calls represent an ETH transfer.
+
+### High — counterparties are normal-transaction-only and include failures
+
+Top funders/recipients aggregate normal transaction values by direct `from`
+and `to`. They omit internal ETH transfers and currently do not filter failed
+normal transactions. For contract wallets, the figures can miss actual ETH
+counterparties. The report and dashboard also rank lists differently: the
+summary helper explicitly sorts by ETH amount, while the text report consumes
+the interaction-sorted counterparty table.
+
+**Required:** Define counterparties as native-ETH value-transfer relationships,
+aggregate successful normal and internal transfers consistently, and rank by
+the displayed ETH amount on every surface. If useful, expose call-target
+interactions separately from ETH value counterparties.
+
+### Medium — “Accounted For” label overstates what is measured
+
+`accounted_pct` divides known CEX/DeFi/bridge/mixer outflows by total receipts.
+Unknown outflows are excluded from the numerator even though they are included
+in the outflow subtraction. Thus `0.0%` can mean “no outflow recipient had a
+recognized category,” not “zero value could be accounted for.” It is not the
+percentage of inflows reconciled.
+
+**Required:** Rename/redefine it as a known-destination share, or implement a
+separate true reconciliation/completeness metric with documented numerator,
+denominator, and coverage. Never show partial or unavailable data as 0%.
+
+### Medium — fixed ETH decimal formatting hides small nonzero values
+
+The structured dashboard summary formats ETH fields to five decimals.
+Nonzero transfers below the rounding threshold can appear as `0.00000`.
+The text and dashboard paths also use different precision for some fields.
+
+**Required:** Preserve full numeric values in structured data and use a
+consistent display policy that makes small nonzero values visible (for example
+significant digits or a precision/rounding tooltip). A displayed zero must not
+conceal a nonzero amount.
+
+### Medium — USD values are not comparable between panels
+
+Normal transaction volume USD values are enriched using prices per
+transaction, while balance-sheet USD values use the ETH price at the last
+normal transaction. The screenshot shows materially different dollar totals
+for the same ETH volume as a result.
+
+**Required:** Clearly label the valuation basis and timestamp. Prefer
+transaction-time USD valuations for transaction sums, or explicitly label
+balance-sheet USD as a last-transaction spot-price estimate. Do not imply the
+two are equivalent valuations.
+
+## Recommended implementation order
+
+1. **Make source completeness and failures explicit.** Validate Etherscan
+   status/message and response shapes; track completeness for normal and
+   internal fetches; distinguish empty data, failed fetch, capped history, and
+   partial history. Replace success-shaped RPC balance fallback with an
+   explicit unavailable value and structured warning.
+2. **Normalize transfer validity and precision.** Preserve `isError` and
+   transaction/trace identifiers for internal rows; use exact integer/decimal
+   wei conversion rather than lossy floating conversion where practical. Apply
+   status filtering to all transfer aggregation while retaining actual fees
+   from failed top-level transactions.
+3. **Define a coherent reconciliation scope.** Choose and document complete
+   history or bounded-history reconciliation with opening balance. Obtain
+   current/end balance at a known block and make history coverage visible.
+   Reconcile incoming and outgoing successful normal plus internal movements
+   against fees and balance without duplication. Preserve residuals as useful
+   diagnostics, not proof by themselves of an API data gap.
+4. **Unify value-transfer classification and counterparties.** Aggregate
+   successful native-ETH movements from the same canonical transfer rows.
+   Keep call targets distinct from actual ETH recipients. Apply consistent
+   categorization and amount-based top-N ranking to CLI, structured output,
+   and dashboard.
+5. **Correct metric labels and display.** Separate known-destination share,
+   data coverage, and reconciliation residual; disclose unavailable/partial
+   states; retain small nonzero values in the UI; disclose USD valuation basis.
+6. **Add regression fixtures before marking complete.** Cover the acceptance
+   tests below using deterministic synthetic records; no live API dependency
+   should be needed for unit tests.
+
+## Acceptance criteria
+
+- A confirmed zero balance is distinguishable from an RPC read failure in CLI,
+  JSON summary, and dashboard.
+- A valid no-transactions response is distinct from API error, bad payload,
+  rate limit, and partial/capped history.
+- Failed normal and internal rows never count as ETH inflows or counterparties;
+  failed top-level transaction fees are still included in fees paid.
+- Successful internal ETH in **and** out appear in volume and the appropriate
+  reconciliation/counterparty calculations.
+- EOA-to-EOA, EOA-to-contract, contract-to-EOA, and contract-to-contract
+  native-ETH transfers are handled, including zero-value contract calls that
+  transfer tokens but no ETH.
+- Service categories derive from the actual movement/call evidence and labels;
+  unknown recipients remain visible, and labels do not claim a token flow is
+  native ETH.
+- Top funder and recipient amounts and rankings match across text and
+  dashboard views and include the explicitly documented transfer scope.
+- Partial history cannot be presented as a complete ledger reconciliation;
+  balance snapshots have a known block/scope.
+- The reconciliation residual is tested with a known synthetic ledger where
+  inflows, internal movements, fees, and end balance are all specified.
+- Small nonzero ETH values do not display as zero without an explicit
+  precision indication.
+- USD fields state and consistently follow a declared valuation basis.
+
+## Etherscan references
+
+- [Get Normal Transactions By Address (`txlist`)](https://docs.etherscan.io/api-reference/endpoint/txlist) — documents normal transaction `value` in wei, `gasUsed`, `gasPrice`, receipt status, and `isError`.
+- [Get Internal Transactions by Address (`txlistinternal`)](https://docs.etherscan.io/api-reference/endpoint/txlistinternal) — documents internal transfer `value` in wei, trace identifiers, call types, and `isError`.
+- [Get Native Balance for an Address (`balance`)](https://docs.etherscan.io/api-reference/endpoint/balance) — documents the returned native balance in wei and latest/specific block tags.
+
+Etherscan is the source for these endpoint field semantics; the product must
+still independently make completeness and reconciliation scope explicit.

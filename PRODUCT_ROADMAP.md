@@ -21,6 +21,14 @@ wallet investigation and multi-hop trace, including combined scenarios and
 dashboard output expectations, read
 [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md).
 
+**Critical accuracy blocker — wallet balance sheet:** Before moving on to the
+next roadmap item, the next agent must read and resolve the findings in
+[the October 8, 2026 balance-sheet audit](./docs/balance_sheet_audit_2026-10-08.md).
+The current ETH reconciliation can omit internal outflows, include failed
+inflows, hide data-fetch/RPC failures as empty or zero values, and compare
+partial history to a live balance. Do not treat the balance sheet as reliable
+or mark this blocker complete until the audit's acceptance criteria pass.
+
 The current read-only repository inventory and product-fit assessment is
 recorded in [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Agents must review it before
 proposing removals, migrations, or broad refactors.
@@ -1134,14 +1142,17 @@ interesting.
 
 ## 13. Current status and immediate next action
 
-**Current status snapshot (October 6, 2026):** Phase 0 is complete. Phases 1–2
+**Current status snapshot (October 8, 2026):** Phase 0 is complete. Phases 1–2
 have substantial evidence and chain-aware identity foundations; the Layer 1
 static-label change is committed on the feature branch but pending merge.
 Phase 3 remains incomplete. Phase 4's
 analyst-feedback workflow is implemented, while retrospective calibration is
 unverified. Phase 5 has a working bounded on-demand release; Phases 6–7 retain
-reporting, export, chain-of-custody, and grounded publication work. See the
-current handoff at the end of this section for the recommended order.
+reporting, export, chain-of-custody, and grounded publication work. The wallet
+balance-sheet accuracy audit is an additional critical release blocker; see
+[the audit and next-agent handoff](./docs/balance_sheet_audit_2026-10-08.md).
+Resolve and verify it before taking the next roadmap feature. See the current
+handoff at the end of this section for the recommended order.
 
 Phase 0 scope audit is complete; findings and limitations are recorded in
 [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Canonical contracts are implemented
@@ -1261,8 +1272,13 @@ The user considers AI comparison complete and wants to move on; retain these
 outcomes as limitations and do not schedule further comparison work unless
 the user reopens the feature.
 
-**Current remaining work and recommended order (October 6, 2026):**
+**Current remaining work and recommended order (October 8, 2026):**
 
+0. **Critical blocker — repair and verify wallet balance-sheet accounting
+   before moving on to any next roadmap feature.** Follow the ordered plan and
+   acceptance criteria in
+   [docs/balance_sheet_audit_2026-10-08.md](./docs/balance_sheet_audit_2026-10-08.md).
+   This is a production accuracy issue, not optional polish.
 1. Close the partial/unverified Phase 1–4 gaps identified in the October 6
    acceptance review; do not treat code presence as acceptance.
 2. Continue Phase 3 accuracy work with path-level false-positive fixtures for
