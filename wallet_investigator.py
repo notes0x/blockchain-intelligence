@@ -60,6 +60,7 @@ from collections import deque  # NEW: Feature2 (SanctionsChecker.degrees_from_sa
 from datetime import datetime, timezone
 from dotenv import load_dotenv
 from web3 import Web3
+from core.contracts import BalanceSheetMetadata, ProviderState
 
 load_dotenv()
 
@@ -760,6 +761,13 @@ class BridgeDetector:
 # ETHERSCAN CLIENT
 # ─────────────────────────────────────────────────────────────────
 
+class EtherscanHistoryFetchError(RuntimeError):
+    # NEW: BalanceSheetFetchCompleteness
+    def __init__(self, message: str, status: str = "failed"):
+        super().__init__(message)
+        self.status = status
+
+
 class EtherscanClient:
     """
     Multi-chain Etherscan API client with rate limiting and pagination.
@@ -790,6 +798,213 @@ class EtherscanClient:
         if elapsed < self.rate_limit:
             time.sleep(self.rate_limit - elapsed)
         self._last_req = time.time()
+
+    # NEW: BalanceSheetFetchCompleteness
+    def _paginate_with_completeness(
+        self,
+        base_params: dict,
+        max_records: int = 0,
+        page_size: int = 1000,
+        end_block: int | None = None,
+    ) -> tuple[list[dict], ProviderState]:
+        if page_size <= 0 or page_size > 10000:
+            raise ValueError("page_size must be between 1 and 10000")
+        if max_records < 0:
+            raise ValueError("max_records cannot be negative")
+
+        start_block = int(base_params.get("startblock", 0))
+        if start_block < 0 or (end_block is not None and end_block < start_block):
+            raise ValueError("block range must satisfy 0 <= start_block <= end_block")
+
+        action = str(base_params.get("action", "txlist"))
+        source = f"etherscan:{base_params.get('module', 'account')}/{action}"
+        query_end_block = end_block if end_block is not None else 99_999_999
+        rows = []
+        fingerprints = set()
+        page = 1
+        completeness = "complete"
+        warnings = []
+
+        while True:
+            offset = page_size
+            if max_records:
+                remaining = max_records - len(rows)
+                if remaining <= 0:
+                    completeness = "partial"
+                    warnings.append("Local record cap reached before provider exhaustion.")
+                    break
+                offset = min(page_size, remaining)
+
+            minimum_interval = max(
+                float(getattr(self, "rate_limit", 0.0)),
+                1 / 3,
+            )
+            elapsed = time.time() - float(getattr(self, "_last_req", 0.0))
+            if elapsed < minimum_interval:
+                time.sleep(minimum_interval - elapsed)
+            self._last_req = time.time()
+
+            params = {
+                **base_params,
+                "startblock": start_block,
+                "endblock": query_end_block,
+                "sort": "asc",
+                "offset": offset,
+                "page": page,
+            }
+            try:
+                data = self._get(params)
+            except Exception as exc:
+                error_status = (
+                    "rate_limited"
+                    if "rate limit" in str(exc).lower()
+                    else "failed"
+                )
+                raise EtherscanHistoryFetchError(
+                    f"{source} request failed on page {page}: {exc}",
+                    status=error_status,
+                ) from exc
+
+            if not isinstance(data, dict) or not {
+                "status", "message", "result"
+            }.issubset(data):
+                raise EtherscanHistoryFetchError(
+                    f"{source} returned a malformed response on page {page}."
+                )
+
+            status = str(data["status"])
+            message = str(data["message"] or "")
+            result = data["result"]
+            response_text = f"{message} {result}".lower()
+            no_transactions = "no transactions found" in response_text
+
+            if status == "0":
+                if no_transactions:
+                    break
+                error_status = (
+                    "rate_limited"
+                    if "rate limit" in response_text
+                    else "invalid_request"
+                    if "invalid" in response_text
+                    else "failed"
+                )
+                raise EtherscanHistoryFetchError(
+                    f"{source} returned status 0: {message or result}",
+                    status=error_status,
+                )
+            if status != "1" or (message and message.casefold() != "ok"):
+                raise EtherscanHistoryFetchError(
+                    f"{source} returned an unsuccessful status/message: "
+                    f"{status}/{message}."
+                )
+            if not isinstance(result, list):
+                raise EtherscanHistoryFetchError(
+                    f"{source} returned a non-list result on page {page}."
+                )
+            if not result:
+                break
+            if any(not isinstance(row, dict) for row in result):
+                raise EtherscanHistoryFetchError(
+                    f"{source} returned a non-object record on page {page}."
+                )
+
+            added = 0
+            for row in result:
+                fingerprint = json.dumps(
+                    row, sort_keys=True, separators=(",", ":"), default=str
+                )
+                if fingerprint in fingerprints:
+                    continue
+                fingerprints.add(fingerprint)
+                rows.append(row)
+                added += 1
+                if max_records and len(rows) >= max_records:
+                    break
+
+            if added == 0:
+                raise EtherscanHistoryFetchError(
+                    f"{source} returned no new records on page {page}."
+                )
+            if max_records and len(rows) >= max_records:
+                completeness = "partial"
+                warnings.append("Local record cap reached before provider exhaustion.")
+                break
+            if len(result) < offset:
+                break
+            page += 1
+
+        if end_block is None:
+            completeness = "partial"
+            warnings.append(
+                "No fixed end block was recorded for this history request."
+            )
+
+        state = ProviderState(
+            status="available" if rows else "empty",
+            provider="etherscan",
+            retrieved_at=datetime.now(timezone.utc),
+            warnings=warnings,
+            source=source,
+            start_block=start_block,
+            end_block=end_block,
+            record_count=len(rows),
+            completeness=completeness,
+            provider_completeness_verified=False,
+        )
+        return rows, state
+
+    # NEW: BalanceSheetFetchCompleteness
+    def _get_history_with_state(
+        self,
+        address: str,
+        action: str,
+        start_block: int = 0,
+        max_records: int = 0,
+        end_block: int | None = None,
+    ) -> tuple[list[dict], ProviderState]:
+        params = {
+            "module": "account",
+            "action": action,
+            "address": address,
+            "startblock": start_block,
+        }
+        source = f"etherscan:account/{action}"
+        try:
+            return self._paginate_with_completeness(
+                params, max_records=max_records, end_block=end_block
+            )
+        except EtherscanHistoryFetchError as exc:
+            state = ProviderState(
+                status=exc.status,
+                provider="etherscan",
+                retrieved_at=datetime.now(timezone.utc),
+                error={"message": str(exc)},
+                source=source,
+                start_block=start_block,
+                end_block=end_block,
+                completeness="unavailable",
+                provider_completeness_verified=False,
+            )
+            print(f"  [!!] {source} unavailable: {exc}")
+            return [], state
+
+    # NEW: BalanceSheetFetchCompleteness
+    def get_normal_transactions_with_state(
+        self, address: str, start_block: int = 0,
+        max_records: int = 0, end_block: int | None = None,
+    ) -> tuple[list[dict], ProviderState]:
+        return self._get_history_with_state(
+            address, "txlist", start_block, max_records, end_block
+        )
+
+    # NEW: BalanceSheetFetchCompleteness
+    def get_internal_transactions_with_state(
+        self, address: str, start_block: int = 0,
+        max_records: int = 0, end_block: int | None = None,
+    ) -> tuple[list[dict], ProviderState]:
+        return self._get_history_with_state(
+            address, "txlistinternal", start_block, max_records, end_block
+        )
 
     # Etherscan server-side error messages that are transient and safe to retry
     _RETRYABLE_ERRORS = (
@@ -1977,10 +2192,24 @@ class ReportExporter:  # NEW: Feature7
                     + (". Further manual review is recommended." if len(high_flags) > 3 else ".")  # NEW: Feature7
                 )  # NEW: Feature7
             else:  # NEW: Feature7
+                received = bs.get("total_received")
+                accounted_pct = bs.get("accounted_pct")
+                received_text = (
+                    f"{received:.8f}"
+                    if received is not None and not pd.isna(received)
+                    else "unavailable"
+                )
+                accounted_text = (
+                    f"{accounted_pct:.1f}%"
+                    if accounted_pct is not None and not pd.isna(accounted_pct)
+                    else "unavailable"
+                )
                 summary_txt = (  # NEW: Feature7
                     f"No high-severity risk flags were triggered. "  # NEW: Feature7
-                    f"The wallet received {bs.get('total_received', 0.0):.8f} {token} "  # NEW: Feature7 — FIX1
-                    f"and {bs.get('accounted_pct', 0.0):.1f}% of inflows were traced to labelled addresses."  # NEW: Feature7
+                    f"The wallet received {received_text} {token}; "  # NEW: Feature7
+                    f"legacy known-destination share: {accounted_text}. "  # NEW: Feature7
+                    f"Reconciliation status: "  # NEW: BalanceSheetFetchCompleteness
+                    f"{bs.get('reconciliation_status', 'partial')}."  # NEW: BalanceSheetFetchCompleteness
                 )  # NEW: Feature7
             story.append(Paragraph(summary_txt, normal))  # NEW: Feature7
             story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
@@ -1993,19 +2222,27 @@ class ReportExporter:  # NEW: Feature7
                 KNOWN_COLOR  = rl_colors.HexColor("#D4EDDA")  # NEW: Feature7
                 bs_data = [["Category", f"Amount ({token})", "Notes"]]  # NEW: Feature7
                 bs_rows = [  # NEW: Feature7
+                    ("Status", bs.get("status", "partial"), "", None),  # NEW: BalanceSheetFetchCompleteness
+                    ("Reconciliation Status", bs.get("reconciliation_status", "partial"), "", None),  # NEW: BalanceSheetFetchCompleteness
                     ("Total Received",    bs.get("total_received", 0.0),   "", None),  # NEW: Feature7
                     ("→ To CEX",          bs.get("to_known_cex", 0.0),     "", KNOWN_COLOR),  # NEW: Feature7
                     ("→ To DeFi",         bs.get("to_known_defi", 0.0),    "", KNOWN_COLOR),  # NEW: Feature7
                     ("→ To Bridge",       bs.get("to_known_bridge", 0.0),  "", KNOWN_COLOR),  # NEW: Feature7
-                    ("→ To Mixer",        bs.get("to_known_mixer", 0.0),   "⚠️" if bs.get("to_known_mixer", 0) > 0 else "", MIXER_COLOR if bs.get("to_known_mixer", 0) > 0 else None),  # NEW: Feature7
+                    ("→ To Mixer",        bs.get("to_known_mixer", 0.0),   "⚠️" if bs.get("to_known_mixer") is not None and bs.get("to_known_mixer") > 0 else "", MIXER_COLOR if bs.get("to_known_mixer") is not None and bs.get("to_known_mixer") > 0 else None),  # NEW: Feature7
                     ("→ To Unknown",      bs.get("to_unknown", 0.0),       "", UNKN_COLOR),  # NEW: Feature7
                     ("Fees Paid",         bs.get("fees_paid", 0.0),        "", None),  # NEW: Feature7
                     ("Current Balance",   bs.get("current_balance", 0.0),  "", None),  # NEW: Feature7
-                    ("Unaccounted",       bs.get("unaccounted", 0.0),      "← data gap" if abs(bs.get("unaccounted", 0)) > 0.01 else "", None),  # NEW: Feature7
+                    ("Unaccounted",       bs.get("unaccounted", 0.0),      "← data gap" if bs.get("unaccounted") is not None and not pd.isna(bs.get("unaccounted")) and abs(bs.get("unaccounted")) > 0.01 else "", None),  # NEW: Feature7
                 ]  # NEW: Feature7
                 row_colors = []  # NEW: Feature7
                 for label, val, note, color in bs_rows:  # NEW: Feature7
-                    bs_data.append([label, f"{val:.8f}", note])  # NEW: Feature7 — FIX1
+                    value_text = (  # NEW: BalanceSheetFetchCompleteness
+                        f"{val:.8f}"
+                        if isinstance(val, (int, float, np.number))
+                        and not pd.isna(val)
+                        else str(val) if val is not None else "Unavailable"
+                    )
+                    bs_data.append([label, value_text, note])  # NEW: Feature7
                     row_colors.append(color)  # NEW: Feature7
                 t2 = Table(bs_data, colWidths=[2.2*inch, 2.5*inch, 2.3*inch])  # NEW: Feature7 — FIX3
                 t2.setStyle(self._tbl_style())  # NEW: Feature7
@@ -2410,23 +2647,70 @@ class WalletInvestigator:
 
     # ── DATA COLLECTION ──────────────────────────────────────────
 
-    def collect(self, address: str, start_block: int = 0) -> dict[str, pd.DataFrame]:
+    def collect(self, address: str, start_block: int = 0) -> dict:
         addr = address.lower()
         print(f"\n[+] Collecting data for {addr[:12]}...")
 
-        raw_normal   = self.etherscan.get_normal_transactions(addr, start_block)
-        raw_internal = self.etherscan.get_internal_transactions(addr, start_block)
+        if start_block < 0:
+            raise ValueError("start_block cannot be negative")
+
+        end_block = self._retry_rpc_call(
+            lambda: int(self.w3.eth.block_number),
+            fallback=None,
+            name="get_block_number",
+        )
+        self.history_start_block = start_block
+        self.history_end_block = end_block
+
+        raw_normal, normal_state = self.etherscan.get_normal_transactions_with_state(
+            addr, start_block=start_block, end_block=end_block
+        )
+        raw_internal, internal_state = (
+            self.etherscan.get_internal_transactions_with_state(
+                addr, start_block=start_block, end_block=end_block
+            )
+        )
+        history_retrieved_at = datetime.now(timezone.utc)
         raw_erc20    = self.etherscan.get_erc20_transfers(addr, start_block)
 
         normal   = self.normalizer.normal_txs(raw_normal, addr)
         internal = self.normalizer.internal_txs(raw_internal, addr)
         erc20    = self.normalizer.erc20_transfers(raw_erc20, addr)
 
-        print(f"  [OK] Normal txs   : {len(normal):,}")
-        print(f"  [OK] Internal txs : {len(internal):,}")
+        normal_marker = (
+            "OK"
+            if normal_state.status in {"available", "empty"}
+            and normal_state.completeness == "complete"
+            else "!!"
+        )
+        internal_marker = (
+            "OK"
+            if internal_state.status in {"available", "empty"}
+            and internal_state.completeness == "complete"
+            else "!!"
+        )
+        print(
+            f"  [{normal_marker}] Normal txs   : {len(normal):,} "
+            f"({normal_state.status}/{normal_state.completeness})"
+        )
+        print(
+            f"  [{internal_marker}] Internal txs : {len(internal):,} "
+            f"({internal_state.status}/{internal_state.completeness})"
+        )
         print(f"  [OK] ERC-20 txs   : {len(erc20):,}")
 
-        return {"normal": normal, "internal": internal, "erc20": erc20}
+        return {
+            "normal": normal,
+            "internal": internal,
+            "erc20": erc20,
+            "provider_states": {
+                "normal_transactions": normal_state,
+                "internal_transactions": internal_state,
+            },
+            "history_start_block": start_block,
+            "history_end_block": end_block,
+            "history_retrieved_at": history_retrieved_at,
+        }
 
     # ── IDENTITY LAYER ───────────────────────────────────────────
 
@@ -2446,14 +2730,47 @@ class WalletInvestigator:
                     print(f"    [!!] {name} failed after {max_retries} attempts — using fallback")
                     return fallback
 
-    def get_identity(self, address: str) -> dict:
+    def get_identity(self, address: str, block_identifier: int | None = None) -> dict:
         checksummed = Web3.to_checksum_address(address)
+        target_block = (
+            block_identifier
+            if block_identifier is not None
+            else getattr(self, "history_end_block", None)
+        )
 
-        # Fetch balance with retry logic (3 attempts, 1s/2s backoff)
-        balance = self._retry_rpc_call(
-            lambda: float(self.w3.from_wei(self.w3.eth.get_balance(checksummed), "ether")),
-            fallback=0.0,
+        balance_wei = self._retry_rpc_call(
+            lambda: self.w3.eth.get_balance(
+                checksummed, block_identifier=target_block
+            ) if target_block is not None else self.w3.eth.get_balance(checksummed),
+            fallback=None,
             name="get_balance"
+        )
+        balance_snapshot_block = target_block if balance_wei is not None else None
+        balance_warning = None
+        balance_error = None
+
+        if balance_wei is None and target_block is not None:
+            balance_wei = self._retry_rpc_call(
+                lambda: self.w3.eth.get_balance(checksummed),
+                fallback=None,
+                name="get_latest_balance",
+            )
+            if balance_wei is not None:
+                balance_warning = (
+                    "RPC could not read the history end-block balance; latest "
+                    "balance is shown without a matching block snapshot."
+                )
+        if balance_wei is None:
+            balance_error = "RPC balance read failed; balance is unavailable."
+        elif target_block is None:
+            balance_warning = (
+                "No fixed history end block was available; the balance was "
+                "read at latest and is not a block-pinned snapshot."
+            )
+
+        balance = (
+            float(self.w3.from_wei(balance_wei, "ether"))
+            if balance_wei is not None else None
         )
 
         # Fetch nonce with retry logic
@@ -2476,6 +2793,15 @@ class WalletInvestigator:
         return {
             "address":     address.lower(),
             "balance_eth": balance,
+            "balance_wei": str(balance_wei) if balance_wei is not None else None,
+            "balance_status": (
+                "available" if balance_wei is not None else "unavailable"
+            ),
+            "balance_snapshot_block": balance_snapshot_block,
+            "balance_source": "rpc:eth_getBalance",
+            "balance_retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "balance_warning": balance_warning,
+            "balance_error": balance_error,
             "nonce":       nonce,
             "is_contract": is_contract,
             "label":       label_info.get("label"),
@@ -2575,7 +2901,7 @@ class WalletInvestigator:
 
         fees_paid       = normal[normal["from"] == addr]["txFee_eth"].sum() \
                           if not normal.empty else 0.0
-        current_balance = identity.get("balance_eth", 0.0)
+        current_balance = identity.get("balance_eth")
 
         # Categorise outflows using counterparty label data
         to_cex    = 0.0
@@ -2612,7 +2938,10 @@ class WalletInvestigator:
                     to_unknown += v
 
         total_outflows = to_cex + to_defi + to_bridge + to_mixer + to_unknown
-        unaccounted    = total_received - total_outflows - fees_paid - current_balance
+        unaccounted = (
+            total_received - total_outflows - fees_paid - current_balance
+            if current_balance is not None else None
+        )
         accounted_pct  = (
             ((to_cex + to_defi + to_bridge + to_mixer) / total_received * 100)
             if total_received > 0 else 0.0
@@ -2631,6 +2960,100 @@ class WalletInvestigator:
             "accounted_pct":   accounted_pct,
         }
 
+        # NEW: BalanceSheetFetchCompleteness
+        provider_states = data.get("provider_states", {})
+        provider_state_dicts = {
+            name: state.to_dict() if hasattr(state, "to_dict") else dict(state)
+            for name, state in provider_states.items()
+        }
+        history_start = data.get("history_start_block")
+        history_end = data.get("history_end_block")
+        history_retrieved_at = data.get("history_retrieved_at")
+        expected_sources = ("normal_transactions", "internal_transactions")
+        source_states = [provider_state_dicts.get(name) for name in expected_sources]
+        unavailable_source = any(
+            state is None
+            or state.get("status") not in {"available", "empty"}
+            for state in source_states
+        )
+        incomplete_source = unavailable_source or any(
+            state.get("completeness") != "complete"
+            for state in source_states if state is not None
+        )
+        balance_unavailable = (
+            identity.get("balance_status") == "unavailable"
+            or current_balance is None
+        )
+        reconciliation_status = (
+            "unavailable"
+            if unavailable_source or balance_unavailable
+            else "partial"
+        )
+        metadata = BalanceSheetMetadata(
+            status=(
+                "unavailable"
+                if unavailable_source or balance_unavailable
+                else "partial"
+            ),
+            reconciliation_status=reconciliation_status,
+            coverage={
+                "start_block": history_start,
+                "end_block": history_end,
+                "balance_snapshot_block": identity.get("balance_snapshot_block"),
+                "opening_balance_status": "not_collected",
+            },
+            completeness={
+                "normal_transactions": provider_state_dicts.get(
+                    "normal_transactions"
+                ),
+                "internal_transactions": provider_state_dicts.get(
+                    "internal_transactions"
+                ),
+                "history_status": "partial" if incomplete_source else "complete",
+            },
+            provenance={
+                "source": (
+                    "Etherscan account/txlist + account/txlistinternal; "
+                    "RPC eth_getBalance"
+                ),
+                "retrieved_at": (
+                    history_retrieved_at.isoformat()
+                    if hasattr(history_retrieved_at, "isoformat")
+                    else history_retrieved_at
+                ),
+                "balance_source": identity.get("balance_source"),
+                "balance_retrieved_at": identity.get("balance_retrieved_at"),
+            },
+            residual_scope_note=(
+                "Residual may include ETH absent from txlist and txlistinternal, "
+                "including validator withdrawals, block rewards, and "
+                "self-destruct payouts; those endpoints are not queried here."
+            ),
+            asset_scope_note=(
+                "WETH wrap/unwrap is shown only as native ETH sent to or received "
+                "from the WETH contract; no token ledger is included."
+            ),
+        ).to_dict()
+        result.update(metadata)
+
+        # Missing sources and balances must not become success-shaped zeroes.
+        if unavailable_source:
+            for key in (
+                "total_received", "to_known_cex", "to_known_defi",
+                "to_known_bridge", "to_known_mixer", "to_unknown",
+                "accounted_pct",
+            ):
+                result[key] = None
+            if any(
+                state is None
+                or state.get("status") not in {"available", "empty"}
+                for state in source_states[:1]
+            ):
+                result["fees_paid"] = None
+            result["unaccounted"] = None
+        elif current_balance is None:
+            result["unaccounted"] = None
+
         # NEW: Feature3 — compute USD equivalents using spot price at last tx
         if oracle is not None and not data["normal"].empty:  # NEW: Feature3
             try:  # NEW: Feature3
@@ -2640,7 +3063,10 @@ class WalletInvestigator:
                     for key in ("total_received", "to_known_cex", "to_known_defi",  # NEW: Feature3
                                 "to_known_bridge", "to_known_mixer", "to_unknown",  # NEW: Feature3
                                 "fees_paid", "current_balance", "unaccounted"):  # NEW: Feature3
-                        result[f"{key}_usd"] = result[key] * eth_price  # NEW: Feature3
+                        result[f"{key}_usd"] = (  # NEW: Feature3
+                            result[key] * eth_price  # NEW: Feature3
+                            if result[key] is not None else None  # NEW: Feature3
+                        )  # NEW: Feature3
             except Exception:  # NEW: Feature3
                 pass  # NEW: Feature3
 
@@ -2867,12 +3293,21 @@ class WalletInvestigator:
 
         print("\n[+] Building identity profile...")
         try:
-            identity = self.get_identity(address)
+            identity = self.get_identity(
+                address, block_identifier=data.get("history_end_block")
+            )
         except Exception as e:
             print(f"  [!!] Identity profile build failed: {e} — using defaults")
             identity = {
                 "address":     address.lower(),
-                "balance_eth": 0.0,
+                "balance_eth": None,
+                "balance_wei": None,
+                "balance_status": "unavailable",
+                "balance_snapshot_block": None,
+                "balance_source": "rpc:eth_getBalance",
+                "balance_retrieved_at": datetime.now(timezone.utc).isoformat(),
+                "balance_warning": None,
+                "balance_error": f"RPC identity read failed: {e}",
                 "nonce":       0,
                 "is_contract": False,
                 "label":       None,
@@ -2915,6 +3350,54 @@ class WalletInvestigator:
             G, out_dir, f"graph_{short}", formats=["gexf", "graphml"]  # NEW: Feature6
         )  # NEW: Feature6
 
+        # NEW: BalanceSheetFetchCompleteness
+        provider_states = {
+            name: state.to_dict()
+            for name, state in data["provider_states"].items()
+        }
+        result_warnings = []
+        result_errors = []
+        for name, state in provider_states.items():
+            if state["status"] not in {"available", "empty"}:
+                result_errors.append({
+                    "code": "TRANSACTION_HISTORY_UNAVAILABLE",
+                    "component": name,
+                    "message": (
+                        state.get("error", {}).get("message")
+                        or f"{name} could not be retrieved."
+                    ),
+                    "severity": "error",
+                    "provider": state.get("provider"),
+                    "retryable": state["status"] in {"rate_limited", "failed"},
+                })
+            elif state.get("completeness") != "complete":
+                result_warnings.append({
+                    "code": "TRANSACTION_HISTORY_PARTIAL",
+                    "component": name,
+                    "message": "; ".join(state.get("warnings", []))
+                    or f"{name} history is partial.",
+                    "severity": "warning",
+                    "provider": state.get("provider"),
+                })
+        if identity.get("balance_status") == "unavailable":
+            result_errors.append({
+                "code": "RPC_BALANCE_UNAVAILABLE",
+                "component": "native_balance",
+                "message": identity.get("balance_error")
+                or "RPC balance read failed; balance is unavailable.",
+                "severity": "error",
+                "provider": "rpc",
+                "retryable": True,
+            })
+        elif identity.get("balance_warning"):
+            result_warnings.append({
+                "code": "RPC_BALANCE_SNAPSHOT_UNPINNED",
+                "component": "native_balance",
+                "message": identity["balance_warning"],
+                "severity": "warning",
+                "provider": "rpc",
+            })
+
         report = {
             "address":        address.lower(),
             "chain":          self.chain,
@@ -2929,6 +3412,18 @@ class WalletInvestigator:
             "time_of_day":    time_of_day,
             "bridge_events":  bridge_events,
             "raw_data":       data,
+            "provider_states": provider_states,
+            "result_status": "partial",
+            "warnings": result_warnings,
+            "errors": result_errors,
+            "history_scope": {
+                "start_block": data.get("history_start_block"),
+                "end_block": data.get("history_end_block"),
+                "source": (
+                    "Etherscan account/txlist + account/txlistinternal"
+                ),
+                "retrieved_at": data.get("history_retrieved_at"),
+            },
             "graph_exports":  graph_exports,  # NEW: Feature6
         }
 
@@ -2989,7 +3484,13 @@ class WalletInvestigator:
         print(f"{'═'*60}")
 
         sep("IDENTITY")
-        print(f"  Balance      : {ident['balance_eth']:.8f} {token}")
+        # NEW: BalanceSheetFetchCompleteness
+        balance_eth = ident.get("balance_eth")
+        balance_display = (
+            f"{balance_eth:.8f} {token}"
+            if balance_eth is not None else "Unavailable (RPC)"
+        )
+        print(f"  Balance      : {balance_display}")
         print(f"  Nonce        : {ident['nonce']:,}")
         print(f"  Is Contract  : {ident['is_contract']}")
         print(f"  Known Label  : {ident['label'] or 'Unknown'}")
@@ -3019,18 +3520,65 @@ class WalletInvestigator:
             def _usd(key):  # NEW: Feature3
                 v = bs.get(f"{key}_usd")  # NEW: Feature3
                 return f"  (~${v:,.0f} USD)" if v is not None else ""  # NEW: Feature3
-            print(f"  Total Received       : {bs['total_received']:.5f} {token_str}{_usd('total_received')}")
-            print(f"  ── To Known CEX      : {bs['to_known_cex']:.5f} {token_str}{_usd('to_known_cex')}")
-            print(f"  ── To Known DeFi     : {bs['to_known_defi']:.5f} {token_str}{_usd('to_known_defi')}")
-            print(f"  ── To Known Bridge   : {bs['to_known_bridge']:.5f} {token_str}{_usd('to_known_bridge')}")
-            print(f"  ── To Known Mixer    : {bs['to_known_mixer']:.5f} {token_str}{_usd('to_known_mixer')}",
-                  "  ⚠️" if bs['to_known_mixer'] > 0 else "")
-            print(f"  ── To Unknown Addrs  : {bs['to_unknown']:.5f} {token_str}{_usd('to_unknown')}")
-            print(f"  ── Fees Paid         : {bs['fees_paid']:.6f} {token_str}{_usd('fees_paid')}")
-            print(f"  ── Current Balance   : {bs['current_balance']:.5f} {token_str}{_usd('current_balance')}")
-            print(f"  Unaccounted          : {bs['unaccounted']:.5f} {token_str}{_usd('unaccounted')}",
-                  "  ← data gap" if abs(bs['unaccounted']) > 0.01 else "")
-            print(f"  Accounted For        : {bs['accounted_pct']:.1f}%")
+            def _display_eth(key, precision=5):
+                value = bs.get(key)
+                if value is None or pd.isna(value):
+                    return "Unavailable"
+                return f"{value:.{precision}f} {token_str}{_usd(key)}"
+
+            # NEW: BalanceSheetFetchCompleteness
+            coverage = bs.get("coverage", {})
+            history_start = coverage.get("start_block")
+            history_end = coverage.get("end_block")
+            history_range = (
+                f"{history_start if history_start is not None else 'unknown'}"
+                f"–{history_end if history_end is not None else 'unknown'}"
+            )
+            print(f"  Status                : {bs.get('status', 'partial')}")
+            print(
+                "  Reconciliation Status: "
+                f"{bs.get('reconciliation_status', 'partial')}"
+            )
+            print(f"  History Range         : {history_range}")
+            provenance = bs.get("provenance", {})
+            print(f"  Source                : {provenance.get('source', 'unknown')}")
+            print(f"  Total Received       : {_display_eth('total_received')}")
+            print(f"  ── To Known CEX      : {_display_eth('to_known_cex')}")
+            print(f"  ── To Known DeFi     : {_display_eth('to_known_defi')}")
+            print(f"  ── To Known Bridge   : {_display_eth('to_known_bridge')}")
+            mixer_value = bs.get("to_known_mixer")
+            mixer_marker = (
+                "  ⚠️" if mixer_value is not None and mixer_value > 0 else ""
+            )
+            print(
+                f"  ── To Known Mixer    : "
+                f"{_display_eth('to_known_mixer')}{mixer_marker}"
+            )
+            print(f"  ── To Unknown Addrs  : {_display_eth('to_unknown')}")
+            print(f"  ── Fees Paid         : {_display_eth('fees_paid', 6)}")
+            print(f"  ── Current Balance   : {_display_eth('current_balance')}")
+            unaccounted = bs.get("unaccounted")
+            gap_label = (
+                "  ← data gap"
+                if unaccounted is not None and not pd.isna(unaccounted)
+                and abs(unaccounted) > 0.01
+                else ""
+            )
+            print(
+                f"  Unaccounted          : "
+                f"{_display_eth('unaccounted')}{gap_label}"
+            )
+            accounted_pct = bs.get("accounted_pct")
+            print(
+                "  Accounted For        : "
+                f"{accounted_pct:.1f}%"
+                if accounted_pct is not None and not pd.isna(accounted_pct)
+                else "  Accounted For        : Unavailable"
+            )
+            if bs.get("residual_scope_note"):
+                print(f"  Residual scope       : {bs['residual_scope_note']}")
+            if bs.get("asset_scope_note"):
+                print(f"  Asset scope          : {bs['asset_scope_note']}")
 
         sep("COUNTERPARTIES")
         if not cps.empty:
@@ -3230,12 +3778,43 @@ def build_investigation_summary(report: dict, chain_cfg: dict,  # NEW: Structure
     flags = report.get("risk_flags", []) or []
     cps   = report.get("counterparties", pd.DataFrame())
     G     = report.get("graph")
+    balance_sheet = dict(bs)
+    if "status" not in balance_sheet:
+        balance_sheet.update(BalanceSheetMetadata(
+            status="partial",
+            reconciliation_status="partial",
+            coverage=report.get("history_scope", {}),
+            completeness=report.get("provider_states", {}),
+            provenance={
+                "source": "legacy result; provider provenance unavailable",
+                "retrieved_at": None,
+            },
+            residual_scope_note=(
+                "Residual may include ETH absent from txlist and txlistinternal, "
+                "including validator withdrawals, block rewards, and "
+                "self-destruct payouts; those endpoints are not queried here."
+            ),
+            asset_scope_note=(
+                "WETH wrap/unwrap is shown only as native ETH sent to or received "
+                "from the WETH contract; no token ledger is included."
+            ),
+        ).to_dict())
+    provider_states = {
+        name: state.to_dict() if hasattr(state, "to_dict") else state
+        for name, state in report.get("provider_states", {}).items()
+    }
+    identity_balance = ident.get("balance_eth")
 
     summary = {
         "schema_version": 1,
         "result_type": "wallet_investigation",
         "result_id": f"investigation:{report.get('chain', 'ethereum')}:{str(report.get('address', '')).lower()}",
-        "status": "completed",
+        "status": report.get(
+            "result_status",
+            "completed"
+            if balance_sheet.get("reconciliation_status") == "reconciled"
+            else "partial",
+        ),
         "request": {
             "chain": report.get("chain"),
             "address": report.get("address"),
@@ -3247,7 +3826,17 @@ def build_investigation_summary(report: dict, chain_cfg: dict,  # NEW: Structure
         "native_token":   chain_cfg.get("native_token", "ETH"),
         "generated_at":   datetime.now(timezone.utc).isoformat(),
         "identity": {
-            "balance_eth": ident.get("balance_eth"),
+            "balance_eth": identity_balance,
+            "balance_wei": ident.get("balance_wei"),
+            "balance_status": ident.get(
+                "balance_status",
+                "available" if identity_balance is not None else "unavailable",
+            ),
+            "balance_snapshot_block": ident.get("balance_snapshot_block"),
+            "balance_source": ident.get("balance_source"),
+            "balance_retrieved_at": ident.get("balance_retrieved_at"),
+            "balance_warning": ident.get("balance_warning"),
+            "balance_error": ident.get("balance_error"),
             "nonce":       ident.get("nonce"),
             "is_contract": ident.get("is_contract"),
             "label":       ident.get("label"),
@@ -3271,7 +3860,9 @@ def build_investigation_summary(report: dict, chain_cfg: dict,  # NEW: Structure
             "eth_in_usd":        vol.get("eth_in_usd"),
             "eth_out_usd":       vol.get("eth_out_usd"),
         },
-        "balance_sheet": dict(bs),
+        "balance_sheet": balance_sheet,
+        "provider_states": provider_states,
+        "history_scope": report.get("history_scope"),
         "counterparties": {
             "total_unique":  int(len(cps)) if isinstance(cps, pd.DataFrame) else 0,
             "bidirectional": (
@@ -3302,8 +3893,8 @@ def build_investigation_summary(report: dict, chain_cfg: dict,  # NEW: Structure
             "status": "partial",
             "evidence_ids": [],
         },
-        "warnings": [],
-        "errors": [],
+        "warnings": report.get("warnings", []),
+        "errors": report.get("errors", []),
     }
     return _json_safe(summary)
 

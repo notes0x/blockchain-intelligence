@@ -14,6 +14,10 @@
 import { useEffect, useState } from "react";
 import { ShieldCheckIcon, ShieldSlashIcon } from "./Icons.jsx";
 import { fetchInvestigationSummary } from "./graph/investigateResult.js";
+import {
+  balanceSheetStatusFields,
+  formatBalanceSheetAmount,
+} from "./balanceSheetDisplay.js";
 
 function priorityFromFlags(flags) {
   if (flags.some((f) => f.severity === "critical")) return "CRITICAL";
@@ -164,9 +168,7 @@ function fromSummaryJson(summary) {
   }));
 
   const bsField = (key) => {
-    const ethStr = fmtEth(bs[key]);
-    if (ethStr === null) return undefined;
-    return `${withUsd(ethStr, bs[`${key}_usd`])} ${token}`;
+    return formatBalanceSheetAmount(bs[key], bs[`${key}_usd`], token) || undefined;
   };
 
   const result = {
@@ -174,7 +176,9 @@ function fromSummaryJson(summary) {
     chain:     summary.chain || "",
     generated: fmtDate(summary.generated_at) || "",
     identity: {
-      "Balance":     ident.balance_eth !== undefined && ident.balance_eth !== null ? `${fmtEth(ident.balance_eth, 8)} ${token}` : undefined,
+      "Balance":     ident.balance_eth !== undefined && ident.balance_eth !== null
+        ? `${fmtEth(ident.balance_eth, 8)} ${token}`
+        : ident.balance_status === "unavailable" ? "Unavailable (RPC)" : undefined,
       "Nonce":       ident.nonce !== undefined && ident.nonce !== null ? ident.nonce.toLocaleString() : undefined,
       "Is Contract": ident.is_contract !== undefined && ident.is_contract !== null ? String(ident.is_contract) : undefined,
       "Known Label": ident.label || "Unknown",
@@ -195,6 +199,7 @@ function fromSummaryJson(summary) {
       "Unique Tokens":            vol.unique_tokens !== undefined && vol.unique_tokens !== null ? String(vol.unique_tokens) : undefined,
     },
     balance: {
+      ...balanceSheetStatusFields(bs, ident),
       "Total Received":      bsField("total_received"),
       "── To Known CEX":     bsField("to_known_cex"),
       "── To Known DeFi":    bsField("to_known_defi"),

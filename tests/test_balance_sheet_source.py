@@ -1,0 +1,329 @@
+import io
+import json
+from contextlib import redirect_stdout
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import networkx as nx
+import pandas as pd
+import pytest
+
+from core.contracts import BalanceSheetMetadata, ProviderState
+from wallet_investigator import (
+    CHAIN_CONFIG,
+    EtherscanClient,
+    EtherscanHistoryFetchError,
+    WalletInvestigator,
+    build_investigation_summary,
+)
+
+
+WALLET = "0x1111111111111111111111111111111111111111"
+
+
+def _client(monkeypatch):
+    client = EtherscanClient.__new__(EtherscanClient)
+    client.rate_limit = 0.0
+    client._last_req = 0.0
+    monkeypatch.setattr("wallet_investigator.time.sleep", lambda _: None)
+    return client
+
+
+def _response(records, *, status="1", message="OK"):
+    return {"status": status, "message": message, "result": records}
+
+
+def test_provider_and_balance_sheet_contracts_keep_completeness_provenance():
+    provider = ProviderState(
+        status="empty",
+        provider="etherscan",
+        source="etherscan:account/txlist",
+        start_block=10,
+        end_block=20,
+        record_count=0,
+        completeness="complete",
+    ).to_dict()
+    metadata = BalanceSheetMetadata(
+        status="partial",
+        reconciliation_status="partial",
+        coverage={"start_block": 10, "end_block": 20},
+        completeness={"normal_transactions": provider},
+        provenance={"source": "Etherscan txlist + txlistinternal; RPC"},
+    ).to_dict()
+
+    assert provider["status"] == "empty"
+    assert provider["completeness"] == "complete"
+    assert provider["record_count"] == 0
+    assert metadata["status"] == "partial"
+    assert metadata["reconciliation_status"] == "partial"
+    json.dumps(metadata)
+
+
+def test_strict_history_pagination_distinguishes_valid_empty_from_api_error(monkeypatch):
+    client = _client(monkeypatch)
+    client._get = lambda params: {
+        "status": "0",
+        "message": "No transactions found",
+        "result": "No transactions found",
+    }
+
+    records, state = client._paginate_with_completeness({}, end_block=100)
+
+    assert records == []
+    assert state.status == "empty"
+    assert state.completeness == "complete"
+    assert state.start_block == 0
+    assert state.end_block == 100
+    assert state.source == "etherscan:account/txlist"
+    assert state.record_count == 0
+    assert state.retrieved_at is not None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"status": "0", "message": "NOTOK", "result": "NOTOK"},
+        {"status": "1", "message": "OK", "result": {}},
+        {"status": "1", "message": "OK"},
+    ],
+)
+def test_strict_history_pagination_rejects_api_errors_and_malformed_responses(
+    monkeypatch, payload
+):
+    client = _client(monkeypatch)
+    client._get = lambda params: payload
+
+    with pytest.raises(EtherscanHistoryFetchError):
+        client._paginate_with_completeness({}, end_block=100)
+
+
+def test_strict_history_pagination_exposes_rate_limit_state(monkeypatch):
+    client = _client(monkeypatch)
+    client._get = lambda params: {
+        "status": "0",
+        "message": "NOTOK",
+        "result": "Max rate limit reached",
+    }
+
+    with pytest.raises(EtherscanHistoryFetchError) as error:
+        client._paginate_with_completeness({}, end_block=100)
+
+    assert error.value.status == "rate_limited"
+
+
+def test_strict_history_pagination_marks_record_cap_as_partial(monkeypatch):
+    client = _client(monkeypatch)
+    pages = [
+        _response([
+            {"hash": "0xa", "blockNumber": "10"},
+            {"hash": "0xb", "blockNumber": "11"},
+        ]),
+        _response([{"hash": "0xc", "blockNumber": "12"}]),
+    ]
+    client._get = lambda params: pages.pop(0)
+
+    records, state = client._paginate_with_completeness(
+        {"startblock": 10, "action": "txlist"},
+        max_records=2,
+        page_size=2,
+        end_block=20,
+    )
+
+    assert [row["hash"] for row in records] == ["0xa", "0xb"]
+    assert state.status == "available"
+    assert state.completeness == "partial"
+    assert state.record_count == 2
+
+
+def _bare_investigator(balance_reader):
+    investigator = WalletInvestigator.__new__(WalletInvestigator)
+    investigator.history_end_block = 100
+    investigator.w3 = type("Web3Stub", (), {
+        "eth": type("EthStub", (), {
+            "get_balance": staticmethod(balance_reader),
+            "get_transaction_count": staticmethod(lambda address: 0),
+            "get_code": staticmethod(lambda address: b""),
+        })(),
+        "from_wei": staticmethod(
+            lambda value, unit: Decimal(value) / Decimal(10**18)
+        ),
+    })()
+    investigator.enricher = type("Enricher", (), {
+        "lookup": staticmethod(lambda address: {})
+    })()
+    return investigator
+
+
+def test_identity_distinguishes_confirmed_zero_from_rpc_failure():
+    called_with = []
+
+    def zero_balance(address, block_identifier=None):
+        called_with.append(block_identifier)
+        return 0
+
+    confirmed = _bare_investigator(zero_balance).get_identity(WALLET)
+    assert confirmed["balance_eth"] == 0.0
+    assert confirmed["balance_status"] == "available"
+    assert confirmed["balance_snapshot_block"] == 100
+    assert called_with == [100]
+
+    def failed_balance(address, block_identifier=None):
+        raise ConnectionError("RPC unavailable")
+
+    unavailable = _bare_investigator(failed_balance)
+    unavailable._retry_rpc_call = lambda fn, fallback, **kwargs: fallback
+    failed = unavailable.get_identity(WALLET)
+    assert failed["balance_eth"] is None
+    assert failed["balance_status"] == "unavailable"
+    assert failed["balance_error"]
+
+
+def test_json_summary_exposes_balance_and_provider_failure_states():
+    report = {
+        "address": WALLET,
+        "chain": "ethereum",
+        "identity": {
+            "balance_eth": None,
+            "balance_status": "unavailable",
+            "balance_error": "RPC balance read failed",
+        },
+        "balance_sheet": {
+            "total_received": None,
+            "current_balance": None,
+            "status": "unavailable",
+            "coverage": {"start_block": 0, "end_block": 100},
+            "completeness": {"normal_transactions": {"status": "failed"}},
+            "reconciliation_status": "unavailable",
+            "provenance": {"source": "Etherscan txlist + RPC"},
+        },
+        "provider_states": {
+            "normal_transactions": {
+                "status": "failed",
+                "provider": "etherscan",
+                "error": {"message": "API unavailable"},
+            }
+        },
+        "errors": [{"code": "TRANSACTION_HISTORY_UNAVAILABLE"}],
+    }
+
+    summary = build_investigation_summary(report, {"native_token": "ETH"})
+
+    assert summary["identity"]["balance_eth"] is None
+    assert summary["identity"]["balance_status"] == "unavailable"
+    assert summary["balance_sheet"]["reconciliation_status"] == "unavailable"
+    assert summary["provider_states"]["normal_transactions"]["status"] == "failed"
+    assert summary["status"] == "partial"
+    assert summary["errors"][0]["code"] == "TRANSACTION_HISTORY_UNAVAILABLE"
+    json.dumps(summary)
+
+
+def test_unavailable_history_is_not_returned_as_zero_balance_sheet_data():
+    investigator = WalletInvestigator.__new__(WalletInvestigator)
+    failed = ProviderState(
+        status="failed",
+        provider="etherscan",
+        source="etherscan:account/txlist",
+        completeness="unavailable",
+        error={"message": "API unavailable"},
+    )
+    data = {
+        "normal": pd.DataFrame(),
+        "internal": pd.DataFrame(),
+        "erc20": pd.DataFrame(),
+        "provider_states": {
+            "normal_transactions": failed,
+            "internal_transactions": ProviderState(
+                status="empty",
+                provider="etherscan",
+                source="etherscan:account/txlistinternal",
+                record_count=0,
+                completeness="complete",
+            ),
+        },
+        "history_start_block": 0,
+        "history_end_block": 100,
+    }
+
+    sheet = investigator.get_balance_sheet(
+        WALLET,
+        data,
+        pd.DataFrame(),
+        {"balance_eth": 0.0, "balance_status": "available"},
+    )
+
+    assert sheet["status"] == "unavailable"
+    assert sheet["reconciliation_status"] == "unavailable"
+    assert sheet["total_received"] is None
+    assert sheet["to_unknown"] is None
+    assert sheet["unaccounted"] is None
+
+
+def test_text_report_displays_unavailable_status_and_scope_notes():
+    report = {
+        "address": WALLET,
+        "identity": {
+            "balance_eth": None,
+            "balance_status": "unavailable",
+            "nonce": 0,
+            "is_contract": False,
+            "label": None,
+            "ens": None,
+            "category": None,
+        },
+        "volume": {
+            "eth_in": 0.0,
+            "eth_out": 0.0,
+            "internal_eth_in": 0.0,
+            "internal_eth_out": 0.0,
+            "total_tx_fees_eth": 0.0,
+            "unique_tokens": 0,
+            "first_seen": None,
+            "last_seen": None,
+            "active_days": 0,
+        },
+        "balance_sheet": {
+            "total_received": None,
+            "to_known_cex": None,
+            "to_known_defi": None,
+            "to_known_bridge": None,
+            "to_known_mixer": None,
+            "to_unknown": None,
+            "fees_paid": None,
+            "current_balance": None,
+            "unaccounted": None,
+            "accounted_pct": None,
+            "status": "unavailable",
+            "reconciliation_status": "unavailable",
+            "coverage": {"start_block": 0, "end_block": 100},
+            "provenance": {"source": "Etherscan txlist + RPC"},
+            "residual_scope_note": "Residual may include validator withdrawals.",
+            "asset_scope_note": "WETH is reported as native ETH movement.",
+        },
+        "risk_flags": [],
+        "counterparties": pd.DataFrame(),
+        "time_series": pd.DataFrame(),
+        "bridge_events": pd.DataFrame(),
+        "graph": nx.DiGraph(),
+        "graph_metrics": pd.DataFrame(),
+        "time_of_day": {},
+    }
+    stub = SimpleNamespace(
+        chain="ethereum",
+        chain_cfg=CHAIN_CONFIG["ethereum"],
+        bridge_detector=SimpleNamespace(print_report=lambda *args, **kwargs: None),
+    )
+    output = io.StringIO()
+
+    with patch("wallet_investigator.SanctionsChecker") as sanctions:
+        sanctions.return_value.is_sanctioned.return_value = {"hit": False}
+        with redirect_stdout(output):
+            WalletInvestigator.print_report(stub, report)
+
+    text = output.getvalue()
+    assert "Balance      : Unavailable (RPC)" in text
+    assert "Status                : unavailable" in text
+    assert "Reconciliation Status: unavailable" in text
+    assert "Current Balance   : Unavailable" in text
+    assert "Residual may include validator withdrawals." in text
+    assert "WETH is reported as native ETH movement." in text

@@ -152,7 +152,7 @@ class TestBuildInvestigationSummary:
         summary = build_investigation_summary(_report(), CHAIN_CFG)
         assert summary["result_type"] == "wallet_investigation"
         assert summary["result_id"] == "investigation:ethereum:0xseed"
-        assert summary["status"] == "completed"
+        assert summary["status"] == "partial"
         assert summary["request"]["address"] == "0xseed"
         assert summary["web_intelligence"]["status"] == "not_requested"
         assert summary["evidence"]["status"] == "partial"
