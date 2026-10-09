@@ -14,6 +14,7 @@ import pytest
 
 from wallet_investigator import (
     _json_safe,
+    _rank_counterparties,
     _top_counterparties,
     build_investigation_summary,
     write_investigation_summary,
@@ -117,6 +118,17 @@ class TestTopCounterparties:
         assert top[0]["address"] == "0xaaa"
         assert top[0]["eth"] == 5.0
         assert top[0]["txs"] == 3
+
+    def test_shared_cli_and_summary_ranking_uses_eth_amount_not_interactions(self):
+        cps = _counterparties_df()
+        cps.loc[cps["address"] == "0xaaa", "total_interactions"] = 1
+        cps.loc[cps["address"] == "0xccc", "total_interactions"] = 100
+
+        ranked = _rank_counterparties(cps, "eth_received")
+        summary = _top_counterparties(cps, "eth_received", "recv_count")
+
+        assert ranked.iloc[0]["address"] == "0xaaa"
+        assert summary[0]["address"] == ranked.iloc[0]["address"]
 
     def test_uses_label_when_present_else_address(self):
         cps = _counterparties_df()

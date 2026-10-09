@@ -17,6 +17,7 @@ FUNDER = "0x2222222222222222222222222222222222222222"
 CEX = "0x3333333333333333333333333333333333333333"
 CONTRACT = "0x4444444444444444444444444444444444444444"
 WETH = "0x5555555555555555555555555555555555555555"
+ROUTER = "0x6666666666666666666666666666666666666666"
 
 
 def _normal_tx(tx_hash, sender, recipient, value_wei, *,
@@ -111,6 +112,7 @@ def test_normal_rows_keep_exact_wei_and_contract_creation_endpoint(synthetic_led
 
     creation = normal.loc[normal["hash"] == "0xcreate"].iloc[0]
     assert creation["to"] == ""
+    assert creation["call_target"] == ""
     assert creation["movement_to"] == CONTRACT
 
 
@@ -297,11 +299,89 @@ def test_counterparties_exclude_failed_rows_and_self_transfers(synthetic_ledger)
     counterparties = investigator.get_counterparties(WALLET, synthetic_ledger)
     by_address = counterparties.set_index("address")
 
-    assert by_address.loc[FUNDER, "eth_received"] == pytest.approx(1.0)
-    assert by_address.loc[CEX, "eth_sent"] == pytest.approx(0.2)
+    assert by_address.loc[FUNDER, "eth_received"] == pytest.approx(1.05)
+    assert by_address.loc[CEX, "eth_sent"] == pytest.approx(0.25)
     assert by_address.loc[CONTRACT, "eth_sent"] == pytest.approx(0.3)
     assert by_address.loc[WETH, "eth_sent"] == pytest.approx(0.25)
+    assert by_address.loc[WETH, "eth_received"] == pytest.approx(0.15)
     assert WALLET not in by_address.index
+
+
+def test_zero_value_call_target_is_separate_from_internal_eth_recipient():
+    normal = DataNormalizer.normal_txs([
+        _normal_tx(
+            "0xcall",
+            WALLET,
+            ROUTER,
+            0,
+        ) | {"input": "0x12345678"},
+    ], WALLET)
+    internal = DataNormalizer.internal_txs([
+        _internal_tx("0xcall", "0_0", WALLET, CEX, 10**17),
+    ], WALLET)
+    investigator = _bare_investigator()
+    investigator.enricher = type("Enricher", (), {
+        "enrich_df": staticmethod(lambda frame, column: frame)
+    })()
+
+    counterparties = investigator.get_counterparties(
+        WALLET,
+        {"normal": normal, "internal": internal, "erc20": pd.DataFrame()},
+    ).set_index("address")
+
+    assert counterparties.loc[ROUTER, "eth_sent"] == 0
+    assert counterparties.loc[ROUTER, "call_target_count"] == 1
+    assert counterparties.loc[CEX, "eth_sent"] == pytest.approx(0.1)
+    assert counterparties.loc[CEX, "call_target_count"] == 0
+
+
+def test_counterparties_deduplicate_matching_root_trace(synthetic_ledger):
+    duplicate = DataNormalizer.internal_txs(
+        [_internal_tx("0xout", "0", WALLET, CEX, 2 * 10**17)],
+        WALLET,
+    )
+    synthetic_ledger["internal"] = pd.concat(
+        [synthetic_ledger["internal"], duplicate],
+        ignore_index=True,
+    )
+    investigator = _bare_investigator()
+    investigator.enricher = type("Enricher", (), {
+        "enrich_df": staticmethod(lambda frame, column: frame)
+    })()
+
+    counterparties = investigator.get_counterparties(
+        WALLET, synthetic_ledger
+    ).set_index("address")
+
+    assert counterparties.loc[CEX, "eth_sent"] == pytest.approx(0.25)
+
+
+def test_internal_only_eth_recipient_is_used_for_known_destination_category(
+    synthetic_ledger,
+):
+    synthetic_ledger["normal"] = pd.DataFrame()
+    synthetic_ledger["internal"] = DataNormalizer.internal_txs([
+        _internal_tx("0xinternal-only", "0_0", WALLET, CEX, 10**17),
+    ], WALLET)
+    investigator = _bare_investigator()
+    investigator.enricher = type("Enricher", (), {
+        "enrich_df": staticmethod(
+            lambda frame, column: frame.assign(address_category="cex")
+        )
+    })()
+
+    counterparties = investigator.get_counterparties(
+        WALLET, synthetic_ledger
+    )
+    sheet = investigator.get_balance_sheet(
+        WALLET,
+        synthetic_ledger,
+        counterparties,
+        {"balance_eth": 0.0, "balance_status": "available"},
+    )
+
+    assert sheet["to_known_cex"] == pytest.approx(0.1)
+    assert sheet["total_outflows"] == pytest.approx(0.1)
 
 
 def test_graph_excludes_failed_normal_transfers(synthetic_ledger):

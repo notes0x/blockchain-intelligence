@@ -1550,6 +1550,7 @@ class DataNormalizer:
         df["is_success"] = [success for _, success in execution]
         df["from"]          = df["from"].str.lower()
         df["to"]            = df["to"].fillna("").str.lower()
+        df["call_target"]   = df["to"]
         contract_addresses = (
             df["contractAddress"] if "contractAddress" in df.columns
             else pd.Series("", index=df.index)
@@ -1577,7 +1578,8 @@ class DataNormalizer:
 
         cols = [
             "hash", "blockNumber", "timeStamp", "from", "to", "movement_to",
-            "contractAddress", "value_wei", "value_eth_exact", "value_eth",
+            "call_target", "contractAddress", "value_wei", "value_eth_exact",
+            "value_eth",
             "direction", "is_self_transfer", "gasUsed", "gasPrice_wei",
             "gasPrice_gwei", "txFee_wei", "txFee_eth_exact", "txFee_eth",
             "isError", "txreceipt_status", "execution_status", "is_success",
@@ -2565,7 +2567,7 @@ class ReportExporter:  # NEW: Feature7
                     ("Top 10 Recipients", "eth_sent",     "sent_count"),  # NEW: Feature7
                 ]:  # NEW: Feature7
                     story.append(Paragraph(title, styles["Heading3"]))  # NEW: Feature7
-                    subset = cps[cps[col] > 0].head(10)  # NEW: Feature7
+                    subset = _rank_counterparties(cps, col, n=10)  # NEW: CounterpartyRankingParity
                     if not subset.empty:  # NEW: Feature7
                         cp_data = [["Address / Label", f"{token}", "Txs"]]  # NEW: Feature7
                         for _, r in subset.iterrows():  # NEW: Feature7
@@ -3549,95 +3551,143 @@ class WalletInvestigator:
 
     def get_counterparties(self, address: str, data: dict) -> pd.DataFrame:
         """
-        Build a counterparty table from normal and ERC-20 transactions.
-        Fully vectorised — no iterrows, safe on large wallets.
+        Build native-ETH counterparties from successful normal and internal
+        movements, retaining call-target and ERC-20 interaction counts.
         """
-        addr   = address.lower()
+        addr = address.lower()
         normal = data["normal"]
+        internal = _deduplicated_internal_transfers(
+            normal, data.get("internal", pd.DataFrame())
+        )
+        movement_frames = []
 
-        if normal.empty:
-            return pd.DataFrame()
+        for frame in (normal, internal):
+            if frame.empty:
+                continue
+            transfers = _non_self_transfer_rows(
+                _successful_transfer_rows(frame)
+            )
+            if transfers.empty:
+                continue
+            recipient_col = (
+                "movement_to" if "movement_to" in transfers.columns else "to"
+            )
+            values_wei = _wei_series(transfers, "value_wei", "value_eth")
+            outgoing = transfers[
+                (transfers["from"] == addr)
+                & (transfers[recipient_col] != "")
+            ].copy()
+            if not outgoing.empty:
+                outgoing["address"] = outgoing[recipient_col].str.lower()
+                outgoing["eth_sent_wei"] = values_wei.loc[outgoing.index]
+                outgoing["eth_received_wei"] = 0
+                outgoing["sent_count"] = (
+                    outgoing["eth_sent_wei"].map(int) > 0
+                ).astype(int)
+                outgoing["recv_count"] = 0
+                outgoing["ts"] = outgoing["timeStamp"]
+                movement_frames.append(outgoing[[
+                    "address", "eth_sent_wei", "eth_received_wei",
+                    "sent_count", "recv_count", "ts",
+                ]])
 
-        transfers = _non_self_transfer_rows(_successful_transfer_rows(normal))
-        if transfers.empty:
-            return pd.DataFrame()
+            incoming = transfers[
+                (transfers["to"] == addr) & (transfers["from"] != "")
+            ].copy()
+            if not incoming.empty:
+                incoming["address"] = incoming["from"].str.lower()
+                incoming["eth_received_wei"] = values_wei.loc[incoming.index]
+                incoming["eth_sent_wei"] = 0
+                incoming["recv_count"] = (
+                    incoming["eth_received_wei"].map(int) > 0
+                ).astype(int)
+                incoming["sent_count"] = 0
+                incoming["ts"] = incoming["timeStamp"]
+                movement_frames.append(incoming[[
+                    "address", "eth_sent_wei", "eth_received_wei",
+                    "sent_count", "recv_count", "ts",
+                ]])
 
-        recipient_col = (
-            "movement_to" if "movement_to" in transfers.columns else "to"
-        )
-        out_df = transfers[
-            (transfers["from"] == addr) & (transfers[recipient_col] != "")
-        ][[recipient_col, "value_eth", "timeStamp"]].copy()
-        if "value_wei" in transfers.columns:
-            out_df["value_wei"] = transfers.loc[out_df.index, "value_wei"]
-        out_df.columns = ["address", "eth_sent", "ts"] + (
-            ["value_wei"] if "value_wei" in out_df.columns else []
-        )
-        out_df["eth_sent_wei"] = _wei_series(
-            out_df, "value_wei", "eth_sent"
-        )
-        out_df["eth_sent"] = out_df["eth_sent_wei"].map(
-            lambda value: float(_wei_to_eth(value))
-        )
-        out_df["eth_received_wei"] = 0
-        out_df["eth_received"] = 0.0
+        if movement_frames:
+            combined = pd.concat(movement_frames, ignore_index=True)
+            agg = combined.groupby("address").agg(
+                eth_sent_wei=("eth_sent_wei", "sum"),
+                eth_received_wei=("eth_received_wei", "sum"),
+                sent_count=("sent_count", "sum"),
+                recv_count=("recv_count", "sum"),
+                first_seen=("ts", "min"),
+                last_seen=("ts", "max"),
+            ).reset_index()
+        else:
+            agg = pd.DataFrame(columns=[
+                "address", "eth_sent_wei", "eth_received_wei",
+                "sent_count", "recv_count", "first_seen", "last_seen",
+            ])
 
-        in_df = transfers[
-            (transfers["to"] == addr) & (transfers["from"] != "")
-        ][["from", "value_eth", "timeStamp"]].copy()
-        if "value_wei" in transfers.columns:
-            in_df["value_wei"] = transfers.loc[in_df.index, "value_wei"]
-        in_df.columns = ["address", "eth_received", "ts"] + (
-            ["value_wei"] if "value_wei" in in_df.columns else []
-        )
-        in_df["eth_received_wei"] = _wei_series(
-            in_df, "value_wei", "eth_received"
-        )
-        in_df["eth_received"] = in_df["eth_received_wei"].map(
-            lambda value: float(_wei_to_eth(value))
-        )
-        in_df["eth_sent_wei"] = 0
-        in_df["eth_sent"] = 0.0
+        if (
+            not normal.empty
+            and "is_contract_call" in normal.columns
+            and {"from", "to"}.issubset(normal.columns)
+        ):
+            calls = _successful_transfer_rows(normal)
+            calls = calls[
+                (calls["from"] == addr)
+                & (calls["to"] != "")
+                & (calls["is_contract_call"] == 1)
+            ]
+            call_targets = (
+                calls.groupby("to").size().rename("call_target_count")
+                .rename_axis("address").reset_index()
+            )
+            call_targets["address"] = call_targets["address"].str.lower()
+            agg = agg.merge(call_targets, on="address", how="outer")
+        else:
+            agg["call_target_count"] = 0
 
-        combined = pd.concat([out_df, in_df], ignore_index=True)
+        erc20 = data.get("erc20", pd.DataFrame())
+        if not erc20.empty:
+            token_peers = pd.concat([
+                erc20[erc20["from"] == addr]["to"],
+                erc20[erc20["to"] == addr]["from"],
+            ]).value_counts().rename("token_interactions").reset_index()
+            token_peers.columns = ["address", "token_interactions"]
+            token_peers["address"] = token_peers["address"].str.lower()
+            agg = agg.merge(token_peers, on="address", how="outer")
+        else:
+            agg["token_interactions"] = 0
 
-        agg = combined.groupby("address").agg(
-            eth_sent_wei     = ("eth_sent_wei",     "sum"),
-            eth_received_wei = ("eth_received_wei", "sum"),
-            sent_count       = ("eth_sent_wei",     lambda x: (x > 0).sum()),
-            recv_count       = ("eth_received_wei", lambda x: (x > 0).sum()),
-            first_seen       = ("ts",               "min"),
-            last_seen        = ("ts",               "max"),
-        ).reset_index()
+        if agg.empty:
+            return agg
+        for column in (
+            "eth_sent_wei", "eth_received_wei", "sent_count",
+            "recv_count", "call_target_count", "token_interactions",
+        ):
+            if column not in agg.columns:
+                agg[column] = 0
+            agg[column] = agg[column].map(
+                lambda value: 0 if pd.isna(value) else int(value)
+            )
         agg["eth_sent"] = agg["eth_sent_wei"].map(
             lambda value: float(_wei_to_eth(value))
         )
         agg["eth_received"] = agg["eth_received_wei"].map(
             lambda value: float(_wei_to_eth(value))
         )
-
-        # ── ERC-20 token interaction counts ───────────────────────
-        if not data["erc20"].empty:
-            erc20 = data["erc20"]
-            token_peers = pd.concat([
-                erc20[erc20["from"] == addr]["to"],
-                erc20[erc20["to"]   == addr]["from"],
-            ]).value_counts().rename("token_interactions").reset_index()
-            token_peers.columns = ["address", "token_interactions"]
-            agg = agg.merge(token_peers, on="address", how="left")
-            agg["token_interactions"] = agg["token_interactions"].fillna(0).astype(int)
-        else:
-            agg["token_interactions"] = 0
-
         agg["total_interactions"] = (
-            agg["sent_count"] + agg["recv_count"] + agg["token_interactions"]
+            np.maximum(agg["sent_count"], agg["call_target_count"])
+            + agg["recv_count"]
+            + agg["token_interactions"]
         )
         agg["net_flow_wei"] = agg["eth_received_wei"] - agg["eth_sent_wei"]
         agg["net_flow_eth"] = agg["eth_received"] - agg["eth_sent"]
-        agg["is_bidirectional"] = (agg["sent_count"] > 0) & (agg["recv_count"] > 0)
+        agg["is_bidirectional"] = (
+            (agg["sent_count"] > 0) & (agg["recv_count"] > 0)
+        )
 
         agg = self.enricher.enrich_df(agg, "address")
-        return agg.sort_values("total_interactions", ascending=False).reset_index(drop=True)
+        return agg.sort_values(
+            "total_interactions", ascending=False
+        ).reset_index(drop=True)
 
     # ── RISK FLAGS ───────────────────────────────────────────────
 
@@ -4132,13 +4182,13 @@ class WalletInvestigator:
             print(f"  Bidirectional relationships: {cps['is_bidirectional'].sum()}")
 
             print(f"\n  Top 5 Funders ({token} received from):")
-            funders = cps[cps["eth_received"] > 0].head(5)
+            funders = _rank_counterparties(cps, "eth_received")
             for _, r in funders.iterrows():
                 label = r.get("address_label") or r["address"]
                 print(f"    {label[:42]:42s}  {r['eth_received']:.5f} {token}  ({r['recv_count']} txs)")
 
             print(f"\n  Top 5 Recipients ({token} sent to):")
-            recipients = cps[cps["eth_sent"] > 0].head(5)
+            recipients = _rank_counterparties(cps, "eth_sent")
             for _, r in recipients.iterrows():
                 label = r.get("address_label") or r["address"]
                 print(f"    {label[:42]:42s}  {r['eth_sent']:.5f} {token}  ({r['sent_count']} txs)")
@@ -4294,12 +4344,36 @@ def _json_safe(value):  # NEW: StructuredReport
     return value
 
 
+def _rank_counterparties(
+    cps: pd.DataFrame,
+    amount_col: str,
+    n: int = 5,
+) -> pd.DataFrame:
+    if (
+        not isinstance(cps, pd.DataFrame)
+        or cps.empty
+        or amount_col not in cps.columns
+    ):
+        return pd.DataFrame()
+    rows = cps[cps[amount_col].notna() & (cps[amount_col] > 0)]
+    sort_columns = [amount_col]
+    ascending = [False]
+    if "address" in rows.columns:
+        sort_columns.append("address")
+        ascending.append(True)
+    return rows.sort_values(
+        sort_columns,
+        ascending=ascending,
+        kind="mergesort",
+    ).head(n)
+
+
 def _top_counterparties(cps, amount_col: str, count_col: str, n: int = 5) -> list[dict]:  # NEW: StructuredReport
     """Top-N counterparties by `amount_col`, mirroring print_report()'s
     'Top 5 Funders/Recipients' tables."""
-    if not isinstance(cps, pd.DataFrame) or cps.empty or amount_col not in cps.columns:
+    rows = _rank_counterparties(cps, amount_col, n)
+    if rows.empty:
         return []
-    rows = cps[cps[amount_col] > 0].sort_values(amount_col, ascending=False).head(n)
     out = []
     for _, r in rows.iterrows():
         out.append({
