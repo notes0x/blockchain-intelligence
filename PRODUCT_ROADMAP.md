@@ -31,7 +31,8 @@ or mark this blocker complete until the audit's acceptance criteria pass.
 
 **Next accuracy priority — ERC-20 token triage:** After the balance-sheet
 blocker, and before taking on other roadmap features, the next agent must read
-and resolve [the October 9, 2026 ERC-20 triage audit](./docs/erc20_token_triage_audit_2026-10-09.md).
+and execute the self-contained handoff in
+[the October 9, 2026 ERC-20 triage audit](./docs/erc20_token_triage_audit_2026-10-09.md).
 The current token-flow filters are not a balance/value-aware pre-check: token
 identity is partly symbol-based, per-transfer token units are treated like USD,
 some transfer events are discarded by transaction-hash deduplication, and the

@@ -149,11 +149,10 @@ minimum 1/3-second request interval; new balance calls must share a limiter
 that respects the stated three-calls-per-second plan limit rather than
 creating a parallel unthrottled client.
 
-The referenced `docs/erc20_analysis_spec_2026-10-08.md` was not present in the
-repository snapshot inspected for this audit. Restore or add it before
-implementation if it contains design decisions not repeated in the issue
-description; do not treat the absent file as validated or silently invent its
-contents.
+The proposed filename in the original request was a placeholder, not a
+required project document. This audit records the operative requirements and
+implementation plan. The next agent should follow this handoff and its
+acceptance criteria directly; no additional spec file is required to begin.
 
 ## Recommended design and implementation order
 
@@ -223,5 +222,6 @@ contents.
 - [Etherscan `tokentx`: Get ERC-20 Token Transfers by Address](https://docs.etherscan.io/api-reference/endpoint/tokentx) — transfer endpoint and fields including contract, raw value, decimals, sender, recipient, timestamp, and transaction hash.
 - [Etherscan `tokenbalance`: Get ERC20-Token Account Balance for TokenContractAddress](https://docs.etherscan.io/api-reference/endpoint/tokenbalance) — single-token balance endpoint for a wallet and token contract.
 
-The absent proposed design document should be reconciled with these findings
-before implementation; this audit does not claim to replace that spec.
+The next agent should use this audit, together with the existing roadmap and
+repository contracts, as the implementation handoff. The placeholder filename
+does not indicate missing work or block implementation.
