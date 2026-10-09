@@ -29,6 +29,16 @@ inflows, hide data-fetch/RPC failures as empty or zero values, and compare
 partial history to a live balance. Do not treat the balance sheet as reliable
 or mark this blocker complete until the audit's acceptance criteria pass.
 
+**Next accuracy priority — ERC-20 token triage:** After the balance-sheet
+blocker, and before taking on other roadmap features, the next agent must read
+and resolve [the October 9, 2026 ERC-20 triage audit](./docs/erc20_token_triage_audit_2026-10-09.md).
+The current token-flow filters are not a balance/value-aware pre-check: token
+identity is partly symbol-based, per-transfer token units are treated like USD,
+some transfer events are discarded by transaction-hash deduplication, and the
+"all token flows" export is already filtered. Do not add per-token balance
+queries until candidate selection preserves meaningful flow and dust evidence
+and its call budget is explicit.
+
 The current read-only repository inventory and product-fit assessment is
 recorded in [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Agents must review it before
 proposing removals, migrations, or broad refactors.
@@ -1142,17 +1152,19 @@ interesting.
 
 ## 13. Current status and immediate next action
 
-**Current status snapshot (October 8, 2026):** Phase 0 is complete. Phases 1–2
+**Current status snapshot (October 9, 2026):** Phase 0 is complete. Phases 1–2
 have substantial evidence and chain-aware identity foundations; the Layer 1
 static-label change is committed on the feature branch but pending merge.
 Phase 3 remains incomplete. Phase 4's
 analyst-feedback workflow is implemented, while retrospective calibration is
 unverified. Phase 5 has a working bounded on-demand release; Phases 6–7 retain
 reporting, export, chain-of-custody, and grounded publication work. The wallet
-balance-sheet accuracy audit is an additional critical release blocker; see
-[the audit and next-agent handoff](./docs/balance_sheet_audit_2026-10-08.md).
-Resolve and verify it before taking the next roadmap feature. See the current
-handoff at the end of this section for the recommended order.
+balance-sheet accuracy audit is a critical release blocker, followed by the
+ERC-20 token-triage audit; see their
+[balance-sheet](./docs/balance_sheet_audit_2026-10-08.md) and
+[token-triage](./docs/erc20_token_triage_audit_2026-10-09.md) handoffs. Resolve
+and verify both before taking other roadmap features. See the current handoff
+at the end of this section for the recommended order.
 
 Phase 0 scope audit is complete; findings and limitations are recorded in
 [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Canonical contracts are implemented
@@ -1272,23 +1284,28 @@ The user considers AI comparison complete and wants to move on; retain these
 outcomes as limitations and do not schedule further comparison work unless
 the user reopens the feature.
 
-**Current remaining work and recommended order (October 8, 2026):**
+**Current remaining work and recommended order (October 9, 2026):**
 
 0. **Critical blocker — repair and verify wallet balance-sheet accounting
-   before moving on to any next roadmap feature.** Follow the ordered plan and
+   first.** Follow the ordered plan and
    acceptance criteria in
    [docs/balance_sheet_audit_2026-10-08.md](./docs/balance_sheet_audit_2026-10-08.md).
    This is a production accuracy issue, not optional polish.
-1. Close the partial/unverified Phase 1–4 gaps identified in the October 6
+1. **Next accuracy priority — implement ERC-20 token triage after the balance
+   sheet and before other roadmap work.** Follow
+   [docs/erc20_token_triage_audit_2026-10-09.md](./docs/erc20_token_triage_audit_2026-10-09.md);
+   specifically validate token identity, transfer completeness, selection
+   reasons, retained dust counterparties, price coverage, and API-call budget.
+2. Close the partial/unverified Phase 1–4 gaps identified in the October 6
    acceptance review; do not treat code presence as acceptance.
-2. Continue Phase 3 accuracy work with path-level false-positive fixtures for
+3. Continue Phase 3 accuracy work with path-level false-positive fixtures for
    routing noise, dust, and other meaningful-path risks, using
    [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md) as the output
    contract.
-3. For Phase 4, use the persisted analyst feedback to evaluate signal quality
+4. For Phase 4, use the persisted analyst feedback to evaluate signal quality
    before claiming score calibration is complete. Keep this distinct from the
    already implemented feedback-collection workflow.
-4. Continue Phase 6 reporting, export, and chain-of-custody work after the
+5. Continue Phase 6 reporting, export, and chain-of-custody work after the
    higher-priority accuracy gaps are bounded. Phase 7 remains future work.
 
 The Layer 1 chain-label implementation described under Phase 2 is committed
