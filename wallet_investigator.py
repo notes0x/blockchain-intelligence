@@ -57,7 +57,9 @@ import numpy as np
 import networkx as nx
 from collections import deque  # NEW: Feature2 (SanctionsChecker.degrees_from_sanctioned)
 
+from dataclasses import replace
 from datetime import datetime, timezone
+from decimal import Decimal
 from dotenv import load_dotenv
 from web3 import Web3
 from core.contracts import BalanceSheetMetadata, ProviderState
@@ -565,10 +567,10 @@ class BridgeDetector:
         events  = []
 
         # Only look at outgoing, successful, native-ETH bridge calls
-        outgoing = df[
-            (df["direction"] == "out") &
-            (df["isError"]   == 0)    &
-            (df["value_eth"] > 0)     # token-only bridge calls have value=0 — skip
+        outgoing = _successful_transfer_rows(df)
+        outgoing = outgoing[
+            (outgoing["direction"] == "out") &
+            (outgoing["value_eth"] > 0)  # token-only bridge calls have value=0 — skip
         ]
 
         # Filter 1 — only activity AFTER the relevant inflow from parent
@@ -1318,8 +1320,132 @@ class EtherscanClient:
 # DATA NORMALIZER
 # ─────────────────────────────────────────────────────────────────
 
+_WEI_PER_ETH = 10**18
+
+
+def _wei_to_eth(value_wei: int) -> Decimal:
+    return Decimal(int(value_wei)) / Decimal(_WEI_PER_ETH)
+
+
+def _sum_wei_as_eth(frame: pd.DataFrame, wei_column: str, eth_column: str) -> float:
+    if frame.empty:
+        return 0.0
+    if wei_column in frame.columns:
+        total_wei = sum(int(value) for value in frame[wei_column])
+        return float(_wei_to_eth(total_wei))
+    if eth_column in frame.columns:
+        return float(frame[eth_column].sum())
+    return 0.0
+
+
+def _wei_from_row(row: pd.Series, wei_column: str, eth_column: str) -> int:
+    if wei_column in row and pd.notna(row[wei_column]):
+        return int(row[wei_column])
+    if eth_column in row and pd.notna(row[eth_column]):
+        return int(Decimal(str(row[eth_column])) * Decimal(_WEI_PER_ETH))
+    return 0
+
+
+def _wei_series(frame: pd.DataFrame, wei_column: str, eth_column: str) -> pd.Series:
+    if wei_column in frame.columns:
+        values = [int(value) for value in frame[wei_column]]
+    elif eth_column in frame.columns:
+        values = [
+            int(Decimal(str(value)) * Decimal(_WEI_PER_ETH))
+            for value in frame[eth_column]
+        ]
+    else:
+        values = [0] * len(frame)
+    return pd.Series(values, index=frame.index, dtype=object)
+
+
+def _successful_transfer_rows(frame: pd.DataFrame) -> pd.DataFrame:
+    if frame.empty:
+        return frame
+    if "is_success" in frame.columns:
+        return frame[frame["is_success"].fillna(False).astype(bool)]
+    if "isError" in frame.columns:
+        return frame[frame["isError"] == 0]
+    return frame.iloc[0:0]
+
+
+def _non_self_transfer_rows(frame: pd.DataFrame) -> pd.DataFrame:
+    if frame.empty:
+        return frame
+    if "is_self_transfer" in frame.columns:
+        return frame[~frame["is_self_transfer"].fillna(False).astype(bool)]
+    if {"from", "to"}.issubset(frame.columns):
+        return frame[frame["from"].str.lower() != frame["to"].str.lower()]
+    return frame
+
+
+def _direction_rows(frame: pd.DataFrame, direction: str) -> pd.DataFrame:
+    if frame.empty or "direction" not in frame.columns:
+        return frame.iloc[0:0]
+    return frame[frame["direction"] == direction]
+
+
+def _provider_state_with_record_validation(
+    state: ProviderState,
+    frame: pd.DataFrame,
+    component: str,
+) -> ProviderState:
+    warnings = list(state.warnings)
+    if not frame.empty and "execution_status" in frame.columns:
+        uncertain_count = int(
+            frame["execution_status"].isin({"unknown", "conflict"}).sum()
+        )
+        if uncertain_count:
+            warnings.append(
+                f"{uncertain_count} {component} record(s) have unknown or "
+                "conflicting execution status."
+            )
+    if (
+        component == "internal"
+        and not frame.empty
+        and "traceId" in frame.columns
+    ):
+        missing_trace_count = int(
+            (frame["traceId"].isna() | frame["traceId"].eq("")).sum()
+        )
+        if missing_trace_count:
+            warnings.append(
+                f"{missing_trace_count} internal record(s) lack a traceId."
+            )
+    completeness = (
+        "partial" if warnings and state.completeness == "complete"
+        else state.completeness
+    )
+    return replace(state, completeness=completeness, warnings=warnings)
+
+
 class DataNormalizer:
     """Converts raw API responses into clean analysis-ready DataFrames."""
+
+    @staticmethod
+    def _status_flag(value) -> str:
+        if pd.isna(value):
+            return ""
+        text = str(value).strip()
+        if text in {"0", "1"}:
+            return text
+        if isinstance(value, (int, float, np.integer, np.floating)):
+            if float(value) in {0.0, 1.0}:
+                return str(int(value))
+        return ""
+
+    @staticmethod
+    def _execution_state(is_error, receipt_status=None) -> tuple[str, bool]:
+        error = DataNormalizer._status_flag(is_error)
+        receipt = DataNormalizer._status_flag(receipt_status)
+        error_success = error == "0"
+        receipt_success = receipt == "1"
+        if error and receipt and error_success != receipt_success:
+            return "conflict", False
+        if error or receipt:
+            success = error_success if error else receipt_success
+            return ("success", True) if success else ("failed", False)
+        return "unknown", False
 
     @staticmethod
     def normal_txs(raw: list[dict], source_address: str) -> pd.DataFrame:
@@ -1331,13 +1457,66 @@ class DataNormalizer:
 
         df["blockNumber"]   = df["blockNumber"].astype(int)
         df["timeStamp"]     = pd.to_datetime(df["timeStamp"].astype(int), unit="s", utc=True)
-        df["value_eth"]     = df["value"].astype(float) / 1e18
+        df["value_wei"] = pd.Series(
+            [int(value) for value in df["value"]],
+            index=df.index,
+            dtype=object,
+        )
+        df["value_eth_exact"] = df["value_wei"].map(_wei_to_eth)
+        df["value_eth"] = df["value_eth_exact"].map(float)
         df["gasUsed"]       = df["gasUsed"].astype(int)
         df["gasPrice_gwei"] = df["gasPrice"].astype(float) / 1e9
-        df["txFee_eth"]     = (df["gasUsed"] * df["gasPrice_gwei"]) / 1e9
-        df["isError"]       = df["isError"].astype(int)
+        df["gasPrice_wei"] = pd.Series(
+            [int(value) for value in df["gasPrice"]],
+            index=df.index,
+            dtype=object,
+        )
+        df["txFee_wei"] = pd.Series(
+            [
+                int(gas_used) * int(gas_price)
+                for gas_used, gas_price in zip(df["gasUsed"], df["gasPrice_wei"])
+            ],
+            index=df.index,
+            dtype=object,
+        )
+        df["txFee_eth_exact"] = df["txFee_wei"].map(_wei_to_eth)
+        df["txFee_eth"] = df["txFee_eth_exact"].map(float)
+        error_values = (
+            df["isError"] if "isError" in df.columns
+            else pd.Series(None, index=df.index)
+        )
+        receipt_values = (
+            df["txreceipt_status"] if "txreceipt_status" in df.columns
+            else pd.Series(None, index=df.index)
+        )
+        df["isError"] = pd.Series(
+            [
+                int(flag) if (flag := DataNormalizer._status_flag(value)) else None
+                for value in error_values
+            ],
+            index=df.index,
+            dtype=object,
+        )
+        df["txreceipt_status"] = receipt_values.map(
+            DataNormalizer._status_flag
+        )
+        execution = [
+            DataNormalizer._execution_state(error, receipt)
+            for error, receipt in zip(df["isError"], df["txreceipt_status"])
+        ]
+        df["execution_status"] = [state for state, _ in execution]
+        df["is_success"] = [success for _, success in execution]
         df["from"]          = df["from"].str.lower()
         df["to"]            = df["to"].fillna("").str.lower()
+        contract_addresses = (
+            df["contractAddress"] if "contractAddress" in df.columns
+            else pd.Series("", index=df.index)
+        )
+        df["contractAddress"] = contract_addresses.fillna("").str.lower()
+        df["movement_to"] = np.where(
+            df["to"] != "", df["to"], df["contractAddress"]
+        )
+        df["is_self_transfer"] = (df["from"] == addr) & (df["to"] == addr)
 
         df["direction"] = np.where(
             df["from"] == addr, "out",
@@ -1354,9 +1533,14 @@ class DataNormalizer:
 
         df["function_name"] = df["function_selector"].map(KNOWN_SELECTORS).fillna("unknown")
 
-        cols = ["hash", "blockNumber", "timeStamp", "from", "to", "value_eth",
-                "direction", "gasUsed", "gasPrice_gwei", "txFee_eth",
-                "isError", "is_contract_call", "function_selector", "function_name"]
+        cols = [
+            "hash", "blockNumber", "timeStamp", "from", "to", "movement_to",
+            "contractAddress", "value_wei", "value_eth_exact", "value_eth",
+            "direction", "is_self_transfer", "gasUsed", "gasPrice_wei",
+            "gasPrice_gwei", "txFee_wei", "txFee_eth_exact", "txFee_eth",
+            "isError", "txreceipt_status", "execution_status", "is_success",
+            "is_contract_call", "function_selector", "function_name",
+        ]
 
         existing = [c for c in cols if c in df.columns]
         return df[existing].drop_duplicates(subset="hash").reset_index(drop=True)
@@ -1392,12 +1576,62 @@ class DataNormalizer:
         addr = source_address.lower()
 
         df["timeStamp"] = pd.to_datetime(df["timeStamp"].astype(int), unit="s", utc=True)
-        df["value_eth"] = df["value"].astype(float) / 1e18
+        df["value_wei"] = pd.Series(
+            [int(value) for value in df["value"]],
+            index=df.index,
+            dtype=object,
+        )
+        df["value_eth_exact"] = df["value_wei"].map(_wei_to_eth)
+        df["value_eth"] = df["value_eth_exact"].map(float)
         df["from"]      = df["from"].str.lower()
         df["to"]        = df["to"].fillna("").str.lower()
+        contract_addresses = (
+            df["contractAddress"] if "contractAddress" in df.columns
+            else pd.Series("", index=df.index)
+        )
+        df["contractAddress"] = contract_addresses.fillna("").str.lower()
+        df["movement_to"] = np.where(
+            df["to"] != "", df["to"], df["contractAddress"]
+        )
+        error_values = (
+            df["isError"] if "isError" in df.columns
+            else pd.Series(None, index=df.index)
+        )
+        df["isError"] = pd.Series(
+            [
+                int(flag) if (flag := DataNormalizer._status_flag(value)) else None
+                for value in error_values
+            ],
+            index=df.index,
+            dtype=object,
+        )
+        df["errCode"] = (
+            df["errCode"].fillna("").astype(str)
+            if "errCode" in df.columns
+            else ""
+        )
+        df["traceId"] = (
+            df["traceId"].map(
+                lambda value: str(value) if pd.notna(value) else None
+            )
+            if "traceId" in df.columns
+            else None
+        )
+        execution = [
+            DataNormalizer._execution_state(error)
+            for error in df["isError"]
+        ]
+        df["execution_status"] = [state for state, _ in execution]
+        df["is_success"] = [success for _, success in execution]
+        df["is_self_transfer"] = (df["from"] == addr) & (df["to"] == addr)
         df["direction"] = np.where(df["from"] == addr, "out", "in")
 
-        cols = ["hash", "timeStamp", "from", "to", "value_eth", "direction"]
+        cols = [
+            "hash", "traceId", "blockNumber", "timeStamp", "from", "to",
+            "movement_to", "contractAddress", "value_wei", "value_eth_exact",
+            "value_eth", "direction", "is_self_transfer", "isError", "errCode",
+            "execution_status", "is_success",
+        ]
         existing = [c for c in cols if c in df.columns]
         return df[existing].reset_index(drop=True)
 
@@ -1653,9 +1887,15 @@ class GraphBuilder:
 
         value_col = "value_eth" if "value_eth" in df.columns else "value_norm"
 
+        if "execution_status" in df.columns or "is_success" in df.columns:
+            graph_rows = _successful_transfer_rows(df)
+        else:
+            graph_rows = df[
+                df.get("isError", pd.Series(0, index=df.index)) != 1
+            ]
+
         edges = (
-            df[df.get("isError", pd.Series(0)) != 1]
-            .groupby(["from", "to"])
+            graph_rows.groupby(["from", "to"])
             .agg(weight=(value_col, "sum"), tx_count=("hash", "count"))
             .reset_index()
         )
@@ -2676,6 +2916,12 @@ class WalletInvestigator:
         normal   = self.normalizer.normal_txs(raw_normal, addr)
         internal = self.normalizer.internal_txs(raw_internal, addr)
         erc20    = self.normalizer.erc20_transfers(raw_erc20, addr)
+        normal_state = _provider_state_with_record_validation(
+            normal_state, normal, "normal"
+        )
+        internal_state = _provider_state_with_record_validation(
+            internal_state, internal, "internal"
+        )
 
         normal_marker = (
             "OK"
@@ -2819,6 +3065,12 @@ class WalletInvestigator:
         normal   = data["normal"]
         internal = data["internal"]
         erc20    = data["erc20"]
+        successful_normal = _non_self_transfer_rows(
+            _successful_transfer_rows(normal)
+        )
+        successful_internal = _non_self_transfer_rows(
+            _successful_transfer_rows(internal)
+        )
 
         result = {
             "eth_in":             0.0,
@@ -2833,9 +3085,21 @@ class WalletInvestigator:
         }
 
         if not normal.empty:
-            result["eth_in"]            = normal[normal["direction"] == "in"]["value_eth"].sum()
-            result["eth_out"]           = normal[normal["direction"] == "out"]["value_eth"].sum()
-            result["total_tx_fees_eth"] = normal[normal["from"] == addr]["txFee_eth"].sum()
+            result["eth_in"] = _sum_wei_as_eth(
+                successful_normal[successful_normal["direction"] == "in"],
+                "value_wei",
+                "value_eth",
+            )
+            result["eth_out"] = _sum_wei_as_eth(
+                successful_normal[successful_normal["direction"] == "out"],
+                "value_wei",
+                "value_eth",
+            )
+            result["total_tx_fees_eth"] = _sum_wei_as_eth(
+                normal[normal["from"] == addr],
+                "txFee_wei",
+                "txFee_eth",
+            )
             result["first_seen"]        = normal["timeStamp"].min()
             result["last_seen"]         = normal["timeStamp"].max()
             result["active_days"]       = (
@@ -2843,17 +3107,25 @@ class WalletInvestigator:
             ).days if result["first_seen"] else 0
 
         if not internal.empty:
-            result["internal_eth_in"]  = internal[internal["direction"] == "in"]["value_eth"].sum()
-            result["internal_eth_out"] = internal[internal["direction"] == "out"]["value_eth"].sum()
+            result["internal_eth_in"] = _sum_wei_as_eth(
+                successful_internal[successful_internal["direction"] == "in"],
+                "value_wei",
+                "value_eth",
+            )
+            result["internal_eth_out"] = _sum_wei_as_eth(
+                successful_internal[successful_internal["direction"] == "out"],
+                "value_wei",
+                "value_eth",
+            )
 
         if not erc20.empty:
             result["unique_tokens"] = erc20["tokenSymbol"].nunique()
 
         # NEW: Feature3 — USD enrichment if oracle provided and usd_value col present
-        if oracle is not None and not normal.empty and "usd_value" in normal.columns:  # NEW: Feature3
+        if oracle is not None and not successful_normal.empty and "usd_value" in successful_normal.columns:  # NEW: Feature3
             try:  # NEW: Feature3
-                in_usd  = normal[normal["direction"] == "in"]["usd_value"].sum(skipna=True)  # NEW: Feature3
-                out_usd = normal[normal["direction"] == "out"]["usd_value"].sum(skipna=True)  # NEW: Feature3
+                in_usd  = successful_normal[successful_normal["direction"] == "in"]["usd_value"].sum(skipna=True)  # NEW: Feature3
+                out_usd = successful_normal[successful_normal["direction"] == "out"]["usd_value"].sum(skipna=True)  # NEW: Feature3
                 result["eth_in_usd"]  = float(in_usd)   if not pd.isna(in_usd)  else None  # NEW: Feature3
                 result["eth_out_usd"] = float(out_usd)  if not pd.isna(out_usd) else None  # NEW: Feature3
             except Exception:  # NEW: Feature3
@@ -2888,19 +3160,39 @@ class WalletInvestigator:
         """
         addr   = address.lower()
         normal = data["normal"]
-
-        normal_in = (
-            normal[normal["direction"] == "in"]["value_eth"].sum()
-            if not normal.empty else 0.0
+        successful_normal = _non_self_transfer_rows(
+            _successful_transfer_rows(normal)
         )
-        internal_in = (
-            data["internal"][data["internal"]["direction"] == "in"]["value_eth"].sum()
-            if not data["internal"].empty else 0.0
+        successful_internal = _non_self_transfer_rows(
+            _successful_transfer_rows(data["internal"])
         )
-        total_received = normal_in + internal_in
 
-        fees_paid       = normal[normal["from"] == addr]["txFee_eth"].sum() \
-                          if not normal.empty else 0.0
+        normal_in_wei = sum(
+            _wei_series(
+                _direction_rows(successful_normal, "in"),
+                "value_wei",
+                "value_eth",
+            )
+        )
+        internal_in_wei = sum(
+            _wei_series(
+                _direction_rows(successful_internal, "in"),
+                "value_wei",
+                "value_eth",
+            )
+        )
+        total_received = float(_wei_to_eth(normal_in_wei + internal_in_wei))
+
+        fee_rows = (
+            normal[normal["from"] == addr]
+            if not normal.empty and "from" in normal.columns
+            else normal.iloc[0:0]
+        )
+        fees_paid = _sum_wei_as_eth(
+            fee_rows,
+            "txFee_wei",
+            "txFee_eth",
+        )
         current_balance = identity.get("balance_eth")
 
         # Categorise outflows using counterparty label data
@@ -2910,7 +3202,7 @@ class WalletInvestigator:
         to_mixer  = 0.0
         to_unknown = 0.0
 
-        if not counterparties.empty and not normal.empty:
+        if not counterparties.empty and not successful_normal.empty:
             # Build address → category map from enriched counterparties
             cat_map = {}
             if "address_category" in counterparties.columns:
@@ -2919,23 +3211,31 @@ class WalletInvestigator:
                     counterparties["address_category"].fillna("unknown")
                 ))
 
-            out_txs = normal[
-                (normal["direction"] == "out") & (normal["isError"] == 0)
+            out_txs = successful_normal[
+                successful_normal["direction"] == "out"
             ]
 
+            category_wei = {
+                "cex": 0,
+                "defi": 0,
+                "bridge": 0,
+                "mixer": 0,
+                "unknown": 0,
+            }
             for _, tx in out_txs.iterrows():
-                cat = cat_map.get(tx["to"], "unknown")
-                v   = tx["value_eth"]
-                if cat == "cex":
-                    to_cex    += v
-                elif cat == "defi":
-                    to_defi   += v
-                elif cat == "bridge":
-                    to_bridge += v
-                elif cat == "mixer":
-                    to_mixer  += v
-                else:
-                    to_unknown += v
+                recipient = tx.get("movement_to", tx["to"])
+                category = cat_map.get(recipient, "unknown")
+                if category not in category_wei:
+                    category = "unknown"
+                category_wei[category] += _wei_from_row(
+                    tx, "value_wei", "value_eth"
+                )
+
+            to_cex = float(_wei_to_eth(category_wei["cex"]))
+            to_defi = float(_wei_to_eth(category_wei["defi"]))
+            to_bridge = float(_wei_to_eth(category_wei["bridge"]))
+            to_mixer = float(_wei_to_eth(category_wei["mixer"]))
+            to_unknown = float(_wei_to_eth(category_wei["unknown"]))
 
         total_outflows = to_cex + to_defi + to_bridge + to_mixer + to_unknown
         unaccounted = (
@@ -3085,30 +3385,63 @@ class WalletInvestigator:
         if normal.empty:
             return pd.DataFrame()
 
-        # ── Outgoing txs ─────────────────────────────────────────
-        out_df = normal[
-            (normal["from"] == addr) & (normal["to"] != addr) & (normal["to"] != "")
-        ][["to", "value_eth", "timeStamp"]].copy()
-        out_df.columns = ["address", "eth_sent", "ts"]
+        transfers = _non_self_transfer_rows(_successful_transfer_rows(normal))
+        if transfers.empty:
+            return pd.DataFrame()
+
+        recipient_col = (
+            "movement_to" if "movement_to" in transfers.columns else "to"
+        )
+        out_df = transfers[
+            (transfers["from"] == addr) & (transfers[recipient_col] != "")
+        ][[recipient_col, "value_eth", "timeStamp"]].copy()
+        if "value_wei" in transfers.columns:
+            out_df["value_wei"] = transfers.loc[out_df.index, "value_wei"]
+        out_df.columns = ["address", "eth_sent", "ts"] + (
+            ["value_wei"] if "value_wei" in out_df.columns else []
+        )
+        out_df["eth_sent_wei"] = _wei_series(
+            out_df, "value_wei", "eth_sent"
+        )
+        out_df["eth_sent"] = out_df["eth_sent_wei"].map(
+            lambda value: float(_wei_to_eth(value))
+        )
+        out_df["eth_received_wei"] = 0
         out_df["eth_received"] = 0.0
 
-        # ── Incoming txs ─────────────────────────────────────────
-        in_df = normal[
-            (normal["to"] == addr) & (normal["from"] != addr) & (normal["from"] != "")
+        in_df = transfers[
+            (transfers["to"] == addr) & (transfers["from"] != "")
         ][["from", "value_eth", "timeStamp"]].copy()
-        in_df.columns = ["address", "eth_received", "ts"]
+        if "value_wei" in transfers.columns:
+            in_df["value_wei"] = transfers.loc[in_df.index, "value_wei"]
+        in_df.columns = ["address", "eth_received", "ts"] + (
+            ["value_wei"] if "value_wei" in in_df.columns else []
+        )
+        in_df["eth_received_wei"] = _wei_series(
+            in_df, "value_wei", "eth_received"
+        )
+        in_df["eth_received"] = in_df["eth_received_wei"].map(
+            lambda value: float(_wei_to_eth(value))
+        )
+        in_df["eth_sent_wei"] = 0
         in_df["eth_sent"] = 0.0
 
         combined = pd.concat([out_df, in_df], ignore_index=True)
 
         agg = combined.groupby("address").agg(
-            eth_sent     = ("eth_sent",     "sum"),
-            eth_received = ("eth_received", "sum"),
-            sent_count   = ("eth_sent",     lambda x: (x > 0).sum()),
-            recv_count   = ("eth_received", lambda x: (x > 0).sum()),
-            first_seen   = ("ts",           "min"),
-            last_seen    = ("ts",           "max"),
+            eth_sent_wei     = ("eth_sent_wei",     "sum"),
+            eth_received_wei = ("eth_received_wei", "sum"),
+            sent_count       = ("eth_sent_wei",     lambda x: (x > 0).sum()),
+            recv_count       = ("eth_received_wei", lambda x: (x > 0).sum()),
+            first_seen       = ("ts",               "min"),
+            last_seen        = ("ts",               "max"),
         ).reset_index()
+        agg["eth_sent"] = agg["eth_sent_wei"].map(
+            lambda value: float(_wei_to_eth(value))
+        )
+        agg["eth_received"] = agg["eth_received_wei"].map(
+            lambda value: float(_wei_to_eth(value))
+        )
 
         # ── ERC-20 token interaction counts ───────────────────────
         if not data["erc20"].empty:
@@ -3126,7 +3459,8 @@ class WalletInvestigator:
         agg["total_interactions"] = (
             agg["sent_count"] + agg["recv_count"] + agg["token_interactions"]
         )
-        agg["net_flow_eth"]     = agg["eth_received"] - agg["eth_sent"]
+        agg["net_flow_wei"] = agg["eth_received_wei"] - agg["eth_sent_wei"]
+        agg["net_flow_eth"] = agg["eth_received"] - agg["eth_sent"]
         agg["is_bidirectional"] = (agg["sent_count"] > 0) & (agg["recv_count"] > 0)
 
         agg = self.enricher.enrich_df(agg, "address")
@@ -3198,8 +3532,19 @@ class WalletInvestigator:
                      f"All ETH received from one address: {funders.iloc[0]['address']}")
 
         if not normal.empty:
-            eth_in  = normal[normal["direction"] == "in"]["value_eth"].sum()
-            eth_out = normal[normal["direction"] == "out"]["value_eth"].sum()
+            valid_transfers = _non_self_transfer_rows(
+                _successful_transfer_rows(normal)
+            )
+            eth_in = _sum_wei_as_eth(
+                _direction_rows(valid_transfers, "in"),
+                "value_wei",
+                "value_eth",
+            )
+            eth_out = _sum_wei_as_eth(
+                _direction_rows(valid_transfers, "out"),
+                "value_wei",
+                "value_eth",
+            )
             if eth_in > 0 and eth_out > 0:
                 passthrough_ratio = min(eth_in, eth_out) / max(eth_in, eth_out)
                 if passthrough_ratio > 0.85 and identity["nonce"] < 20:
