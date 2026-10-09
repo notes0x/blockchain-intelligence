@@ -1134,6 +1134,25 @@ interesting.
 
 ## 13. Current status and immediate next action
 
+### Critical blocker 0 — native ETH balance-sheet accuracy
+
+**Implementation status (October 2026):** Steps 1–6 of
+[the balance-sheet audit](./docs/balance_sheet_audit_2026-10-08.md) have been
+implemented and committed separately on the feature branch. Deterministic
+synthetic-ledger tests cover source failure/empty distinctions, transfer
+validity and trace identity, bounded reconciliation, native-ETH counterparties,
+metric semantics, display precision, and USD valuation provenance. CLI,
+structured summary, PDF, and dashboard output contracts are documented in
+[INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md) and
+[CANONICAL_CONTRACTS.md](./CANONICAL_CONTRACTS.md).
+
+**Resolution status: implementation complete; blocker remains open pending
+operational validation.** Offline acceptance tests pass, but live-wallet
+behavior, RPC historical-state support, actual provider-side completeness,
+and observed production surface parity have not been verified. Do not mark the
+blocker complete until those checks are performed. No ERC-20 token-triage work
+is included.
+
 **Current status snapshot (October 6, 2026):** Phase 0 is complete. Phases 1–2
 have substantial evidence and chain-aware identity foundations; the Layer 1
 static-label change is committed on the feature branch but pending merge.

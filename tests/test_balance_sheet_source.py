@@ -272,6 +272,101 @@ def test_json_summary_exposes_balance_and_provider_failure_states():
     json.dumps(summary)
 
 
+def test_text_report_shows_precise_amounts_and_correct_metric_labels(monkeypatch):
+    investigator = WalletInvestigator.__new__(WalletInvestigator)
+    investigator.chain = "ethereum"
+    investigator.chain_cfg = CHAIN_CONFIG["ethereum"]
+    investigator.bridge_detector = SimpleNamespace(
+        print_report=lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        "wallet_investigator.SanctionsChecker",
+        lambda: SimpleNamespace(is_sanctioned=lambda address: {"hit": False}),
+    )
+    report = {
+        "address": WALLET,
+        "identity": {
+            "balance_eth": 1e-18,
+            "balance_wei": "1",
+            "nonce": 0,
+            "is_contract": False,
+            "label": None,
+            "ens": None,
+            "category": None,
+        },
+        "volume": {
+            "eth_in": 1e-18,
+            "eth_in_wei": "1",
+            "eth_out": 0.0,
+            "eth_out_wei": "0",
+            "internal_eth_in": 0.0,
+            "internal_eth_in_wei": "0",
+            "internal_eth_out": 0.0,
+            "internal_eth_out_wei": "0",
+            "total_tx_fees_eth": 0.0,
+            "total_tx_fees_wei": "0",
+            "unique_tokens": 0,
+            "first_seen": None,
+            "last_seen": None,
+            "active_days": 0,
+        },
+        "risk_flags": [],
+        "counterparties": pd.DataFrame(),
+        "time_series": pd.DataFrame(),
+        "balance_sheet": {
+            "status": "partial",
+            "reconciliation_status": "partial",
+            "opening_balance_status": "unavailable",
+            "coverage": {"start_block": 10, "end_block": 20},
+            "provenance": {"source": "RPC + Etherscan"},
+            "total_received": 1e-18,
+            "total_received_wei": "1",
+            "opening_balance_eth": None,
+            "to_known_cex": 0.0,
+            "to_known_cex_wei": "0",
+            "to_known_defi": 0.0,
+            "to_known_defi_wei": "0",
+            "to_known_bridge": 0.0,
+            "to_known_bridge_wei": "0",
+            "to_known_mixer": 0.0,
+            "to_known_mixer_wei": "0",
+            "to_unknown": 0.0,
+            "to_unknown_wei": "0",
+            "total_outflows": 0.0,
+            "total_outflows_wei": "0",
+            "fees_paid": 0.0,
+            "fees_paid_wei": "0",
+            "current_balance": 1e-18,
+            "current_balance_wei": "1",
+            "reconciliation_residual": None,
+            "reconciliation_residual_wei": None,
+            "unaccounted": None,
+            "known_destination_share_pct": None,
+        },
+        "bridge_events": pd.DataFrame(),
+        "time_of_day": {},
+        "graph": nx.DiGraph(),
+        "graph_metrics": pd.DataFrame(),
+    }
+    output = io.StringIO()
+
+    with redirect_stdout(output):
+        investigator.print_report(report)
+
+    rendered = output.getvalue()
+    assert "0.000000000000000001 ETH" in rendered
+    assert "Known Destination Share: Unavailable" in rendered
+    assert "Reconciliation Residual: Unavailable" in rendered
+    assert "Status                : partial" in rendered
+
+    report["identity"]["balance_eth"] = 0.0
+    report["identity"]["balance_wei"] = "0"
+    output = io.StringIO()
+    with redirect_stdout(output):
+        investigator.print_report(report)
+    assert "Balance      : 0.00000 ETH" in output.getvalue()
+
+
 def test_unavailable_history_is_not_returned_as_zero_balance_sheet_data():
     investigator = WalletInvestigator.__new__(WalletInvestigator)
     failed = ProviderState(
@@ -351,6 +446,39 @@ def test_unavailable_balance_status_clears_stale_numeric_values():
     assert sheet["opening_balance_wei"] is None
     assert sheet["reconciliation_residual"] is None
     assert sheet["status"] == "unavailable"
+
+
+def test_unavailable_transaction_sources_do_not_become_zero_volume():
+    failed = ProviderState(
+        status="failed",
+        provider="etherscan",
+        completeness="unavailable",
+        error={"message": "API unavailable"},
+    )
+    empty = ProviderState(
+        status="empty",
+        provider="etherscan",
+        completeness="complete",
+    )
+    volume = WalletInvestigator.__new__(WalletInvestigator).get_volume(
+        WALLET,
+        {
+            "normal": pd.DataFrame(),
+            "internal": pd.DataFrame(),
+            "erc20": pd.DataFrame(),
+            "provider_states": {
+                "normal_transactions": failed,
+                "internal_transactions": empty,
+            },
+        },
+    )
+
+    assert volume["status"] == "unavailable"
+    assert volume["eth_in"] is None
+    assert volume["eth_out"] is None
+    assert volume["total_tx_fees_eth"] is None
+    assert volume["internal_eth_in"] == 0.0
+    assert volume["internal_eth_out"] == 0.0
 
 
 def test_text_report_displays_unavailable_status_and_scope_notes():

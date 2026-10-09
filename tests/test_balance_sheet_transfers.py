@@ -296,6 +296,44 @@ def test_missing_opening_balance_never_produces_reconciled_residual(
     assert sheet["reconciliation_status"] == "partial"
 
 
+def test_partial_history_cannot_be_reported_as_a_complete_reconciliation(
+    synthetic_ledger,
+):
+    synthetic_ledger["provider_states"]["normal_transactions"] = ProviderState(
+        status="available",
+        provider="etherscan",
+        start_block=0,
+        end_block=100,
+        completeness="partial",
+        warnings=["Record cap reached."],
+    )
+    counterparties = pd.DataFrame([
+        {"address": CEX, "address_category": "cex"},
+        {"address": CONTRACT, "address_category": "unknown"},
+        {"address": WETH, "address_category": "unknown"},
+    ])
+    sheet = _bare_investigator().get_balance_sheet(
+        WALLET,
+        synthetic_ledger,
+        counterparties,
+        {
+            "balance_eth": 0.5,
+            "balance_wei": str(5 * 10**17),
+            "balance_status": "available",
+            "balance_snapshot_block": 100,
+            "opening_balance_eth": 0.100105,
+            "opening_balance_wei": str(100105 * 10**12),
+            "opening_balance_status": "available",
+            "opening_balance_snapshot_block": 0,
+        },
+    )
+
+    assert sheet["status"] == "partial"
+    assert sheet["reconciliation_status"] == "partial"
+    assert sheet["reconciliation_residual"] is None
+    assert sheet["completeness"]["history_status"] == "partial"
+
+
 def test_empty_complete_history_has_no_known_destination_share(synthetic_ledger):
     synthetic_ledger["normal"] = pd.DataFrame()
     synthetic_ledger["internal"] = pd.DataFrame()
@@ -359,6 +397,9 @@ def test_summary_amounts_include_exact_wei_and_valuation_basis(synthetic_ledger)
     assert sheet["reconciliation_residual_wei"] == "0"
     assert "latest successful native-ETH movement" in sheet["usd_valuation_basis"]
     assert sheet["usd_valuation_timestamp"]
+    assert "validator withdrawals" in sheet["residual_scope_note"]
+    assert "block rewards" in sheet["residual_scope_note"]
+    assert "self-destruct payouts" in sheet["residual_scope_note"]
 
 
 def test_counterparties_exclude_failed_rows_and_self_transfers(synthetic_ledger):

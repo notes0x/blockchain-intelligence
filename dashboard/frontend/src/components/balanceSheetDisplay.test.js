@@ -21,6 +21,14 @@ test("small nonzero wei amounts remain visible in balance-sheet displays", () =>
   );
 });
 
+test("a confirmed zero remains distinct from an unavailable balance", () => {
+  assert.equal(
+    formatBalanceSheetAmount(0, undefined, "ETH", "0"),
+    "0.00000 ETH",
+  );
+  assert.equal(formatBalanceSheetAmount(null, undefined, "ETH", null), null);
+});
+
 test("unavailable balances remain explicit rather than formatting as zero", () => {
   assert.equal(formatBalanceSheetAmount(null, undefined, "ETH"), null);
   assert.deepEqual(
