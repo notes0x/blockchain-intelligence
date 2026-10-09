@@ -192,9 +192,99 @@ def test_balance_sheet_filters_failed_rows_and_self_transfers(synthetic_ledger):
     )
 
     assert sheet["total_received"] == pytest.approx(1.2)
-    assert sheet["to_known_cex"] == pytest.approx(0.2)
+    assert sheet["to_known_cex"] == pytest.approx(0.25)
     assert sheet["to_unknown"] == pytest.approx(0.55)
     assert sheet["fees_paid"] == pytest.approx(0.000105)
+    assert sheet["reconciliation_status"] == "partial"
+
+
+def test_balance_sheet_reconciles_internal_outflows_against_opening_balance(
+    synthetic_ledger,
+):
+    counterparties = pd.DataFrame([
+        {"address": CEX, "address_category": "cex"},
+        {"address": CONTRACT, "address_category": "unknown"},
+        {"address": WETH, "address_category": "unknown"},
+    ])
+
+    sheet = _bare_investigator().get_balance_sheet(
+        WALLET,
+        synthetic_ledger,
+        counterparties,
+        {
+            "balance_eth": 0.5,
+            "balance_wei": str(5 * 10**17),
+            "balance_status": "available",
+            "balance_snapshot_block": 100,
+            "opening_balance_eth": 0.100105,
+            "opening_balance_wei": str(100105 * 10**12),
+            "opening_balance_status": "available",
+            "opening_balance_snapshot_block": 0,
+        },
+    )
+
+    assert sheet["total_received"] == pytest.approx(1.2)
+    assert sheet["to_known_cex"] == pytest.approx(0.25)
+    assert sheet["total_outflows"] == pytest.approx(0.8)
+    assert sheet["reconciliation_residual_wei"] == "0"
+    assert sheet["reconciliation_residual"] == pytest.approx(0.0)
+    assert sheet["reconciliation_status"] == "reconciled"
+
+
+def test_balance_sheet_deduplicates_normal_and_root_trace_movement(
+    synthetic_ledger,
+):
+    internal_duplicate = DataNormalizer.internal_txs(
+        [_internal_tx("0xout", "0", WALLET, CEX, 2 * 10**17)],
+        WALLET,
+    )
+    synthetic_ledger["internal"] = pd.concat(
+        [synthetic_ledger["internal"], internal_duplicate],
+        ignore_index=True,
+    )
+    counterparties = pd.DataFrame([
+        {"address": CEX, "address_category": "cex"},
+        {"address": CONTRACT, "address_category": "unknown"},
+        {"address": WETH, "address_category": "unknown"},
+    ])
+
+    sheet = _bare_investigator().get_balance_sheet(
+        WALLET,
+        synthetic_ledger,
+        counterparties,
+        {
+            "balance_eth": 0.5,
+            "balance_wei": str(5 * 10**17),
+            "balance_status": "available",
+            "balance_snapshot_block": 100,
+            "opening_balance_eth": 0.100105,
+            "opening_balance_wei": str(100105 * 10**12),
+            "opening_balance_status": "available",
+            "opening_balance_snapshot_block": 0,
+        },
+    )
+
+    assert sheet["total_outflows"] == pytest.approx(0.8)
+    assert sheet["reconciliation_residual_wei"] == "0"
+
+
+def test_missing_opening_balance_never_produces_reconciled_residual(
+    synthetic_ledger,
+):
+    sheet = _bare_investigator().get_balance_sheet(
+        WALLET,
+        synthetic_ledger,
+        pd.DataFrame([{"address": CEX, "address_category": "cex"}]),
+        {
+            "balance_eth": 0.8,
+            "balance_status": "available",
+            "balance_snapshot_block": 100,
+        },
+    )
+
+    assert sheet["opening_balance_status"] == "unavailable"
+    assert sheet["reconciliation_residual"] is None
+    assert sheet["unaccounted"] is None
     assert sheet["reconciliation_status"] == "partial"
 
 

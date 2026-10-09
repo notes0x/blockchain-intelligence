@@ -201,6 +201,7 @@ function fromSummaryJson(summary) {
     balance: {
       ...balanceSheetStatusFields(bs, ident),
       "Total Received":      bsField("total_received"),
+      "Opening Balance":     bsField("opening_balance_eth"),
       "── To Known CEX":     bsField("to_known_cex"),
       "── To Known DeFi":    bsField("to_known_defi"),
       "── To Known Bridge":  bsField("to_known_bridge"),
@@ -208,6 +209,7 @@ function fromSummaryJson(summary) {
       "── To Unknown Addrs": bsField("to_unknown"),
       "── Fees Paid":        bsField("fees_paid"),
       "── Current Balance":  bsField("current_balance"),
+      "Total Outflows":      bsField("total_outflows"),
       "Unaccounted":         bsField("unaccounted"),
       "Accounted For":       bs.accounted_pct !== undefined && bs.accounted_pct !== null ? `${Number(bs.accounted_pct).toFixed(1)}%` : undefined,
     },

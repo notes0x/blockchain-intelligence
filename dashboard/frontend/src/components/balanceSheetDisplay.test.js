@@ -24,6 +24,9 @@ test("unavailable balances remain explicit rather than formatting as zero", () =
       Status: "unavailable",
       "Reconciliation Status": "unavailable",
       "History Range": "unknown (legacy result)",
+      "Opening Balance Block": "unavailable",
+      "Opening Balance Status": "unavailable",
+      "End Balance Snapshot Block": "unavailable",
       "Current Balance Status": "unavailable (RPC)",
     },
   );
@@ -34,7 +37,13 @@ test("coverage, provenance, and residual caveats are surfaced", () => {
     balanceSheetStatusFields({
       status: "partial",
       reconciliation_status: "partial",
-      coverage: { start_block: 100, end_block: 200 },
+      coverage: {
+        start_block: 100,
+        end_block: 200,
+        opening_balance_block: 99,
+        opening_balance_status: "available",
+        balance_snapshot_block: 200,
+      },
       provenance: { source: "Etherscan txlist + txlistinternal; RPC" },
       residual_scope_note: "Residual may include unindexed native ETH activity.",
     }),
@@ -42,6 +51,9 @@ test("coverage, provenance, and residual caveats are surfaced", () => {
       Status: "partial",
       "Reconciliation Status": "partial",
       "History Range": "100–200",
+      "Opening Balance Block": 99,
+      "Opening Balance Status": "available",
+      "End Balance Snapshot Block": 200,
       Source: "Etherscan txlist + txlistinternal; RPC",
       "Residual Scope": "Residual may include unindexed native ETH activity.",
     },
@@ -53,5 +65,8 @@ test("legacy summaries without coverage fail closed in the display", () => {
     Status: "partial",
     "Reconciliation Status": "partial",
     "History Range": "unknown (legacy result)",
+    "Opening Balance Block": "unavailable",
+    "Opening Balance Status": "unavailable",
+    "End Balance Snapshot Block": "unavailable",
   });
 });

@@ -20,6 +20,9 @@ export function balanceSheetStatusFields(balanceSheet = {}, identity = {}) {
     "History Range": coverage.start_block === undefined
       ? "unknown (legacy result)"
       : `${coverage.start_block}–${coverage.end_block ?? "unknown"}`,
+    "Opening Balance Block": coverage.opening_balance_block ?? "unavailable",
+    "Opening Balance Status": coverage.opening_balance_status || "unavailable",
+    "End Balance Snapshot Block": coverage.balance_snapshot_block ?? "unavailable",
   };
 
   if (

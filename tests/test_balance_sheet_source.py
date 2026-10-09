@@ -179,6 +179,55 @@ def test_identity_distinguishes_confirmed_zero_from_rpc_failure():
     assert failed["balance_error"]
 
 
+def test_identity_reads_opening_balance_at_requested_historical_block():
+    called_with = []
+
+    def balance(address, block_identifier=None):
+        called_with.append(block_identifier)
+        return {20: 3 * 10**18, 100: 5 * 10**18}[block_identifier]
+
+    identity = _bare_investigator(balance).get_identity(
+        WALLET,
+        block_identifier=100,
+        opening_block_identifier=20,
+    )
+
+    assert called_with == [100, 20]
+    assert identity["opening_balance_wei"] == str(3 * 10**18)
+    assert identity["opening_balance_eth"] == 3.0
+    assert identity["opening_balance_status"] == "available"
+    assert identity["opening_balance_snapshot_block"] == 20
+
+
+def test_failed_opening_balance_is_unavailable_and_never_uses_latest():
+    called_with = []
+
+    def balance(address, block_identifier=None):
+        called_with.append(block_identifier)
+        if block_identifier == 20:
+            raise ValueError("historical state unavailable")
+        return 5 * 10**18
+
+    investigator = _bare_investigator(balance)
+    def retry(fn, fallback, **kwargs):
+        try:
+            return fn()
+        except Exception:
+            return fallback
+
+    investigator._retry_rpc_call = retry
+    identity = investigator.get_identity(
+        WALLET,
+        block_identifier=100,
+        opening_block_identifier=20,
+    )
+
+    assert called_with == [100, 20]
+    assert identity["opening_balance_eth"] is None
+    assert identity["opening_balance_status"] == "unavailable"
+    assert identity["opening_balance_error"]
+
+
 def test_json_summary_exposes_balance_and_provider_failure_states():
     report = {
         "address": WALLET,
@@ -187,6 +236,9 @@ def test_json_summary_exposes_balance_and_provider_failure_states():
             "balance_eth": None,
             "balance_status": "unavailable",
             "balance_error": "RPC balance read failed",
+            "opening_balance_eth": 2.5,
+            "opening_balance_status": "available",
+            "opening_balance_snapshot_block": 10,
         },
         "balance_sheet": {
             "total_received": None,
@@ -211,6 +263,8 @@ def test_json_summary_exposes_balance_and_provider_failure_states():
 
     assert summary["identity"]["balance_eth"] is None
     assert summary["identity"]["balance_status"] == "unavailable"
+    assert summary["identity"]["opening_balance_eth"] == 2.5
+    assert summary["identity"]["opening_balance_snapshot_block"] == 10
     assert summary["balance_sheet"]["reconciliation_status"] == "unavailable"
     assert summary["provider_states"]["normal_transactions"]["status"] == "failed"
     assert summary["status"] == "partial"
