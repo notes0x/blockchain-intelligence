@@ -9,6 +9,7 @@ from wallet_investigator import (
     DataNormalizer,
     GraphBuilder,
     WalletInvestigator,
+    _format_eth_amount,
 )
 
 
@@ -114,6 +115,11 @@ def test_normal_rows_keep_exact_wei_and_contract_creation_endpoint(synthetic_led
     assert creation["to"] == ""
     assert creation["call_target"] == ""
     assert creation["movement_to"] == CONTRACT
+
+
+def test_eth_display_formatter_preserves_sub_five_decimal_amounts():
+    assert _format_eth_amount(1e-18, "1") == "0.000000000000000001"
+    assert _format_eth_amount(1.0, str(10**18)) == "1.00000"
 
 
 def test_normal_transactions_retain_one_row_per_transaction_hash():
@@ -288,6 +294,71 @@ def test_missing_opening_balance_never_produces_reconciled_residual(
     assert sheet["reconciliation_residual"] is None
     assert sheet["unaccounted"] is None
     assert sheet["reconciliation_status"] == "partial"
+
+
+def test_empty_complete_history_has_no_known_destination_share(synthetic_ledger):
+    synthetic_ledger["normal"] = pd.DataFrame()
+    synthetic_ledger["internal"] = pd.DataFrame()
+    counterparties = pd.DataFrame()
+    sheet = _bare_investigator().get_balance_sheet(
+        WALLET,
+        synthetic_ledger,
+        counterparties,
+        {
+            "balance_eth": 0.0,
+            "balance_wei": "0",
+            "balance_status": "available",
+            "balance_snapshot_block": 100,
+            "opening_balance_eth": 0.0,
+            "opening_balance_wei": "0",
+            "opening_balance_status": "available",
+            "opening_balance_snapshot_block": 0,
+        },
+    )
+
+    assert sheet["known_destination_share_pct"] is None
+    assert sheet["accounted_pct"] is None
+
+
+def test_summary_amounts_include_exact_wei_and_valuation_basis(synthetic_ledger):
+    synthetic_ledger["normal"]["usd_value"] = 1.0
+    volume = _bare_investigator().get_volume(
+        WALLET, synthetic_ledger, oracle=object()
+    )
+
+    assert volume["eth_in_wei"] == str(10**18)
+    assert volume["eth_out_wei"] == str(75 * 10**16)
+    assert "transaction timestamp" in volume["usd_valuation_basis"]
+
+    counterparties = pd.DataFrame([
+        {"address": CEX, "address_category": "cex"},
+        {"address": CONTRACT, "address_category": "unknown"},
+        {"address": WETH, "address_category": "unknown"},
+    ])
+    sheet = _bare_investigator().get_balance_sheet(
+        WALLET,
+        synthetic_ledger,
+        counterparties,
+        {
+            "balance_eth": 0.5,
+            "balance_wei": str(5 * 10**17),
+            "balance_status": "available",
+            "balance_snapshot_block": 100,
+            "opening_balance_eth": 0.100105,
+            "opening_balance_wei": str(100105 * 10**12),
+            "opening_balance_status": "available",
+            "opening_balance_snapshot_block": 0,
+        },
+        oracle=type("Oracle", (), {
+            "get_eth_price": staticmethod(lambda timestamp: 2000.0)
+        })(),
+    )
+
+    assert sheet["total_received_wei"] == str(12 * 10**17)
+    assert sheet["fees_paid_wei"] == str(105 * 10**12)
+    assert sheet["reconciliation_residual_wei"] == "0"
+    assert "latest successful native-ETH movement" in sheet["usd_valuation_basis"]
+    assert sheet["usd_valuation_timestamp"]
 
 
 def test_counterparties_exclude_failed_rows_and_self_transfers(synthetic_ledger):

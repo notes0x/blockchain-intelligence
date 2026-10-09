@@ -10,6 +10,17 @@ test("balance-sheet amount formatting agrees with the legacy ETH display", () =>
   assert.equal(formatBalanceSheetAmount(0.01, 26, "ETH"), "0.01000  (~$26 USD) ETH");
 });
 
+test("small nonzero wei amounts remain visible in balance-sheet displays", () => {
+  assert.equal(
+    formatBalanceSheetAmount(1e-18, undefined, "ETH", "1"),
+    "0.000000000000000001 ETH",
+  );
+  assert.equal(
+    formatBalanceSheetAmount(1, undefined, "ETH", "1000000000000000000"),
+    "1.00000 ETH",
+  );
+});
+
 test("unavailable balances remain explicit rather than formatting as zero", () => {
   assert.equal(formatBalanceSheetAmount(null, undefined, "ETH"), null);
   assert.deepEqual(
@@ -45,6 +56,9 @@ test("coverage, provenance, and residual caveats are surfaced", () => {
         balance_snapshot_block: 200,
       },
       provenance: { source: "Etherscan txlist + txlistinternal; RPC" },
+      usd_valuation_basis: "ETH spot estimate",
+      usd_valuation_status: "available",
+      usd_valuation_timestamp: "2026-10-08T12:00:00Z",
       residual_scope_note: "Residual may include unindexed native ETH activity.",
     }),
     {
@@ -55,6 +69,9 @@ test("coverage, provenance, and residual caveats are surfaced", () => {
       "Opening Balance Status": "available",
       "End Balance Snapshot Block": 200,
       Source: "Etherscan txlist + txlistinternal; RPC",
+      "USD Valuation Basis": "ETH spot estimate",
+      "USD Valuation Status": "available",
+      "USD Valuation Timestamp": "2026-10-08T12:00:00Z",
       "Residual Scope": "Residual may include unindexed native ETH activity.",
     },
   );

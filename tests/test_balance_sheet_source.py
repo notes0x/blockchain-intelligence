@@ -313,6 +313,46 @@ def test_unavailable_history_is_not_returned_as_zero_balance_sheet_data():
     assert sheet["unaccounted"] is None
 
 
+def test_unavailable_balance_status_clears_stale_numeric_values():
+    available = ProviderState(
+        status="empty",
+        provider="etherscan",
+        completeness="complete",
+    )
+    sheet = WalletInvestigator.__new__(WalletInvestigator).get_balance_sheet(
+        WALLET,
+        {
+            "normal": pd.DataFrame(),
+            "internal": pd.DataFrame(),
+            "erc20": pd.DataFrame(),
+            "provider_states": {
+                "normal_transactions": available,
+                "internal_transactions": available,
+            },
+            "history_start_block": 0,
+            "history_end_block": 100,
+        },
+        pd.DataFrame(),
+        {
+            "balance_eth": 0.0,
+            "balance_wei": "0",
+            "balance_status": "unavailable",
+            "balance_snapshot_block": None,
+            "opening_balance_eth": 0.5,
+            "opening_balance_wei": str(5 * 10**17),
+            "opening_balance_status": "unavailable",
+            "opening_balance_snapshot_block": None,
+        },
+    )
+
+    assert sheet["current_balance"] is None
+    assert sheet["current_balance_wei"] is None
+    assert sheet["opening_balance_eth"] is None
+    assert sheet["opening_balance_wei"] is None
+    assert sheet["reconciliation_residual"] is None
+    assert sheet["status"] == "unavailable"
+
+
 def test_text_report_displays_unavailable_status_and_scope_notes():
     report = {
         "address": WALLET,

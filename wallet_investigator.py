@@ -1427,6 +1427,24 @@ def _eth_to_wei(value: object) -> int | None:
     return int(Decimal(str(value)) * Decimal(_WEI_PER_ETH))
 
 
+def _format_eth_amount(
+    value: object,
+    wei_value: object = None,
+    min_decimals: int = 5,
+) -> str:
+    if value is None or pd.isna(value):
+        return "Unavailable"
+    amount = (
+        _wei_to_eth(int(wei_value))
+        if wei_value is not None
+        else Decimal(str(value))
+    )
+    whole, _, fraction = format(amount, "f").partition(".")
+    fraction = fraction.rstrip("0")
+    fraction = fraction.ljust(min_decimals, "0")
+    return f"{whole}.{fraction}" if fraction else whole
+
+
 def _provider_state_with_record_validation(
     state: ProviderState,
     frame: pd.DataFrame,
@@ -2456,7 +2474,14 @@ class ReportExporter:  # NEW: Feature7
                 ["Known Label", ident.get("label") or "Unknown"],  # NEW: Feature7
                 ["Category", ident.get("category") or "Unknown"],  # NEW: Feature7
                 ["Is Contract", str(ident.get("is_contract", False))],  # NEW: Feature7
-                ["Balance", f"{ident.get('balance_eth', 0.0):.8f} {token}"],  # NEW: Feature7
+                [
+                    "Balance",
+                    (
+                        f"{_format_eth_amount(ident.get('balance_eth'), ident.get('balance_wei'))} {token}"
+                        if ident.get("balance_eth") is not None
+                        else "Unavailable"
+                    ),
+                ],  # NEW: Feature7
             ]  # NEW: Feature7
             t = Table(cover_data, colWidths=[1.8*inch, 5*inch])  # NEW: Feature7
             t.setStyle(self._tbl_style())  # NEW: Feature7
@@ -2477,21 +2502,23 @@ class ReportExporter:  # NEW: Feature7
                 )  # NEW: Feature7
             else:  # NEW: Feature7
                 received = bs.get("total_received")
-                accounted_pct = bs.get("accounted_pct")
+                known_share = bs.get(
+                    "known_destination_share_pct", bs.get("accounted_pct")
+                )
                 received_text = (
-                    f"{received:.8f}"
+                    _format_eth_amount(received, bs.get("total_received_wei"))
                     if received is not None and not pd.isna(received)
                     else "unavailable"
                 )
-                accounted_text = (
-                    f"{accounted_pct:.1f}%"
-                    if accounted_pct is not None and not pd.isna(accounted_pct)
+                known_share_text = (
+                    f"{known_share:.1f}%"
+                    if known_share is not None and not pd.isna(known_share)
                     else "unavailable"
                 )
                 summary_txt = (  # NEW: Feature7
                     f"No high-severity risk flags were triggered. "  # NEW: Feature7
                     f"The wallet received {received_text} {token}; "  # NEW: Feature7
-                    f"legacy known-destination share: {accounted_text}. "  # NEW: Feature7
+                    f"known-destination share: {known_share_text}. "  # NEW: Feature7
                     f"Reconciliation status: "  # NEW: BalanceSheetFetchCompleteness
                     f"{bs.get('reconciliation_status', 'partial')}."  # NEW: BalanceSheetFetchCompleteness
                 )  # NEW: Feature7
@@ -2519,16 +2546,40 @@ class ReportExporter:  # NEW: Feature7
                     ("Total Outflows",    bs.get("total_outflows"),        "", None),  # NEW: BalanceSheetReconciliationScope
                     ("Fees Paid",         bs.get("fees_paid", 0.0),        "", None),  # NEW: Feature7
                     ("Current Balance",   bs.get("current_balance", 0.0),  "", None),  # NEW: Feature7
-                    ("Unaccounted",       bs.get("unaccounted", 0.0),      "← data gap" if bs.get("unaccounted") is not None and not pd.isna(bs.get("unaccounted")) and abs(bs.get("unaccounted")) > 0.01 else "", None),  # NEW: Feature7
+                    (
+                        "Reconciliation Residual",
+                        bs.get("reconciliation_residual", bs.get("unaccounted")),
+                        "",
+                        None,
+                    ),  # NEW: BalanceSheetMetricSemantics
                 ]  # NEW: Feature7
                 row_colors = []  # NEW: Feature7
+                wei_by_label = {
+                    "Total Received": "total_received_wei",
+                    "Opening Balance": "opening_balance_wei",
+                    "→ To CEX": "to_known_cex_wei",
+                    "→ To DeFi": "to_known_defi_wei",
+                    "→ To Bridge": "to_known_bridge_wei",
+                    "→ To Mixer": "to_known_mixer_wei",
+                    "→ To Unknown": "to_unknown_wei",
+                    "Total Outflows": "total_outflows_wei",
+                    "Fees Paid": "fees_paid_wei",
+                    "Current Balance": "current_balance_wei",
+                    "Reconciliation Residual": "reconciliation_residual_wei",
+                }
                 for label, val, note, color in bs_rows:  # NEW: Feature7
-                    value_text = (  # NEW: BalanceSheetFetchCompleteness
-                        f"{val:.8f}"
-                        if isinstance(val, (int, float, np.number))
+                    if (
+                        isinstance(val, (int, float, np.number))
                         and not pd.isna(val)
-                        else str(val) if val is not None else "Unavailable"
-                    )
+                    ):
+                        value_text = _format_eth_amount(
+                            val,
+                            bs.get(wei_by_label.get(label)),
+                        )
+                    else:
+                        value_text = (
+                            str(val) if val is not None else "Unavailable"
+                        )
                     bs_data.append([label, value_text, note])  # NEW: Feature7
                     row_colors.append(color)  # NEW: Feature7
                 t2 = Table(bs_data, colWidths=[2.2*inch, 2.5*inch, 2.3*inch])  # NEW: Feature7 — FIX3
@@ -2537,6 +2588,17 @@ class ReportExporter:  # NEW: Feature7
                     if color:  # NEW: Feature7
                         t2.setStyle(TableStyle([("BACKGROUND", (0, i), (-1, i), color)]))  # NEW: Feature7
                 story.append(t2)  # NEW: Feature7
+                if bs.get("usd_valuation_basis"):
+                    story.append(Paragraph(
+                        f"USD valuation status: {bs.get('usd_valuation_status', 'unavailable')}. "
+                        f"USD valuation: {bs['usd_valuation_basis']} "
+                        f"Timestamp: {bs.get('usd_valuation_timestamp') or 'unavailable'}.",
+                        styles["TinyNormal"],
+                    ))
+                if bs.get("residual_scope_note"):
+                    story.append(Paragraph(
+                        bs["residual_scope_note"], styles["TinyNormal"]
+                    ))
                 story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
 
             # ── 4. Risk flags table ───────────────────────────────
@@ -2572,7 +2634,11 @@ class ReportExporter:  # NEW: Feature7
                         cp_data = [["Address / Label", f"{token}", "Txs"]]  # NEW: Feature7
                         for _, r in subset.iterrows():  # NEW: Feature7
                             lbl = self._abbreviate_address(r.get("address_label") or r["address"], 10, 6)  # NEW: Feature7 — FIX2
-                            cp_data.append([lbl, f"{r[col]:.8f}", str(int(r[count_col]))])  # NEW: Feature7 — FIX1
+                            cp_data.append([
+                                lbl,
+                                _format_eth_amount(r[col], r.get(f"{col}_wei")),
+                                str(int(r[count_col])),
+                            ])  # NEW: Feature7 — FIX1
                         t4 = Table(cp_data, colWidths=[3.8*inch, 1.7*inch, 0.8*inch])  # NEW: Feature7 — FIX3
                         t4.setStyle(self._tbl_style())  # NEW: Feature7
                         story.append(t4)  # NEW: Feature7
@@ -3172,61 +3238,145 @@ class WalletInvestigator:
         result = {
             "eth_in":             0.0,
             "eth_out":            0.0,
+            "eth_in_wei":         "0",
+            "eth_out_wei":        "0",
             "internal_eth_in":    0.0,
             "internal_eth_out":   0.0,
+            "internal_eth_in_wei": "0",
+            "internal_eth_out_wei": "0",
             "total_tx_fees_eth":  0.0,
+            "total_tx_fees_wei":  "0",
             "unique_tokens":      0,
             "first_seen":         None,
             "last_seen":          None,
             "active_days":        0,
+            "usd_valuation_basis": (
+                "Per-transaction ETH spot prices at each transaction timestamp "
+                "(DefiLlama); aggregate covers the reported transaction times."
+            ),
+            "usd_valuation_status": "not_requested" if oracle is None else "unavailable",
+            "usd_valuation_time_range": None,
         }
 
         if not normal.empty:
-            result["eth_in"] = _sum_wei_as_eth(
-                successful_normal[successful_normal["direction"] == "in"],
+            eth_in_wei = sum(_wei_series(
+                _direction_rows(successful_normal, "in"),
                 "value_wei",
                 "value_eth",
-            )
-            result["eth_out"] = _sum_wei_as_eth(
-                successful_normal[successful_normal["direction"] == "out"],
+            ))
+            eth_out_wei = sum(_wei_series(
+                _direction_rows(successful_normal, "out"),
                 "value_wei",
                 "value_eth",
-            )
-            result["total_tx_fees_eth"] = _sum_wei_as_eth(
-                normal[normal["from"] == addr],
+            ))
+            fee_rows = normal[normal["from"] == addr]
+            tx_fees_wei = sum(_wei_series(
+                fee_rows,
                 "txFee_wei",
                 "txFee_eth",
-            )
+            ))
+            result["eth_in_wei"] = str(eth_in_wei)
+            result["eth_out_wei"] = str(eth_out_wei)
+            result["eth_in"] = float(_wei_to_eth(eth_in_wei))
+            result["eth_out"] = float(_wei_to_eth(eth_out_wei))
+            result["total_tx_fees_wei"] = str(tx_fees_wei)
+            result["total_tx_fees_eth"] = float(_wei_to_eth(tx_fees_wei))
             result["first_seen"]        = normal["timeStamp"].min()
             result["last_seen"]         = normal["timeStamp"].max()
+            result["usd_valuation_time_range"] = {
+                "first_transaction": result["first_seen"].isoformat(),
+                "last_transaction": result["last_seen"].isoformat(),
+            }
             result["active_days"]       = (
                 result["last_seen"] - result["first_seen"]
             ).days if result["first_seen"] else 0
 
         if not internal.empty:
-            result["internal_eth_in"] = _sum_wei_as_eth(
-                successful_internal[successful_internal["direction"] == "in"],
+            internal_in_wei = sum(_wei_series(
+                _direction_rows(successful_internal, "in"),
                 "value_wei",
                 "value_eth",
-            )
-            result["internal_eth_out"] = _sum_wei_as_eth(
-                successful_internal[successful_internal["direction"] == "out"],
+            ))
+            internal_out_wei = sum(_wei_series(
+                _direction_rows(successful_internal, "out"),
                 "value_wei",
                 "value_eth",
-            )
+            ))
+            result["internal_eth_in_wei"] = str(internal_in_wei)
+            result["internal_eth_out_wei"] = str(internal_out_wei)
+            result["internal_eth_in"] = float(_wei_to_eth(internal_in_wei))
+            result["internal_eth_out"] = float(_wei_to_eth(internal_out_wei))
 
         if not erc20.empty:
             result["unique_tokens"] = erc20["tokenSymbol"].nunique()
 
         # NEW: Feature3 — USD enrichment if oracle provided and usd_value col present
-        if oracle is not None and not successful_normal.empty and "usd_value" in successful_normal.columns:  # NEW: Feature3
-            try:  # NEW: Feature3
-                in_usd  = successful_normal[successful_normal["direction"] == "in"]["usd_value"].sum(skipna=True)  # NEW: Feature3
-                out_usd = successful_normal[successful_normal["direction"] == "out"]["usd_value"].sum(skipna=True)  # NEW: Feature3
-                result["eth_in_usd"]  = float(in_usd)   if not pd.isna(in_usd)  else None  # NEW: Feature3
-                result["eth_out_usd"] = float(out_usd)  if not pd.isna(out_usd) else None  # NEW: Feature3
-            except Exception:  # NEW: Feature3
-                pass  # NEW: Feature3
+        if oracle is not None and "usd_value" in successful_normal.columns:
+            usd_complete = True
+            for direction, key in (("in", "eth_in_usd"), ("out", "eth_out_usd")):
+                rows = _direction_rows(successful_normal, direction)
+                if rows.empty:
+                    result[key] = 0.0
+                elif rows["usd_value"].notna().all():
+                    result[key] = float(rows["usd_value"].sum())
+                else:
+                    result[key] = None
+                    usd_complete = False
+            result["usd_valuation_status"] = (
+                "available" if usd_complete else "partial"
+            )
+
+        states = data.get("provider_states", {})
+        normal_state = states.get("normal_transactions")
+        internal_state = states.get("internal_transactions")
+        state_dict = {
+            name: (
+                state.to_dict() if hasattr(state, "to_dict")
+                else state if isinstance(state, dict) else None
+            )
+            for name, state in (
+                ("normal_transactions", normal_state),
+                ("internal_transactions", internal_state),
+            )
+        }
+        normal_unavailable = (
+            state_dict["normal_transactions"] is None and normal.empty
+        ) or (
+            state_dict["normal_transactions"] is not None
+            and state_dict["normal_transactions"].get("status")
+            not in {"available", "empty"}
+        )
+        internal_unavailable = (
+            state_dict["internal_transactions"] is None and internal.empty
+        ) or (
+            state_dict["internal_transactions"] is not None
+            and state_dict["internal_transactions"].get("status")
+            not in {"available", "empty"}
+        )
+        unavailable = normal_unavailable or internal_unavailable
+        partial = any(
+            state is None or state.get("completeness") != "complete"
+            for state in state_dict.values()
+        )
+        result["status"] = (
+            "unavailable" if unavailable
+            else "partial" if partial
+            else "complete"
+        )
+        if normal_unavailable:
+            result["eth_in"] = None
+            result["eth_out"] = None
+            result["eth_in_wei"] = None
+            result["eth_out_wei"] = None
+            result["eth_in_usd"] = None
+            result["eth_out_usd"] = None
+            result["total_tx_fees_eth"] = None
+            result["total_tx_fees_wei"] = None
+        if internal_unavailable:
+            result["internal_eth_in"] = None
+            result["internal_eth_out"] = None
+            result["internal_eth_in_wei"] = None
+            result["internal_eth_out_wei"] = None
 
         return result
 
@@ -3239,7 +3389,8 @@ class WalletInvestigator:
         """
         ETH reconciliation balance sheet.
 
-        Answers: of all ETH received, where did it go?
+        Reports bounded native-ETH movement and the residual against opening
+        and closing snapshots; the residual is diagnostic, not proof of a gap.
 
         Categories
         ----------
@@ -3250,10 +3401,11 @@ class WalletInvestigator:
         to_known_mixer      : ETH sent to labelled mixer addresses
         to_unknown          : ETH sent to addresses with no label
         fees_paid           : gas fees spent
+        opening_balance    : RPC snapshot at the requested history start block
         current_balance     : live on-chain balance
-        unaccounted         : total_received - all outflows - fees - balance
-                              (should be near zero; large value = data gap)
-        accounted_pct       : % of inflows traced to a known destination
+        reconciliation_residual: opening + inflows - outflows - fees - closing
+        known_destination_share_pct: recognized outflows divided by inflows
+        accounted_pct       : legacy alias for known_destination_share_pct
         """
         addr   = address.lower()
         normal = data["normal"]
@@ -3309,6 +3461,9 @@ class WalletInvestigator:
             current_balance_wei = _eth_to_wei(current_balance)
         else:
             current_balance_wei = int(current_balance_wei)
+        if identity.get("balance_status") == "unavailable":
+            current_balance = None
+            current_balance_wei = None
 
         opening_balance = identity.get("opening_balance_eth")
         opening_balance_wei = identity.get("opening_balance_wei")
@@ -3320,6 +3475,9 @@ class WalletInvestigator:
             "opening_balance_status",
             "available" if opening_balance_wei is not None else "unavailable",
         )
+        if opening_balance_status != "available":
+            opening_balance = None
+            opening_balance_wei = None
 
         # Categorise outflows using counterparty label data
         cat_map = {}
@@ -3369,22 +3527,41 @@ class WalletInvestigator:
         else:
             residual_wei = None
             residual = None
-        accounted_pct  = (
-            ((to_cex + to_defi + to_bridge + to_mixer) / total_received * 100)
-            if total_received > 0 else 0.0
+        known_destination_share_pct = (
+            float(
+                Decimal(
+                    category_wei["cex"]
+                    + category_wei["defi"]
+                    + category_wei["bridge"]
+                    + category_wei["mixer"]
+                )
+                / Decimal(total_received_wei)
+                * Decimal(100)
+            )
+            if total_received_wei > 0 else None
         )
 
         result = {
             "total_received":  total_received,
+            "total_received_wei": str(total_received_wei),
             "normal_outflows": float(_wei_to_eth(normal_out_wei)),
+            "normal_outflows_wei": str(normal_out_wei),
             "internal_outflows": float(_wei_to_eth(internal_out_wei)),
+            "internal_outflows_wei": str(internal_out_wei),
             "total_outflows": total_outflows,
+            "total_outflows_wei": str(total_outflows_wei),
             "to_known_cex":    to_cex,
+            "to_known_cex_wei": str(category_wei["cex"]),
             "to_known_defi":   to_defi,
+            "to_known_defi_wei": str(category_wei["defi"]),
             "to_known_bridge": to_bridge,
+            "to_known_bridge_wei": str(category_wei["bridge"]),
             "to_known_mixer":  to_mixer,
+            "to_known_mixer_wei": str(category_wei["mixer"]),
             "to_unknown":      to_unknown,
+            "to_unknown_wei": str(category_wei["unknown"]),
             "fees_paid":       fees_paid,
+            "fees_paid_wei": str(fees_paid_wei),
             "opening_balance_eth": opening_balance,
             "opening_balance_wei": (
                 str(opening_balance_wei)
@@ -3392,12 +3569,27 @@ class WalletInvestigator:
             ),
             "opening_balance_status": opening_balance_status,
             "current_balance": current_balance,
+            "current_balance_wei": (
+                str(current_balance_wei)
+                if current_balance_wei is not None else None
+            ),
             "reconciliation_residual": residual,
             "reconciliation_residual_wei": (
                 str(residual_wei) if residual_wei is not None else None
             ),
             "unaccounted":     residual,
-            "accounted_pct":   accounted_pct,
+            "known_destination_share_pct": known_destination_share_pct,
+            "accounted_pct":   known_destination_share_pct,
+            "usd_valuation_basis": (
+                "Balance-sheet ETH amounts converted at the ETH spot price "
+                "for the latest successful native-ETH movement timestamp; "
+                "an estimate, not a transaction-time valuation."
+            ),
+            "usd_valuation_timestamp": None,
+            "usd_valuation_source": "DefiLlama" if oracle is not None else None,
+            "usd_valuation_status": (
+                "not_requested" if oracle is None else "unavailable"
+            ),
         }
 
         # NEW: BalanceSheetFetchCompleteness
@@ -3507,8 +3699,13 @@ class WalletInvestigator:
             for key in (
                 "total_received", "to_known_cex", "to_known_defi",
                 "to_known_bridge", "to_known_mixer", "to_unknown",
-                "accounted_pct", "normal_outflows", "internal_outflows",
-                "total_outflows",
+                "accounted_pct", "known_destination_share_pct",
+                "normal_outflows", "normal_outflows_wei",
+                "internal_outflows", "internal_outflows_wei",
+                "total_outflows", "total_outflows_wei",
+                "total_received_wei", "to_known_cex_wei",
+                "to_known_defi_wei", "to_known_bridge_wei",
+                "to_known_mixer_wei", "to_unknown_wei",
             ):
                 result[key] = None
             if any(
@@ -3520,6 +3717,9 @@ class WalletInvestigator:
             result["unaccounted"] = None
             result["reconciliation_residual"] = None
             result["reconciliation_residual_wei"] = None
+            result["fees_paid_wei"] = (
+                None if result["fees_paid"] is None else result["fees_paid_wei"]
+            )
         elif current_balance_wei is None or opening_balance_unavailable:
             result["unaccounted"] = None
             result["reconciliation_residual"] = None
@@ -3530,18 +3730,29 @@ class WalletInvestigator:
             result["reconciliation_residual_wei"] = None
 
         # NEW: Feature3 — compute USD equivalents using spot price at last tx
-        if oracle is not None and not data["normal"].empty:  # NEW: Feature3
+        successful_times = [
+            frame["timeStamp"].max()
+            for frame in (successful_normal, successful_internal)
+            if not frame.empty and "timeStamp" in frame.columns
+        ]
+        price_timestamp = max(successful_times) if successful_times else None
+        if price_timestamp is not None:
+            result["usd_valuation_timestamp"] = price_timestamp.isoformat()
+        if oracle is not None and price_timestamp is not None:
             try:  # NEW: Feature3
-                last_ts  = data["normal"]["timeStamp"].max()  # NEW: Feature3
-                eth_price = oracle.get_eth_price(last_ts)  # NEW: Feature3
+                eth_price = oracle.get_eth_price(price_timestamp)
                 if eth_price:  # NEW: Feature3
                     for key in ("total_received", "to_known_cex", "to_known_defi",  # NEW: Feature3
                                 "to_known_bridge", "to_known_mixer", "to_unknown",  # NEW: Feature3
-                                "fees_paid", "current_balance", "unaccounted"):  # NEW: Feature3
+                                "normal_outflows", "internal_outflows",
+                                "total_outflows", "fees_paid",
+                                "opening_balance_eth", "current_balance",
+                                "reconciliation_residual", "unaccounted"):
                         result[f"{key}_usd"] = (  # NEW: Feature3
                             result[key] * eth_price  # NEW: Feature3
                             if result[key] is not None else None  # NEW: Feature3
                         )  # NEW: Feature3
+                    result["usd_valuation_status"] = "available"
             except Exception:  # NEW: Feature3
                 pass  # NEW: Feature3
 
@@ -4077,7 +4288,7 @@ class WalletInvestigator:
         # NEW: BalanceSheetFetchCompleteness
         balance_eth = ident.get("balance_eth")
         balance_display = (
-            f"{balance_eth:.8f} {token}"
+            f"{_format_eth_amount(balance_eth, ident.get('balance_wei'))} {token}"
             if balance_eth is not None else "Unavailable (RPC)"
         )
         print(f"  Balance      : {balance_display}")
@@ -4096,12 +4307,33 @@ class WalletInvestigator:
         # NEW: Feature3 — display USD in parentheses if available
         _usd_in  = f"  (~${vol['eth_in_usd']:,.0f} USD)"  if vol.get("eth_in_usd")  is not None else ""  # NEW: Feature3
         _usd_out = f"  (~${vol['eth_out_usd']:,.0f} USD)" if vol.get("eth_out_usd") is not None else ""  # NEW: Feature3
-        print(f"  {token} In           : {vol['eth_in']:.5f}{_usd_in}")
-        print(f"  {token} Out          : {vol['eth_out']:.5f}{_usd_out}")
-        print(f"  Internal {token} In  : {vol['internal_eth_in']:.5f}")
-        print(f"  Internal {token} Out : {vol['internal_eth_out']:.5f}")
-        print(f"  Total Fees Paid  : {vol['total_tx_fees_eth']:.6f} {token}")
+        def _volume_eth(key):
+            amount = vol.get(key)
+            if amount is None:
+                return "Unavailable"
+            wei_key = (
+                "total_tx_fees_wei"
+                if key == "total_tx_fees_eth"
+                else f"{key}_wei"
+            )
+            return _format_eth_amount(amount, vol.get(wei_key))
+
+        print(f"  {token} In           : {_volume_eth('eth_in')}{_usd_in}")
+        print(f"  {token} Out          : {_volume_eth('eth_out')}{_usd_out}")
+        print(f"  Internal {token} In  : {_volume_eth('internal_eth_in')}")
+        print(f"  Internal {token} Out : {_volume_eth('internal_eth_out')}")
+        print(f"  Total Fees Paid  : {_volume_eth('total_tx_fees_eth')} {token}")
         print(f"  Unique Tokens    : {vol['unique_tokens']}")
+        print(f"  USD valuation status: {vol.get('usd_valuation_status', 'not_requested')}")
+        if vol.get("usd_valuation_basis"):
+            print(f"  USD valuation basis: {vol['usd_valuation_basis']}")
+        if vol.get("usd_valuation_time_range"):
+            time_range = vol["usd_valuation_time_range"]
+            print(
+                "  USD valuation times: "
+                f"{time_range['first_transaction']}–"
+                f"{time_range['last_transaction']}"
+            )
 
         sep("BALANCE SHEET")
         bs = report.get("balance_sheet", {})
@@ -4114,7 +4346,13 @@ class WalletInvestigator:
                 value = bs.get(key)
                 if value is None or pd.isna(value):
                     return "Unavailable"
-                return f"{value:.{precision}f} {token_str}{_usd(key)}"
+                wei_key = f"{key}_wei"
+                if key == "unaccounted":
+                    wei_key = "reconciliation_residual_wei"
+                return (
+                    f"{_format_eth_amount(value, bs.get(wei_key))} "
+                    f"{token_str}{_usd(key)}"
+                )
 
             # NEW: BalanceSheetFetchCompleteness
             coverage = bs.get("coverage", {})
@@ -4153,24 +4391,27 @@ class WalletInvestigator:
             print(f"  Total Outflows       : {_display_eth('total_outflows')}")
             print(f"  ── Fees Paid         : {_display_eth('fees_paid', 6)}")
             print(f"  ── Current Balance   : {_display_eth('current_balance')}")
-            unaccounted = bs.get("unaccounted")
-            gap_label = (
-                "  ← data gap"
-                if unaccounted is not None and not pd.isna(unaccounted)
-                and abs(unaccounted) > 0.01
-                else ""
+            print(
+                "  Reconciliation Residual: "
+                f"{_display_eth('unaccounted')}"
+            )
+            known_share = bs.get(
+                "known_destination_share_pct", bs.get("accounted_pct")
             )
             print(
-                f"  Unaccounted          : "
-                f"{_display_eth('unaccounted')}{gap_label}"
+                "  Known Destination Share: "
+                f"{known_share:.1f}%"
+                if known_share is not None and not pd.isna(known_share)
+                else "  Known Destination Share: Unavailable"
             )
-            accounted_pct = bs.get("accounted_pct")
-            print(
-                "  Accounted For        : "
-                f"{accounted_pct:.1f}%"
-                if accounted_pct is not None and not pd.isna(accounted_pct)
-                else "  Accounted For        : Unavailable"
-            )
+            if bs.get("usd_valuation_basis"):
+                print(
+                    f"  USD valuation status: "
+                    f"{bs.get('usd_valuation_status', 'unavailable')}"
+                )
+                print(f"  USD valuation basis: {bs['usd_valuation_basis']}")
+            if bs.get("usd_valuation_timestamp"):
+                print(f"  USD valuation time : {bs['usd_valuation_timestamp']}")
             if bs.get("residual_scope_note"):
                 print(f"  Residual scope       : {bs['residual_scope_note']}")
             if bs.get("asset_scope_note"):
@@ -4185,13 +4426,21 @@ class WalletInvestigator:
             funders = _rank_counterparties(cps, "eth_received")
             for _, r in funders.iterrows():
                 label = r.get("address_label") or r["address"]
-                print(f"    {label[:42]:42s}  {r['eth_received']:.5f} {token}  ({r['recv_count']} txs)")
+                print(
+                    f"    {label[:42]:42s}  "
+                    f"{_format_eth_amount(r['eth_received'], r['eth_received_wei'])} "
+                    f"{token}  ({r['recv_count']} txs)"
+                )
 
             print(f"\n  Top 5 Recipients ({token} sent to):")
             recipients = _rank_counterparties(cps, "eth_sent")
             for _, r in recipients.iterrows():
                 label = r.get("address_label") or r["address"]
-                print(f"    {label[:42]:42s}  {r['eth_sent']:.5f} {token}  ({r['sent_count']} txs)")
+                print(
+                    f"    {label[:42]:42s}  "
+                    f"{_format_eth_amount(r['eth_sent'], r['eth_sent_wei'])} "
+                    f"{token}  ({r['sent_count']} txs)"
+                )
 
         sep("CROSS-CHAIN BRIDGE ACTIVITY")
         self.bridge_detector.print_report(
@@ -4376,10 +4625,14 @@ def _top_counterparties(cps, amount_col: str, count_col: str, n: int = 5) -> lis
         return []
     out = []
     for _, r in rows.iterrows():
+        wei_value = r.get(f"{amount_col}_wei")
+        if wei_value is None or pd.isna(wei_value):
+            wei_value = _eth_to_wei(r.get(amount_col))
         out.append({
             "address": r.get("address"),
             "label":   r.get("address_label") or r.get("address"),
             "eth":     float(r.get(amount_col, 0.0)),
+            "wei":     str(wei_value) if wei_value is not None else None,
             "txs":     int(r.get(count_col, 0)) if pd.notna(r.get(count_col)) else 0,
         })
     return out
@@ -4485,13 +4738,22 @@ def build_investigation_summary(report: dict, chain_cfg: dict,  # NEW: Structure
         },
         "volume": {
             "eth_in":            vol.get("eth_in"),
+            "eth_in_wei":        vol.get("eth_in_wei"),
             "eth_out":           vol.get("eth_out"),
+            "eth_out_wei":       vol.get("eth_out_wei"),
             "internal_eth_in":   vol.get("internal_eth_in"),
+            "internal_eth_in_wei": vol.get("internal_eth_in_wei"),
             "internal_eth_out":  vol.get("internal_eth_out"),
+            "internal_eth_out_wei": vol.get("internal_eth_out_wei"),
             "total_tx_fees_eth": vol.get("total_tx_fees_eth"),
+            "total_tx_fees_wei": vol.get("total_tx_fees_wei"),
             "unique_tokens":     vol.get("unique_tokens"),
             "eth_in_usd":        vol.get("eth_in_usd"),
             "eth_out_usd":       vol.get("eth_out_usd"),
+            "status":            vol.get("status"),
+            "usd_valuation_basis": vol.get("usd_valuation_basis"),
+            "usd_valuation_status": vol.get("usd_valuation_status"),
+            "usd_valuation_time_range": vol.get("usd_valuation_time_range"),
         },
         "balance_sheet": balance_sheet,
         "provider_states": provider_states,

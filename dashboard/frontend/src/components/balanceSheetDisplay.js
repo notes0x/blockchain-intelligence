@@ -1,9 +1,41 @@
-export function formatBalanceSheetAmount(value, usdValue, token = "ETH") {
+export function formatEthAmount(value, weiValue, minimumFractionDigits = 5) {
+  if ((value === null || value === undefined) && weiValue == null) return null;
+  if (weiValue !== null && weiValue !== undefined) {
+    try {
+      const wei = BigInt(weiValue);
+      const negative = wei < 0n;
+      const absoluteWei = negative ? -wei : wei;
+      const whole = absoluteWei / 1000000000000000000n;
+      let fraction = (absoluteWei % 1000000000000000000n)
+        .toString()
+        .padStart(18, "0")
+        .replace(/0+$/, "");
+      fraction = fraction.padEnd(minimumFractionDigits, "0");
+      return `${negative ? "-" : ""}${whole.toString()}${fraction ? `.${fraction}` : ""}`;
+    } catch {
+      // Legacy payloads may not contain an integer wei string.
+    }
+  }
+
   if (value === null || value === undefined || Number.isNaN(Number(value))) {
     return null;
   }
+  const eth = Number(value).toLocaleString(undefined, {
+    useGrouping: false,
+    minimumFractionDigits,
+    maximumFractionDigits: 18,
+  });
+  return eth;
+}
 
-  const eth = Number(value).toFixed(5);
+export function formatBalanceSheetAmount(
+  value,
+  usdValue,
+  token = "ETH",
+  weiValue,
+) {
+  const eth = formatEthAmount(value, weiValue);
+  if (eth === null) return null;
   const usd = usdValue === null || usdValue === undefined
     ? ""
     : `  (~$${Number(usdValue).toLocaleString(undefined, {
@@ -34,6 +66,15 @@ export function balanceSheetStatusFields(balanceSheet = {}, identity = {}) {
   }
   if (balanceSheet.provenance?.source) {
     fields.Source = balanceSheet.provenance.source;
+  }
+  if (balanceSheet.usd_valuation_basis) {
+    fields["USD Valuation Basis"] = balanceSheet.usd_valuation_basis;
+  }
+  if (balanceSheet.usd_valuation_status) {
+    fields["USD Valuation Status"] = balanceSheet.usd_valuation_status;
+  }
+  if (balanceSheet.usd_valuation_timestamp) {
+    fields["USD Valuation Timestamp"] = balanceSheet.usd_valuation_timestamp;
   }
   if (balanceSheet.residual_scope_note) {
     fields["Residual Scope"] = balanceSheet.residual_scope_note;
