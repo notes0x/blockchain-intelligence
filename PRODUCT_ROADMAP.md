@@ -1157,7 +1157,8 @@ interesting.
 
 **Implementation status (October 2026):** Steps 1–6 of
 [the balance-sheet audit](./docs/balance_sheet_audit_2026-10-08.md) have been
-implemented and committed separately. Deterministic
+implemented and committed separately, then merged to local `main` in
+`3b6b329` (not pushed). Deterministic
 synthetic-ledger tests cover source failure/empty distinctions, transfer
 validity and trace identity, bounded reconciliation, native-ETH counterparties,
 metric semantics, display precision, and USD valuation provenance. CLI,
@@ -1187,6 +1188,12 @@ review found **0/15** recipients matched local labels; this means only that
 none of those recipients were labeled in the local data, not that none have
 Etherscan or other external labels. Provider completeness and live wallet
 behavior remain unverified.
+
+For the separate `0xe8b6…169e` saved-wallet review, the exact-wei equation
+reconciles to zero while the overall investigation remains `partial` and
+Etherscan provider completeness is unverified. Interpret `reconciled` as
+arithmetic agreement between fetched history and the pinned balance snapshot,
+not proof of provider-side completeness.
 
 **Current status snapshot (October 9, 2026):** Phase 0 is complete. Phases 1–2
 have substantial evidence and chain-aware identity foundations; the Layer 1

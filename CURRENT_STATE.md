@@ -1,6 +1,46 @@
-# Current State — October 6, 2026
+# Current State — October 10, 2026
 
-## Latest handoff — October 6, 2026
+## Latest handoff — October 10, 2026: balance-sheet merge and label coverage
+
+The native-ETH balance-sheet accuracy implementation (audit steps 1–6) and
+the manual recipient-label coverage follow-up were merged into local `main` in
+`3b6b329`. The merge and follow-up documentation changes are local only; no
+push or deployment was performed. The balance-sheet blocker remains open
+pending operational validation, including provider-side history completeness,
+historical RPC opening-state support, and production surface parity.
+
+**Saved-wallet review:** For `0xe8b6e5c8433dddf68a2ee968393e25e40f1c169e`,
+the saved summary and CSVs reconcile 185.905010212774168042 ETH received
+against 140.847469666344536917 ETH sent, 0.000225230094067337 ETH in sender
+fees, and a 45.057315316335563788 ETH closing balance: the exact residual is
+zero wei. The overall investigation status is `partial`; Etherscan
+`txlist`/`txlistinternal` provider completeness is unverified. Therefore,
+`reconciled` means the recorded flows match the balance snapshot, not that
+every possible source of ETH movement was captured.
+
+**Label coverage limitation:** Recipient coverage measures matches against
+the local static labels and manual supplement; it does not fetch Etherscan
+nametags. Three checked recipients in an earlier saved wallet were manually
+labelled with sourced metadata. The separate wallet above had 0/15 recipients
+matching local labels; that is not evidence that none have external labels.
+Check addresses individually and add supported labels to the supplement
+before treating a recipient as identified.
+
+**Spoof-token wording finding (not changed):** The trace detector flags every
+non-ASCII token symbol as spoofed, then labels an outbound-only sender as
+having “distributed fake tokens to victims.” The saved transfer rows support
+that symbols were non-ASCII and tokens were sent outward; they do not by
+themselves establish fake-token status, victims, or operator intent. Treat the
+alert as a heuristic and the “victims” assertion as unsupported pending a
+separately scoped wording/detection fix.
+
+**Validation recorded for the implementation:** Python suite baseline 690 and
+final 728 passed; API tests 232 passed at baseline and final; frontend tests
+144 baseline and 150 after the balance-sheet change (151 after the manual
+label follow-up); production frontend build passed with the existing large
+bundle advisory. No suite was rerun during the documentation-only merge/update.
+
+## Historical handoff — October 6, 2026
 
 The Monitor tab now has a wallet-address search field. It searches the alert
 records returned by the existing `/api/alerts` endpoint, case-insensitively,
