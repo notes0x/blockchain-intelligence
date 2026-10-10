@@ -275,3 +275,23 @@ completeness, availability of historical RPC state at the requested start
 block, and production deployment parity. Etherscan free-tier access was not
 used for this implementation. Keep the roadmap blocker open until operational
 validation confirms these provider-dependent conditions.
+
+### Follow-up — manual recipient labels (October 10, 2026)
+
+Review of the saved investigation CSVs and summary found three unique native
+ETH recipients: `0x4c6a8d0c26a3567f79caf6adc976a7d92c15256f`
+(5,908.216779551079 ETH), `0xb3dd4fe6369c63a18c6db0af8c2a88c843a82d5a`
+(2,811.194995334490 ETH), and `0x83d9f3d4fa51a2ccb5edc2435967a331804e7af9`
+(365.075482435282 ETH). Etherscan currently displays the first as
+`Fake_Phishing4309467` / a poisoning address and the latter two as Binance
+deposit addresses. The local `known_labels_supplement.json` entries record the
+source URL, retrieval date, confidence, and category; the poisoning-label
+confidence describes Etherscan's displayed warning, not independent
+attribution.
+
+The report now shows unique labeled-recipient coverage separately from known
+destination share, and separates high-risk-labeled ETH outflows from truly
+uncategorized outflows. This additive follow-up is covered by offline
+regression tests. The manually reviewed labels are stored with their evidence
+in the tracked supplement file. The status in the roadmap remains pending
+operational validation.

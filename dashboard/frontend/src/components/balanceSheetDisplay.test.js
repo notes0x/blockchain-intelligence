@@ -85,6 +85,27 @@ test("coverage, provenance, and residual caveats are surfaced", () => {
   );
 });
 
+test("label coverage is shown separately from known-destination share", () => {
+  assert.deepEqual(
+    balanceSheetStatusFields({
+      labeled_recipient_addresses: 3,
+      recipient_addresses_total: 3,
+      recipient_label_coverage_pct: 100,
+      recipient_label_coverage_basis: "Fetched ETH destinations",
+    }),
+    {
+      Status: "partial",
+      "Reconciliation Status": "partial",
+      "History Range": "unknown (legacy result)",
+      "Opening Balance Block": "unavailable",
+      "Opening Balance Status": "unavailable",
+      "End Balance Snapshot Block": "unavailable",
+      "Labeled Recipient Addresses": "3 / 3 (100.0%)",
+      "Label Coverage Scope": "Fetched ETH destinations",
+    },
+  );
+});
+
 test("legacy summaries without coverage fail closed in the display", () => {
   assert.deepEqual(balanceSheetStatusFields({}), {
     Status: "partial",

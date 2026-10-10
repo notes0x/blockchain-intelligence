@@ -221,6 +221,7 @@ function fromSummaryJson(summary) {
       "── To Known DeFi":    bsField("to_known_defi"),
       "── To Known Bridge":  bsField("to_known_bridge"),
       "── To Known Mixer":   bsField("to_known_mixer"),
+      "── To Known High-Risk": bsField("to_known_high_risk"),
       "── To Unknown Addrs": bsField("to_unknown"),
       "── Fees Paid":        bsField("fees_paid"),
       "── Current Balance":  bsField("current_balance"),

@@ -330,8 +330,17 @@ def test_text_report_shows_precise_amounts_and_correct_metric_labels(monkeypatch
             "to_known_bridge_wei": "0",
             "to_known_mixer": 0.0,
             "to_known_mixer_wei": "0",
+            "to_known_high_risk": 0.0,
+            "to_known_high_risk_wei": "0",
             "to_unknown": 0.0,
             "to_unknown_wei": "0",
+            "recipient_addresses_total": 0,
+            "labeled_recipient_addresses": 0,
+            "recipient_label_coverage_pct": None,
+            "recipient_label_coverage_basis": (
+                "Unique nonzero successful native-ETH destinations in fetched "
+                "normal and internal history."
+            ),
             "total_outflows": 0.0,
             "total_outflows_wei": "0",
             "fees_paid": 0.0,
@@ -358,6 +367,8 @@ def test_text_report_shows_precise_amounts_and_correct_metric_labels(monkeypatch
     assert "Known Destination Share: Unavailable" in rendered
     assert "Reconciliation Residual: Unavailable" in rendered
     assert "Status                : partial" in rendered
+    assert "To Known High-Risk: 0.00000 ETH" in rendered
+    assert "Labeled Recipient Addresses: 0 / 0" in rendered
 
     report["identity"]["balance_eth"] = 0.0
     report["identity"]["balance_wei"] = "0"

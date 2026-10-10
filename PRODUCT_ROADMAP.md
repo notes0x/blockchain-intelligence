@@ -1153,6 +1153,18 @@ and observed production surface parity have not been verified. Do not mark the
 blocker complete until those checks are performed. No ERC-20 token-triage work
 is included.
 
+**Recipient-label follow-up (October 10, 2026):** Etherscan page checks for the
+three saved top recipients identified two Binance Deposit addresses and one
+address Etherscan marks as `Fake_Phishing4309467` / a poisoning address.
+Source, retrieval date, confidence, and source URL are recorded in the manual
+label supplement. The balance-sheet report now separates labeled high-risk
+outflows from unknown outflows and displays labeled recipient coverage
+separately from known-destination share. Re-running the saved CSVs offline
+produced **3/3 labeled recipients**, **3,176.2705 ETH** to Binance-labeled
+addresses, **5,908.2168 ETH** to the Etherscan high-risk-labeled address, and
+**34.96%** known-destination share. Provider completeness and live wallet
+behavior remain unverified.
+
 **Current status snapshot (October 6, 2026):** Phase 0 is complete. Phases 1–2
 have substantial evidence and chain-aware identity foundations; the Layer 1
 static-label change is committed on the feature branch but pending merge.

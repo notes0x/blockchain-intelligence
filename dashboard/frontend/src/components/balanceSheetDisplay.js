@@ -82,5 +82,19 @@ export function balanceSheetStatusFields(balanceSheet = {}, identity = {}) {
   if (balanceSheet.asset_scope_note) {
     fields["Asset Scope"] = balanceSheet.asset_scope_note;
   }
+  if (
+    balanceSheet.labeled_recipient_addresses !== undefined
+    && balanceSheet.labeled_recipient_addresses !== null
+    && balanceSheet.recipient_addresses_total !== undefined
+    && balanceSheet.recipient_addresses_total !== null
+  ) {
+    const coverage = balanceSheet.recipient_label_coverage_pct;
+    fields["Labeled Recipient Addresses"] = coverage === undefined || coverage === null
+      ? `${balanceSheet.labeled_recipient_addresses} / ${balanceSheet.recipient_addresses_total}`
+      : `${balanceSheet.labeled_recipient_addresses} / ${balanceSheet.recipient_addresses_total} (${Number(coverage).toFixed(1)}%)`;
+    if (balanceSheet.recipient_label_coverage_basis) {
+      fields["Label Coverage Scope"] = balanceSheet.recipient_label_coverage_basis;
+    }
+  }
   return fields;
 }

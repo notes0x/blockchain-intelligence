@@ -2542,7 +2542,15 @@ class ReportExporter:  # NEW: Feature7
                     ("→ To DeFi",         bs.get("to_known_defi", 0.0),    "", KNOWN_COLOR),  # NEW: Feature7
                     ("→ To Bridge",       bs.get("to_known_bridge", 0.0),  "", KNOWN_COLOR),  # NEW: Feature7
                     ("→ To Mixer",        bs.get("to_known_mixer", 0.0),   "⚠️" if bs.get("to_known_mixer") is not None and bs.get("to_known_mixer") > 0 else "", MIXER_COLOR if bs.get("to_known_mixer") is not None and bs.get("to_known_mixer") > 0 else None),  # NEW: Feature7
+                    ("→ To Known High-Risk", bs.get("to_known_high_risk", 0.0), "Source-labelled high-risk destination", MIXER_COLOR if bs.get("to_known_high_risk") else None),
                     ("→ To Unknown",      bs.get("to_unknown", 0.0),       "", UNKN_COLOR),  # NEW: Feature7
+                    (
+                        "Labeled Recipient Addresses",
+                        f"{bs.get('labeled_recipient_addresses', 'Unavailable')} / "
+                        f"{bs.get('recipient_addresses_total', 'Unavailable')}",
+                        "Unique nonzero ETH destinations in fetched history",
+                        None,
+                    ),
                     ("Total Outflows",    bs.get("total_outflows"),        "", None),  # NEW: BalanceSheetReconciliationScope
                     ("Fees Paid",         bs.get("fees_paid", 0.0),        "", None),  # NEW: Feature7
                     ("Current Balance",   bs.get("current_balance", 0.0),  "", None),  # NEW: Feature7
@@ -2561,6 +2569,7 @@ class ReportExporter:  # NEW: Feature7
                     "→ To DeFi": "to_known_defi_wei",
                     "→ To Bridge": "to_known_bridge_wei",
                     "→ To Mixer": "to_known_mixer_wei",
+                    "→ To Known High-Risk": "to_known_high_risk_wei",
                     "→ To Unknown": "to_unknown_wei",
                     "Total Outflows": "total_outflows_wei",
                     "Fees Paid": "fees_paid_wei",
@@ -3491,6 +3500,7 @@ class WalletInvestigator:
             "defi": 0,
             "bridge": 0,
             "mixer": 0,
+            "high_risk": 0,
             "unknown": 0,
         }
         for outflows in (normal_out, internal_out):
@@ -3505,10 +3515,44 @@ class WalletInvestigator:
                     transfer, "value_wei", "value_eth"
                 )
 
+        recipient_addresses = set()
+        for outflows in (normal_out, internal_out):
+            for _, transfer in outflows.iterrows():
+                if _wei_from_row(transfer, "value_wei", "value_eth") <= 0:
+                    continue
+                recipient = str(
+                    transfer.get("movement_to", transfer.get("to", ""))
+                ).lower()
+                if recipient and recipient != addr:
+                    recipient_addresses.add(recipient)
+        label_map = {}
+        if not counterparties.empty and "address" in counterparties.columns:
+            label_column = (
+                "address_label"
+                if "address_label" in counterparties.columns
+                else None
+            )
+            if label_column:
+                label_map = dict(zip(
+                    counterparties["address"].str.lower(),
+                    counterparties[label_column],
+                ))
+        labeled_recipient_addresses = {
+            recipient
+            for recipient in recipient_addresses
+            if label_map.get(recipient)
+            and str(label_map[recipient]).strip().lower() != recipient
+        }
+        recipient_label_coverage_pct = (
+            len(labeled_recipient_addresses) / len(recipient_addresses) * 100
+            if recipient_addresses else None
+        )
+
         to_cex = float(_wei_to_eth(category_wei["cex"]))
         to_defi = float(_wei_to_eth(category_wei["defi"]))
         to_bridge = float(_wei_to_eth(category_wei["bridge"]))
         to_mixer = float(_wei_to_eth(category_wei["mixer"]))
+        to_high_risk = float(_wei_to_eth(category_wei["high_risk"]))
         to_unknown = float(_wei_to_eth(category_wei["unknown"]))
         total_outflows = float(_wei_to_eth(total_outflows_wei))
 
@@ -3558,8 +3602,17 @@ class WalletInvestigator:
             "to_known_bridge_wei": str(category_wei["bridge"]),
             "to_known_mixer":  to_mixer,
             "to_known_mixer_wei": str(category_wei["mixer"]),
+            "to_known_high_risk": to_high_risk,
+            "to_known_high_risk_wei": str(category_wei["high_risk"]),
             "to_unknown":      to_unknown,
             "to_unknown_wei": str(category_wei["unknown"]),
+            "recipient_addresses_total": len(recipient_addresses),
+            "labeled_recipient_addresses": len(labeled_recipient_addresses),
+            "recipient_label_coverage_pct": recipient_label_coverage_pct,
+            "recipient_label_coverage_basis": (
+                "Unique nonzero successful native-ETH destinations in fetched "
+                "normal and internal history."
+            ),
             "fees_paid":       fees_paid,
             "fees_paid_wei": str(fees_paid_wei),
             "opening_balance_eth": opening_balance,
@@ -3698,14 +3751,18 @@ class WalletInvestigator:
         if unavailable_source:
             for key in (
                 "total_received", "to_known_cex", "to_known_defi",
-                "to_known_bridge", "to_known_mixer", "to_unknown",
+                "to_known_bridge", "to_known_mixer", "to_known_high_risk",
+                "to_unknown",
                 "accounted_pct", "known_destination_share_pct",
+                "recipient_addresses_total", "labeled_recipient_addresses",
+                "recipient_label_coverage_pct",
                 "normal_outflows", "normal_outflows_wei",
                 "internal_outflows", "internal_outflows_wei",
                 "total_outflows", "total_outflows_wei",
                 "total_received_wei", "to_known_cex_wei",
                 "to_known_defi_wei", "to_known_bridge_wei",
-                "to_known_mixer_wei", "to_unknown_wei",
+                "to_known_mixer_wei", "to_known_high_risk_wei",
+                "to_unknown_wei",
             ):
                 result[key] = None
             if any(
@@ -3743,7 +3800,8 @@ class WalletInvestigator:
                 eth_price = oracle.get_eth_price(price_timestamp)
                 if eth_price:  # NEW: Feature3
                     for key in ("total_received", "to_known_cex", "to_known_defi",  # NEW: Feature3
-                                "to_known_bridge", "to_known_mixer", "to_unknown",  # NEW: Feature3
+                                "to_known_bridge", "to_known_mixer",
+                                "to_known_high_risk", "to_unknown",  # NEW: Feature3
                                 "normal_outflows", "internal_outflows",
                                 "total_outflows", "fees_paid",
                                 "opening_balance_eth", "current_balance",
@@ -4387,6 +4445,10 @@ class WalletInvestigator:
                 f"  ── To Known Mixer    : "
                 f"{_display_eth('to_known_mixer')}{mixer_marker}"
             )
+            print(
+                f"  ── To Known High-Risk: "
+                f"{_display_eth('to_known_high_risk')}"
+            )
             print(f"  ── To Unknown Addrs  : {_display_eth('to_unknown')}")
             print(f"  Total Outflows       : {_display_eth('total_outflows')}")
             print(f"  ── Fees Paid         : {_display_eth('fees_paid', 6)}")
@@ -4404,6 +4466,28 @@ class WalletInvestigator:
                 if known_share is not None and not pd.isna(known_share)
                 else "  Known Destination Share: Unavailable"
             )
+            labeled_recipients = bs.get("labeled_recipient_addresses")
+            total_recipients = bs.get("recipient_addresses_total")
+            print(
+                "  Labeled Recipient Addresses: "
+                f"{labeled_recipients} / {total_recipients} "
+                f"({bs.get('recipient_label_coverage_pct'):.1f}%)"
+                if labeled_recipients is not None
+                and total_recipients is not None
+                and bs.get("recipient_label_coverage_pct") is not None
+                else (
+                    "  Labeled Recipient Addresses: "
+                    f"{labeled_recipients} / {total_recipients}"
+                    if labeled_recipients is not None
+                    and total_recipients is not None
+                    else "  Labeled Recipient Addresses: Unavailable"
+                )
+            )
+            if bs.get("recipient_label_coverage_basis"):
+                print(
+                    f"  Recipient label coverage basis: "
+                    f"{bs['recipient_label_coverage_basis']}"
+                )
             if bs.get("usd_valuation_basis"):
                 print(
                     f"  USD valuation status: "

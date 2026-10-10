@@ -363,6 +363,11 @@ in CLI text, reports, JSON, and the dashboard:
 - `known_destination_share_pct`, which measures recognized destinations and
   is not a reconciliation percentage; legacy `accounted_pct` and
   `unaccounted` fields remain compatibility aliases;
+- a separate high-risk destination total and the number of unique labeled
+  recipient addresses versus unique nonzero ETH recipients in the fetched
+  history. High-risk destinations are not silently folded into uncategorized
+  destinations, and do not count toward the exchange/protocol
+  `known_destination_share_pct`;
 - `status` and `reconciliation_status` (`reconciled`, `partial`, or
   `unavailable`), along with coverage (`start_block`, `end_block`, and balance
   snapshot blocks), source completeness, and provenance (`source` and retrieval

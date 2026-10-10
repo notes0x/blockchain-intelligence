@@ -358,6 +358,11 @@ fields while exposing:
     "retrieved_at": "2026-09-24T18:10:00Z"
   },
   "known_destination_share_pct": null,
+  "to_known_high_risk": 0,
+  "recipient_addresses_total": 0,
+  "labeled_recipient_addresses": 0,
+  "recipient_label_coverage_pct": null,
+  "recipient_label_coverage_basis": "Unique nonzero successful native-ETH destinations in fetched history.",
   "reconciliation_residual_wei": null,
   "residual_scope_note": "...",
   "asset_scope_note": "..."
@@ -374,8 +379,12 @@ otherwise it is `partial` or `unavailable`. Preserve exact wei strings in
 structured output alongside presentation-layer ETH values.
 
 `known_destination_share_pct` is the share of outgoing native ETH sent to
-recognized categories, not a reconciliation metric. Existing `accounted_pct`
-and `unaccounted` fields remain compatibility aliases. Residual documentation
+recognized CEX/protocol categories, not a reconciliation metric. Labeled
+high-risk destinations are reported separately from truly unknown
+destinations. Recipient label coverage counts unique nonzero successful
+native-ETH destinations found in the fetched history; partial collection must
+not be presented as complete coverage. Existing `accounted_pct` and
+`unaccounted` fields remain compatibility aliases. Residual documentation
 must state that unobserved sources can include validator withdrawals, block
 rewards, and self-destruct payouts; this calculation does not query those
 sources. WETH wrap/unwrap is native ETH sent to or received from the WETH

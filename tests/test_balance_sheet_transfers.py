@@ -496,6 +496,42 @@ def test_internal_only_eth_recipient_is_used_for_known_destination_category(
     assert sheet["total_outflows"] == pytest.approx(0.1)
 
 
+def test_balance_sheet_separates_labeled_high_risk_from_unknown_and_counts_labels(
+    synthetic_ledger,
+):
+    counterparties = pd.DataFrame([
+        {
+            "address": CEX,
+            "address_label": "Binance Deposit Address",
+            "address_category": "cex",
+        },
+        {
+            "address": CONTRACT,
+            "address_label": "Etherscan Fake_Phishing4309467",
+            "address_category": "high_risk",
+        },
+        {
+            "address": WETH,
+            "address_label": WETH,
+            "address_category": "unknown",
+        },
+    ])
+    sheet = _bare_investigator().get_balance_sheet(
+        WALLET,
+        synthetic_ledger,
+        counterparties,
+        {"balance_eth": 0.0, "balance_status": "available"},
+    )
+
+    assert sheet["to_known_cex"] == pytest.approx(0.25)
+    assert sheet["to_known_high_risk"] == pytest.approx(0.3)
+    assert sheet["to_unknown"] == pytest.approx(0.25)
+    assert sheet["recipient_addresses_total"] == 3
+    assert sheet["labeled_recipient_addresses"] == 2
+    assert sheet["recipient_label_coverage_pct"] == pytest.approx(200 / 3)
+    assert sheet["known_destination_share_pct"] == pytest.approx(100 * 0.25 / 1.2)
+
+
 def test_graph_excludes_failed_normal_transfers(synthetic_ledger):
     graph = GraphBuilder.build(synthetic_ledger["normal"])
 
