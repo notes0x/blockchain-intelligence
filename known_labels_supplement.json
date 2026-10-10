@@ -27378,5 +27378,33 @@
   "0xf89d7b9c864f589bbf53a82105107622b35eaa40": {
     "label": "Bybit: Hot Wallet",
     "category": "exchange"
+  },
+  "0xb3dd4fe6369c63a18c6db0af8c2a88c843a82d5a": {
+    "label": "Binance Deposit Address",
+    "category": "cex",
+    "chain": "ethereum",
+    "source": "Etherscan public name tag",
+    "source_url": "https://etherscan.io/address/0xb3dd4fe6369c63a18c6db0af8c2a88c843a82d5a",
+    "retrieved_at": "2026-10-10",
+    "confidence": 0.95
+  },
+  "0x83d9f3d4fa51a2ccb5edc2435967a331804e7af9": {
+    "label": "Binance Deposit Address",
+    "category": "cex",
+    "chain": "ethereum",
+    "source": "Etherscan public name tag",
+    "source_url": "https://etherscan.io/address/0x83d9f3d4fa51a2ccb5edc2435967a331804e7af9",
+    "retrieved_at": "2026-10-10",
+    "confidence": 0.95
+  },
+  "0x4c6a8d0c26a3567f79caf6adc976a7d92c15256f": {
+    "label": "Etherscan Fake_Phishing4309467 (poisoning address)",
+    "category": "high_risk",
+    "chain": "ethereum",
+    "source": "Etherscan poisoning-address label",
+    "source_url": "https://etherscan.io/address/0x4c6a8d0c26a3567f79caf6adc976a7d92c15256f",
+    "retrieved_at": "2026-10-10",
+    "confidence": 0.9,
+    "notes": "Confidence applies to Etherscan displaying this warning, not an independent attribution finding."
   }
 }

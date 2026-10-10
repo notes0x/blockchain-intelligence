@@ -459,3 +459,18 @@ The next agent should read this audit, then:
 4. create a canonical feature-to-surface matrix;
 5. propose migrations and deprecations for review;
 6. avoid deleting or broadly refactoring until those proposals are approved.
+
+## Balance-sheet surface update (October 2026)
+
+The native ETH balance-sheet implementation now records source completeness,
+history and balance snapshot coverage, retrieval provenance, opening/closing
+balance status, and reconciliation status. Its summary fields are exposed
+through the CLI/text/PDF report, JSON summary, and dashboard `ScoreCard`.
+The report also separates labeled high-risk recipients from unknown
+destinations and reports labeled-address coverage for the fetched history.
+Additive canonical metadata is defined in `core/contracts.py`; legacy metric
+fields remain available. Manually checked Etherscan labels and their source
+metadata are in `known_labels_supplement.json`. The deterministic coverage is recorded in
+`docs/balance_sheet_audit_2026-10-08.md`. Live-provider completeness and
+historical RPC support remain operational validation items; this update does
+not represent those as verified.

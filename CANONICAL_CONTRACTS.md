@@ -333,6 +333,63 @@ The envelope should contain:
 - evidence references;
 - warnings and failures.
 
+### 6.3 Native ETH balance-sheet section
+
+The investigation's `balance_sheet` section is additive and must retain legacy
+fields while exposing:
+
+```json
+{
+  "status": "partial",
+  "reconciliation_status": "partial",
+  "coverage": {
+    "start_block": 0,
+    "end_block": 21000000,
+    "opening_balance_block": null,
+    "balance_snapshot_block": 21000000
+  },
+  "completeness": {
+    "normal_transactions": {},
+    "internal_transactions": {},
+    "history_status": "partial"
+  },
+  "provenance": {
+    "source": "etherscan + rpc",
+    "retrieved_at": "2026-09-24T18:10:00Z"
+  },
+  "known_destination_share_pct": null,
+  "to_known_high_risk": 0,
+  "recipient_addresses_total": 0,
+  "labeled_recipient_addresses": 0,
+  "recipient_label_coverage_pct": null,
+  "recipient_label_coverage_basis": "Unique nonzero successful native-ETH destinations in fetched history.",
+  "reconciliation_residual_wei": null,
+  "residual_scope_note": "...",
+  "asset_scope_note": "..."
+}
+```
+
+Coverage records the requested history range and actual balance snapshot
+blocks. Completeness is distinct from provider status: a successfully parsed
+but capped history is still partial. Provenance records source and retrieval
+time. A missing or failed balance remains unavailable, never zero. A result is
+`reconciled` only with complete normal and internal history, opening and
+closing snapshots pinned to the history boundaries, and zero residual;
+otherwise it is `partial` or `unavailable`. Preserve exact wei strings in
+structured output alongside presentation-layer ETH values.
+
+`known_destination_share_pct` is the share of outgoing native ETH sent to
+recognized CEX/protocol categories, not a reconciliation metric. Labeled
+high-risk destinations are reported separately from truly unknown
+destinations. Recipient label coverage counts unique nonzero successful
+native-ETH destinations found in the fetched history; partial collection must
+not be presented as complete coverage. Existing `accounted_pct` and
+`unaccounted` fields remain compatibility aliases. Residual documentation
+must state that unobserved sources can include validator withdrawals, block
+rewards, and self-destruct payouts; this calculation does not query those
+sources. WETH wrap/unwrap is native ETH sent to or received from the WETH
+contract only; no ERC-20 ledger is implied.
+
 ---
 
 ## 7. Canonical multi-hop trace result

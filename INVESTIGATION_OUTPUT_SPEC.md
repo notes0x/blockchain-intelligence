@@ -351,6 +351,42 @@ report containing:
 - integrity hash;
 - chain-of-custody information.
 
+### 3.8 Native ETH balance sheet
+
+The balance sheet describes native-ETH movements in the requested history
+window; it is not an ERC-20 ledger. It must expose the following consistently
+in CLI text, reports, JSON, and the dashboard:
+
+- `total_received`, `total_outflows`, `fees_paid`, `opening_balance_eth`,
+  `current_balance`, and `reconciliation_residual`, retaining exact wei strings
+  where available;
+- `known_destination_share_pct`, which measures recognized destinations and
+  is not a reconciliation percentage; legacy `accounted_pct` and
+  `unaccounted` fields remain compatibility aliases;
+- a separate high-risk destination total and the number of unique labeled
+  recipient addresses versus unique nonzero ETH recipients in the fetched
+  history. High-risk destinations are not silently folded into uncategorized
+  destinations, and do not count toward the exchange/protocol
+  `known_destination_share_pct`;
+- `status` and `reconciliation_status` (`reconciled`, `partial`, or
+  `unavailable`), along with coverage (`start_block`, `end_block`, and balance
+  snapshot blocks), source completeness, and provenance (`source` and retrieval
+  time);
+- separate opening and closing balance availability. A confirmed zero must
+  remain distinct from an unavailable read;
+- the USD valuation basis, timestamp, and availability status whenever USD
+  values are shown.
+
+`reconciled` is permitted only when the normal and internal history is
+complete, opening and closing balances are available at the exact requested
+boundary blocks, and the residual is zero. Otherwise show `partial` or
+`unavailable` and do not substitute zero for missing values. The diagnostic
+residual may include ETH that never appears in `txlist` or `txlistinternal`,
+including validator withdrawals, block rewards, and self-destruct payouts;
+this workflow does not query those sources. WETH wrapping/unwrapping is shown
+only as native ETH sent to or received from the WETH contract. Do not infer an
+ERC-20 flow from it or build a token ledger in this section.
+
 ---
 
 ## 4. Multi-hop trace outputs

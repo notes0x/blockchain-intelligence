@@ -57,9 +57,12 @@ import numpy as np
 import networkx as nx
 from collections import deque  # NEW: Feature2 (SanctionsChecker.degrees_from_sanctioned)
 
+from dataclasses import replace
 from datetime import datetime, timezone
+from decimal import Decimal
 from dotenv import load_dotenv
 from web3 import Web3
+from core.contracts import BalanceSheetMetadata, ProviderState
 
 load_dotenv()
 
@@ -564,10 +567,10 @@ class BridgeDetector:
         events  = []
 
         # Only look at outgoing, successful, native-ETH bridge calls
-        outgoing = df[
-            (df["direction"] == "out") &
-            (df["isError"]   == 0)    &
-            (df["value_eth"] > 0)     # token-only bridge calls have value=0 — skip
+        outgoing = _successful_transfer_rows(df)
+        outgoing = outgoing[
+            (outgoing["direction"] == "out") &
+            (outgoing["value_eth"] > 0)  # token-only bridge calls have value=0 — skip
         ]
 
         # Filter 1 — only activity AFTER the relevant inflow from parent
@@ -760,6 +763,13 @@ class BridgeDetector:
 # ETHERSCAN CLIENT
 # ─────────────────────────────────────────────────────────────────
 
+class EtherscanHistoryFetchError(RuntimeError):
+    # NEW: BalanceSheetFetchCompleteness
+    def __init__(self, message: str, status: str = "failed"):
+        super().__init__(message)
+        self.status = status
+
+
 class EtherscanClient:
     """
     Multi-chain Etherscan API client with rate limiting and pagination.
@@ -790,6 +800,213 @@ class EtherscanClient:
         if elapsed < self.rate_limit:
             time.sleep(self.rate_limit - elapsed)
         self._last_req = time.time()
+
+    # NEW: BalanceSheetFetchCompleteness
+    def _paginate_with_completeness(
+        self,
+        base_params: dict,
+        max_records: int = 0,
+        page_size: int = 1000,
+        end_block: int | None = None,
+    ) -> tuple[list[dict], ProviderState]:
+        if page_size <= 0 or page_size > 10000:
+            raise ValueError("page_size must be between 1 and 10000")
+        if max_records < 0:
+            raise ValueError("max_records cannot be negative")
+
+        start_block = int(base_params.get("startblock", 0))
+        if start_block < 0 or (end_block is not None and end_block < start_block):
+            raise ValueError("block range must satisfy 0 <= start_block <= end_block")
+
+        action = str(base_params.get("action", "txlist"))
+        source = f"etherscan:{base_params.get('module', 'account')}/{action}"
+        query_end_block = end_block if end_block is not None else 99_999_999
+        rows = []
+        fingerprints = set()
+        page = 1
+        completeness = "complete"
+        warnings = []
+
+        while True:
+            offset = page_size
+            if max_records:
+                remaining = max_records - len(rows)
+                if remaining <= 0:
+                    completeness = "partial"
+                    warnings.append("Local record cap reached before provider exhaustion.")
+                    break
+                offset = min(page_size, remaining)
+
+            minimum_interval = max(
+                float(getattr(self, "rate_limit", 0.0)),
+                1 / 3,
+            )
+            elapsed = time.time() - float(getattr(self, "_last_req", 0.0))
+            if elapsed < minimum_interval:
+                time.sleep(minimum_interval - elapsed)
+            self._last_req = time.time()
+
+            params = {
+                **base_params,
+                "startblock": start_block,
+                "endblock": query_end_block,
+                "sort": "asc",
+                "offset": offset,
+                "page": page,
+            }
+            try:
+                data = self._get(params)
+            except Exception as exc:
+                error_status = (
+                    "rate_limited"
+                    if "rate limit" in str(exc).lower()
+                    else "failed"
+                )
+                raise EtherscanHistoryFetchError(
+                    f"{source} request failed on page {page}: {exc}",
+                    status=error_status,
+                ) from exc
+
+            if not isinstance(data, dict) or not {
+                "status", "message", "result"
+            }.issubset(data):
+                raise EtherscanHistoryFetchError(
+                    f"{source} returned a malformed response on page {page}."
+                )
+
+            status = str(data["status"])
+            message = str(data["message"] or "")
+            result = data["result"]
+            response_text = f"{message} {result}".lower()
+            no_transactions = "no transactions found" in response_text
+
+            if status == "0":
+                if no_transactions:
+                    break
+                error_status = (
+                    "rate_limited"
+                    if "rate limit" in response_text
+                    else "invalid_request"
+                    if "invalid" in response_text
+                    else "failed"
+                )
+                raise EtherscanHistoryFetchError(
+                    f"{source} returned status 0: {message or result}",
+                    status=error_status,
+                )
+            if status != "1" or (message and message.casefold() != "ok"):
+                raise EtherscanHistoryFetchError(
+                    f"{source} returned an unsuccessful status/message: "
+                    f"{status}/{message}."
+                )
+            if not isinstance(result, list):
+                raise EtherscanHistoryFetchError(
+                    f"{source} returned a non-list result on page {page}."
+                )
+            if not result:
+                break
+            if any(not isinstance(row, dict) for row in result):
+                raise EtherscanHistoryFetchError(
+                    f"{source} returned a non-object record on page {page}."
+                )
+
+            added = 0
+            for row in result:
+                fingerprint = json.dumps(
+                    row, sort_keys=True, separators=(",", ":"), default=str
+                )
+                if fingerprint in fingerprints:
+                    continue
+                fingerprints.add(fingerprint)
+                rows.append(row)
+                added += 1
+                if max_records and len(rows) >= max_records:
+                    break
+
+            if added == 0:
+                raise EtherscanHistoryFetchError(
+                    f"{source} returned no new records on page {page}."
+                )
+            if max_records and len(rows) >= max_records:
+                completeness = "partial"
+                warnings.append("Local record cap reached before provider exhaustion.")
+                break
+            if len(result) < offset:
+                break
+            page += 1
+
+        if end_block is None:
+            completeness = "partial"
+            warnings.append(
+                "No fixed end block was recorded for this history request."
+            )
+
+        state = ProviderState(
+            status="available" if rows else "empty",
+            provider="etherscan",
+            retrieved_at=datetime.now(timezone.utc),
+            warnings=warnings,
+            source=source,
+            start_block=start_block,
+            end_block=end_block,
+            record_count=len(rows),
+            completeness=completeness,
+            provider_completeness_verified=False,
+        )
+        return rows, state
+
+    # NEW: BalanceSheetFetchCompleteness
+    def _get_history_with_state(
+        self,
+        address: str,
+        action: str,
+        start_block: int = 0,
+        max_records: int = 0,
+        end_block: int | None = None,
+    ) -> tuple[list[dict], ProviderState]:
+        params = {
+            "module": "account",
+            "action": action,
+            "address": address,
+            "startblock": start_block,
+        }
+        source = f"etherscan:account/{action}"
+        try:
+            return self._paginate_with_completeness(
+                params, max_records=max_records, end_block=end_block
+            )
+        except EtherscanHistoryFetchError as exc:
+            state = ProviderState(
+                status=exc.status,
+                provider="etherscan",
+                retrieved_at=datetime.now(timezone.utc),
+                error={"message": str(exc)},
+                source=source,
+                start_block=start_block,
+                end_block=end_block,
+                completeness="unavailable",
+                provider_completeness_verified=False,
+            )
+            print(f"  [!!] {source} unavailable: {exc}")
+            return [], state
+
+    # NEW: BalanceSheetFetchCompleteness
+    def get_normal_transactions_with_state(
+        self, address: str, start_block: int = 0,
+        max_records: int = 0, end_block: int | None = None,
+    ) -> tuple[list[dict], ProviderState]:
+        return self._get_history_with_state(
+            address, "txlist", start_block, max_records, end_block
+        )
+
+    # NEW: BalanceSheetFetchCompleteness
+    def get_internal_transactions_with_state(
+        self, address: str, start_block: int = 0,
+        max_records: int = 0, end_block: int | None = None,
+    ) -> tuple[list[dict], ProviderState]:
+        return self._get_history_with_state(
+            address, "txlistinternal", start_block, max_records, end_block
+        )
 
     # Etherscan server-side error messages that are transient and safe to retry
     _RETRYABLE_ERRORS = (
@@ -1103,8 +1320,192 @@ class EtherscanClient:
 # DATA NORMALIZER
 # ─────────────────────────────────────────────────────────────────
 
+_WEI_PER_ETH = 10**18
+
+
+def _wei_to_eth(value_wei: int) -> Decimal:
+    return Decimal(int(value_wei)) / Decimal(_WEI_PER_ETH)
+
+
+def _sum_wei_as_eth(frame: pd.DataFrame, wei_column: str, eth_column: str) -> float:
+    if frame.empty:
+        return 0.0
+    if wei_column in frame.columns:
+        total_wei = sum(int(value) for value in frame[wei_column])
+        return float(_wei_to_eth(total_wei))
+    if eth_column in frame.columns:
+        return float(frame[eth_column].sum())
+    return 0.0
+
+
+def _wei_from_row(row: pd.Series, wei_column: str, eth_column: str) -> int:
+    if wei_column in row and pd.notna(row[wei_column]):
+        return int(row[wei_column])
+    if eth_column in row and pd.notna(row[eth_column]):
+        return int(Decimal(str(row[eth_column])) * Decimal(_WEI_PER_ETH))
+    return 0
+
+
+def _wei_series(frame: pd.DataFrame, wei_column: str, eth_column: str) -> pd.Series:
+    if wei_column in frame.columns:
+        values = [int(value) for value in frame[wei_column]]
+    elif eth_column in frame.columns:
+        values = [
+            int(Decimal(str(value)) * Decimal(_WEI_PER_ETH))
+            for value in frame[eth_column]
+        ]
+    else:
+        values = [0] * len(frame)
+    return pd.Series(values, index=frame.index, dtype=object)
+
+
+def _successful_transfer_rows(frame: pd.DataFrame) -> pd.DataFrame:
+    if frame.empty:
+        return frame
+    if "is_success" in frame.columns:
+        return frame[frame["is_success"].fillna(False).astype(bool)]
+    if "isError" in frame.columns:
+        return frame[frame["isError"] == 0]
+    return frame.iloc[0:0]
+
+
+def _non_self_transfer_rows(frame: pd.DataFrame) -> pd.DataFrame:
+    if frame.empty:
+        return frame
+    if "is_self_transfer" in frame.columns:
+        return frame[~frame["is_self_transfer"].fillna(False).astype(bool)]
+    if {"from", "to"}.issubset(frame.columns):
+        return frame[frame["from"].str.lower() != frame["to"].str.lower()]
+    return frame
+
+
+def _direction_rows(frame: pd.DataFrame, direction: str) -> pd.DataFrame:
+    if frame.empty or "direction" not in frame.columns:
+        return frame.iloc[0:0]
+    return frame[frame["direction"] == direction]
+
+
+def _deduplicated_internal_transfers(
+    normal: pd.DataFrame,
+    internal: pd.DataFrame,
+) -> pd.DataFrame:
+    if internal.empty or normal.empty:
+        return internal
+
+    normal_success = _successful_transfer_rows(normal)
+    normal_signatures = set()
+    for _, row in normal_success.iterrows():
+        tx_hash = str(row.get("hash", "")).lower()
+        recipient = str(row.get("movement_to", row.get("to", ""))).lower()
+        if tx_hash and recipient:
+            normal_signatures.add((
+                tx_hash,
+                str(row.get("from", "")).lower(),
+                recipient,
+                _wei_from_row(row, "value_wei", "value_eth"),
+            ))
+
+    duplicate_mask = []
+    for _, row in internal.iterrows():
+        tx_hash = str(row.get("hash", "")).lower()
+        recipient = str(row.get("movement_to", row.get("to", ""))).lower()
+        signature = (
+            tx_hash,
+            str(row.get("from", "")).lower(),
+            recipient,
+            _wei_from_row(row, "value_wei", "value_eth"),
+        )
+        duplicate_mask.append(
+            bool(tx_hash and recipient and signature in normal_signatures)
+        )
+    return internal.loc[~pd.Series(duplicate_mask, index=internal.index)]
+
+
+def _eth_to_wei(value: object) -> int | None:
+    if value is None or pd.isna(value):
+        return None
+    return int(Decimal(str(value)) * Decimal(_WEI_PER_ETH))
+
+
+def _format_eth_amount(
+    value: object,
+    wei_value: object = None,
+    min_decimals: int = 5,
+) -> str:
+    if value is None or pd.isna(value):
+        return "Unavailable"
+    amount = (
+        _wei_to_eth(int(wei_value))
+        if wei_value is not None
+        else Decimal(str(value))
+    )
+    whole, _, fraction = format(amount, "f").partition(".")
+    fraction = fraction.rstrip("0")
+    fraction = fraction.ljust(min_decimals, "0")
+    return f"{whole}.{fraction}" if fraction else whole
+
+
+def _provider_state_with_record_validation(
+    state: ProviderState,
+    frame: pd.DataFrame,
+    component: str,
+) -> ProviderState:
+    warnings = list(state.warnings)
+    if not frame.empty and "execution_status" in frame.columns:
+        uncertain_count = int(
+            frame["execution_status"].isin({"unknown", "conflict"}).sum()
+        )
+        if uncertain_count:
+            warnings.append(
+                f"{uncertain_count} {component} record(s) have unknown or "
+                "conflicting execution status."
+            )
+    if (
+        component == "internal"
+        and not frame.empty
+        and "traceId" in frame.columns
+    ):
+        missing_trace_count = int(
+            (frame["traceId"].isna() | frame["traceId"].eq("")).sum()
+        )
+        if missing_trace_count:
+            warnings.append(
+                f"{missing_trace_count} internal record(s) lack a traceId."
+            )
+    completeness = (
+        "partial" if warnings and state.completeness == "complete"
+        else state.completeness
+    )
+    return replace(state, completeness=completeness, warnings=warnings)
+
+
 class DataNormalizer:
     """Converts raw API responses into clean analysis-ready DataFrames."""
+
+    @staticmethod
+    def _status_flag(value) -> str:
+        if pd.isna(value):
+            return ""
+        text = str(value).strip()
+        if text in {"0", "1"}:
+            return text
+        if isinstance(value, (int, float, np.integer, np.floating)):
+            if float(value) in {0.0, 1.0}:
+                return str(int(value))
+        return ""
+
+    @staticmethod
+    def _execution_state(is_error, receipt_status=None) -> tuple[str, bool]:
+        error = DataNormalizer._status_flag(is_error)
+        receipt = DataNormalizer._status_flag(receipt_status)
+        error_success = error == "0"
+        receipt_success = receipt == "1"
+        if error and receipt and error_success != receipt_success:
+            return "conflict", False
+        if error or receipt:
+            success = error_success if error else receipt_success
+            return ("success", True) if success else ("failed", False)
+        return "unknown", False
 
     @staticmethod
     def normal_txs(raw: list[dict], source_address: str) -> pd.DataFrame:
@@ -1116,13 +1517,67 @@ class DataNormalizer:
 
         df["blockNumber"]   = df["blockNumber"].astype(int)
         df["timeStamp"]     = pd.to_datetime(df["timeStamp"].astype(int), unit="s", utc=True)
-        df["value_eth"]     = df["value"].astype(float) / 1e18
+        df["value_wei"] = pd.Series(
+            [int(value) for value in df["value"]],
+            index=df.index,
+            dtype=object,
+        )
+        df["value_eth_exact"] = df["value_wei"].map(_wei_to_eth)
+        df["value_eth"] = df["value_eth_exact"].map(float)
         df["gasUsed"]       = df["gasUsed"].astype(int)
         df["gasPrice_gwei"] = df["gasPrice"].astype(float) / 1e9
-        df["txFee_eth"]     = (df["gasUsed"] * df["gasPrice_gwei"]) / 1e9
-        df["isError"]       = df["isError"].astype(int)
+        df["gasPrice_wei"] = pd.Series(
+            [int(value) for value in df["gasPrice"]],
+            index=df.index,
+            dtype=object,
+        )
+        df["txFee_wei"] = pd.Series(
+            [
+                int(gas_used) * int(gas_price)
+                for gas_used, gas_price in zip(df["gasUsed"], df["gasPrice_wei"])
+            ],
+            index=df.index,
+            dtype=object,
+        )
+        df["txFee_eth_exact"] = df["txFee_wei"].map(_wei_to_eth)
+        df["txFee_eth"] = df["txFee_eth_exact"].map(float)
+        error_values = (
+            df["isError"] if "isError" in df.columns
+            else pd.Series(None, index=df.index)
+        )
+        receipt_values = (
+            df["txreceipt_status"] if "txreceipt_status" in df.columns
+            else pd.Series(None, index=df.index)
+        )
+        df["isError"] = pd.Series(
+            [
+                int(flag) if (flag := DataNormalizer._status_flag(value)) else None
+                for value in error_values
+            ],
+            index=df.index,
+            dtype=object,
+        )
+        df["txreceipt_status"] = receipt_values.map(
+            DataNormalizer._status_flag
+        )
+        execution = [
+            DataNormalizer._execution_state(error, receipt)
+            for error, receipt in zip(df["isError"], df["txreceipt_status"])
+        ]
+        df["execution_status"] = [state for state, _ in execution]
+        df["is_success"] = [success for _, success in execution]
         df["from"]          = df["from"].str.lower()
         df["to"]            = df["to"].fillna("").str.lower()
+        df["call_target"]   = df["to"]
+        contract_addresses = (
+            df["contractAddress"] if "contractAddress" in df.columns
+            else pd.Series("", index=df.index)
+        )
+        df["contractAddress"] = contract_addresses.fillna("").str.lower()
+        df["movement_to"] = np.where(
+            df["to"] != "", df["to"], df["contractAddress"]
+        )
+        df["is_self_transfer"] = (df["from"] == addr) & (df["to"] == addr)
 
         df["direction"] = np.where(
             df["from"] == addr, "out",
@@ -1139,9 +1594,15 @@ class DataNormalizer:
 
         df["function_name"] = df["function_selector"].map(KNOWN_SELECTORS).fillna("unknown")
 
-        cols = ["hash", "blockNumber", "timeStamp", "from", "to", "value_eth",
-                "direction", "gasUsed", "gasPrice_gwei", "txFee_eth",
-                "isError", "is_contract_call", "function_selector", "function_name"]
+        cols = [
+            "hash", "blockNumber", "timeStamp", "from", "to", "movement_to",
+            "call_target", "contractAddress", "value_wei", "value_eth_exact",
+            "value_eth",
+            "direction", "is_self_transfer", "gasUsed", "gasPrice_wei",
+            "gasPrice_gwei", "txFee_wei", "txFee_eth_exact", "txFee_eth",
+            "isError", "txreceipt_status", "execution_status", "is_success",
+            "is_contract_call", "function_selector", "function_name",
+        ]
 
         existing = [c for c in cols if c in df.columns]
         return df[existing].drop_duplicates(subset="hash").reset_index(drop=True)
@@ -1177,12 +1638,62 @@ class DataNormalizer:
         addr = source_address.lower()
 
         df["timeStamp"] = pd.to_datetime(df["timeStamp"].astype(int), unit="s", utc=True)
-        df["value_eth"] = df["value"].astype(float) / 1e18
+        df["value_wei"] = pd.Series(
+            [int(value) for value in df["value"]],
+            index=df.index,
+            dtype=object,
+        )
+        df["value_eth_exact"] = df["value_wei"].map(_wei_to_eth)
+        df["value_eth"] = df["value_eth_exact"].map(float)
         df["from"]      = df["from"].str.lower()
         df["to"]        = df["to"].fillna("").str.lower()
+        contract_addresses = (
+            df["contractAddress"] if "contractAddress" in df.columns
+            else pd.Series("", index=df.index)
+        )
+        df["contractAddress"] = contract_addresses.fillna("").str.lower()
+        df["movement_to"] = np.where(
+            df["to"] != "", df["to"], df["contractAddress"]
+        )
+        error_values = (
+            df["isError"] if "isError" in df.columns
+            else pd.Series(None, index=df.index)
+        )
+        df["isError"] = pd.Series(
+            [
+                int(flag) if (flag := DataNormalizer._status_flag(value)) else None
+                for value in error_values
+            ],
+            index=df.index,
+            dtype=object,
+        )
+        df["errCode"] = (
+            df["errCode"].fillna("").astype(str)
+            if "errCode" in df.columns
+            else ""
+        )
+        df["traceId"] = (
+            df["traceId"].map(
+                lambda value: str(value) if pd.notna(value) else None
+            )
+            if "traceId" in df.columns
+            else None
+        )
+        execution = [
+            DataNormalizer._execution_state(error)
+            for error in df["isError"]
+        ]
+        df["execution_status"] = [state for state, _ in execution]
+        df["is_success"] = [success for _, success in execution]
+        df["is_self_transfer"] = (df["from"] == addr) & (df["to"] == addr)
         df["direction"] = np.where(df["from"] == addr, "out", "in")
 
-        cols = ["hash", "timeStamp", "from", "to", "value_eth", "direction"]
+        cols = [
+            "hash", "traceId", "blockNumber", "timeStamp", "from", "to",
+            "movement_to", "contractAddress", "value_wei", "value_eth_exact",
+            "value_eth", "direction", "is_self_transfer", "isError", "errCode",
+            "execution_status", "is_success",
+        ]
         existing = [c for c in cols if c in df.columns]
         return df[existing].reset_index(drop=True)
 
@@ -1438,9 +1949,15 @@ class GraphBuilder:
 
         value_col = "value_eth" if "value_eth" in df.columns else "value_norm"
 
+        if "execution_status" in df.columns or "is_success" in df.columns:
+            graph_rows = _successful_transfer_rows(df)
+        else:
+            graph_rows = df[
+                df.get("isError", pd.Series(0, index=df.index)) != 1
+            ]
+
         edges = (
-            df[df.get("isError", pd.Series(0)) != 1]
-            .groupby(["from", "to"])
+            graph_rows.groupby(["from", "to"])
             .agg(weight=(value_col, "sum"), tx_count=("hash", "count"))
             .reset_index()
         )
@@ -1957,7 +2474,14 @@ class ReportExporter:  # NEW: Feature7
                 ["Known Label", ident.get("label") or "Unknown"],  # NEW: Feature7
                 ["Category", ident.get("category") or "Unknown"],  # NEW: Feature7
                 ["Is Contract", str(ident.get("is_contract", False))],  # NEW: Feature7
-                ["Balance", f"{ident.get('balance_eth', 0.0):.8f} {token}"],  # NEW: Feature7
+                [
+                    "Balance",
+                    (
+                        f"{_format_eth_amount(ident.get('balance_eth'), ident.get('balance_wei'))} {token}"
+                        if ident.get("balance_eth") is not None
+                        else "Unavailable"
+                    ),
+                ],  # NEW: Feature7
             ]  # NEW: Feature7
             t = Table(cover_data, colWidths=[1.8*inch, 5*inch])  # NEW: Feature7
             t.setStyle(self._tbl_style())  # NEW: Feature7
@@ -1977,10 +2501,26 @@ class ReportExporter:  # NEW: Feature7
                     + (". Further manual review is recommended." if len(high_flags) > 3 else ".")  # NEW: Feature7
                 )  # NEW: Feature7
             else:  # NEW: Feature7
+                received = bs.get("total_received")
+                known_share = bs.get(
+                    "known_destination_share_pct", bs.get("accounted_pct")
+                )
+                received_text = (
+                    _format_eth_amount(received, bs.get("total_received_wei"))
+                    if received is not None and not pd.isna(received)
+                    else "unavailable"
+                )
+                known_share_text = (
+                    f"{known_share:.1f}%"
+                    if known_share is not None and not pd.isna(known_share)
+                    else "unavailable"
+                )
                 summary_txt = (  # NEW: Feature7
                     f"No high-severity risk flags were triggered. "  # NEW: Feature7
-                    f"The wallet received {bs.get('total_received', 0.0):.8f} {token} "  # NEW: Feature7 — FIX1
-                    f"and {bs.get('accounted_pct', 0.0):.1f}% of inflows were traced to labelled addresses."  # NEW: Feature7
+                    f"The wallet received {received_text} {token}; "  # NEW: Feature7
+                    f"known-destination share: {known_share_text}. "  # NEW: Feature7
+                    f"Reconciliation status: "  # NEW: BalanceSheetFetchCompleteness
+                    f"{bs.get('reconciliation_status', 'partial')}."  # NEW: BalanceSheetFetchCompleteness
                 )  # NEW: Feature7
             story.append(Paragraph(summary_txt, normal))  # NEW: Feature7
             story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
@@ -1993,19 +2533,63 @@ class ReportExporter:  # NEW: Feature7
                 KNOWN_COLOR  = rl_colors.HexColor("#D4EDDA")  # NEW: Feature7
                 bs_data = [["Category", f"Amount ({token})", "Notes"]]  # NEW: Feature7
                 bs_rows = [  # NEW: Feature7
+                    ("Status", bs.get("status", "partial"), "", None),  # NEW: BalanceSheetFetchCompleteness
+                    ("Reconciliation Status", bs.get("reconciliation_status", "partial"), "", None),  # NEW: BalanceSheetFetchCompleteness
                     ("Total Received",    bs.get("total_received", 0.0),   "", None),  # NEW: Feature7
+                    ("Opening Balance Status", bs.get("opening_balance_status", "unavailable"), "", None),  # NEW: BalanceSheetReconciliationScope
+                    ("Opening Balance",   bs.get("opening_balance_eth"),   "", None),  # NEW: BalanceSheetReconciliationScope
                     ("→ To CEX",          bs.get("to_known_cex", 0.0),     "", KNOWN_COLOR),  # NEW: Feature7
                     ("→ To DeFi",         bs.get("to_known_defi", 0.0),    "", KNOWN_COLOR),  # NEW: Feature7
                     ("→ To Bridge",       bs.get("to_known_bridge", 0.0),  "", KNOWN_COLOR),  # NEW: Feature7
-                    ("→ To Mixer",        bs.get("to_known_mixer", 0.0),   "⚠️" if bs.get("to_known_mixer", 0) > 0 else "", MIXER_COLOR if bs.get("to_known_mixer", 0) > 0 else None),  # NEW: Feature7
+                    ("→ To Mixer",        bs.get("to_known_mixer", 0.0),   "⚠️" if bs.get("to_known_mixer") is not None and bs.get("to_known_mixer") > 0 else "", MIXER_COLOR if bs.get("to_known_mixer") is not None and bs.get("to_known_mixer") > 0 else None),  # NEW: Feature7
+                    ("→ To Known High-Risk", bs.get("to_known_high_risk", 0.0), "Source-labelled high-risk destination", MIXER_COLOR if bs.get("to_known_high_risk") else None),
                     ("→ To Unknown",      bs.get("to_unknown", 0.0),       "", UNKN_COLOR),  # NEW: Feature7
+                    (
+                        "Labeled Recipient Addresses",
+                        f"{bs.get('labeled_recipient_addresses', 'Unavailable')} / "
+                        f"{bs.get('recipient_addresses_total', 'Unavailable')}",
+                        "Unique nonzero ETH destinations in fetched history",
+                        None,
+                    ),
+                    ("Total Outflows",    bs.get("total_outflows"),        "", None),  # NEW: BalanceSheetReconciliationScope
                     ("Fees Paid",         bs.get("fees_paid", 0.0),        "", None),  # NEW: Feature7
                     ("Current Balance",   bs.get("current_balance", 0.0),  "", None),  # NEW: Feature7
-                    ("Unaccounted",       bs.get("unaccounted", 0.0),      "← data gap" if abs(bs.get("unaccounted", 0)) > 0.01 else "", None),  # NEW: Feature7
+                    (
+                        "Reconciliation Residual",
+                        bs.get("reconciliation_residual", bs.get("unaccounted")),
+                        "",
+                        None,
+                    ),  # NEW: BalanceSheetMetricSemantics
                 ]  # NEW: Feature7
                 row_colors = []  # NEW: Feature7
+                wei_by_label = {
+                    "Total Received": "total_received_wei",
+                    "Opening Balance": "opening_balance_wei",
+                    "→ To CEX": "to_known_cex_wei",
+                    "→ To DeFi": "to_known_defi_wei",
+                    "→ To Bridge": "to_known_bridge_wei",
+                    "→ To Mixer": "to_known_mixer_wei",
+                    "→ To Known High-Risk": "to_known_high_risk_wei",
+                    "→ To Unknown": "to_unknown_wei",
+                    "Total Outflows": "total_outflows_wei",
+                    "Fees Paid": "fees_paid_wei",
+                    "Current Balance": "current_balance_wei",
+                    "Reconciliation Residual": "reconciliation_residual_wei",
+                }
                 for label, val, note, color in bs_rows:  # NEW: Feature7
-                    bs_data.append([label, f"{val:.8f}", note])  # NEW: Feature7 — FIX1
+                    if (
+                        isinstance(val, (int, float, np.number))
+                        and not pd.isna(val)
+                    ):
+                        value_text = _format_eth_amount(
+                            val,
+                            bs.get(wei_by_label.get(label)),
+                        )
+                    else:
+                        value_text = (
+                            str(val) if val is not None else "Unavailable"
+                        )
+                    bs_data.append([label, value_text, note])  # NEW: Feature7
                     row_colors.append(color)  # NEW: Feature7
                 t2 = Table(bs_data, colWidths=[2.2*inch, 2.5*inch, 2.3*inch])  # NEW: Feature7 — FIX3
                 t2.setStyle(self._tbl_style())  # NEW: Feature7
@@ -2013,6 +2597,17 @@ class ReportExporter:  # NEW: Feature7
                     if color:  # NEW: Feature7
                         t2.setStyle(TableStyle([("BACKGROUND", (0, i), (-1, i), color)]))  # NEW: Feature7
                 story.append(t2)  # NEW: Feature7
+                if bs.get("usd_valuation_basis"):
+                    story.append(Paragraph(
+                        f"USD valuation status: {bs.get('usd_valuation_status', 'unavailable')}. "
+                        f"USD valuation: {bs['usd_valuation_basis']} "
+                        f"Timestamp: {bs.get('usd_valuation_timestamp') or 'unavailable'}.",
+                        styles["TinyNormal"],
+                    ))
+                if bs.get("residual_scope_note"):
+                    story.append(Paragraph(
+                        bs["residual_scope_note"], styles["TinyNormal"]
+                    ))
                 story.append(Spacer(1, 0.15*inch))  # NEW: Feature7
 
             # ── 4. Risk flags table ───────────────────────────────
@@ -2043,12 +2638,16 @@ class ReportExporter:  # NEW: Feature7
                     ("Top 10 Recipients", "eth_sent",     "sent_count"),  # NEW: Feature7
                 ]:  # NEW: Feature7
                     story.append(Paragraph(title, styles["Heading3"]))  # NEW: Feature7
-                    subset = cps[cps[col] > 0].head(10)  # NEW: Feature7
+                    subset = _rank_counterparties(cps, col, n=10)  # NEW: CounterpartyRankingParity
                     if not subset.empty:  # NEW: Feature7
                         cp_data = [["Address / Label", f"{token}", "Txs"]]  # NEW: Feature7
                         for _, r in subset.iterrows():  # NEW: Feature7
                             lbl = self._abbreviate_address(r.get("address_label") or r["address"], 10, 6)  # NEW: Feature7 — FIX2
-                            cp_data.append([lbl, f"{r[col]:.8f}", str(int(r[count_col]))])  # NEW: Feature7 — FIX1
+                            cp_data.append([
+                                lbl,
+                                _format_eth_amount(r[col], r.get(f"{col}_wei")),
+                                str(int(r[count_col])),
+                            ])  # NEW: Feature7 — FIX1
                         t4 = Table(cp_data, colWidths=[3.8*inch, 1.7*inch, 0.8*inch])  # NEW: Feature7 — FIX3
                         t4.setStyle(self._tbl_style())  # NEW: Feature7
                         story.append(t4)  # NEW: Feature7
@@ -2410,23 +3009,77 @@ class WalletInvestigator:
 
     # ── DATA COLLECTION ──────────────────────────────────────────
 
-    def collect(self, address: str, start_block: int = 0) -> dict[str, pd.DataFrame]:
+    def collect(self, address: str, start_block: int = 0) -> dict:
         addr = address.lower()
         print(f"\n[+] Collecting data for {addr[:12]}...")
 
-        raw_normal   = self.etherscan.get_normal_transactions(addr, start_block)
-        raw_internal = self.etherscan.get_internal_transactions(addr, start_block)
+        if start_block < 0:
+            raise ValueError("start_block cannot be negative")
+
+        end_block = self._retry_rpc_call(
+            lambda: int(self.w3.eth.block_number),
+            fallback=None,
+            name="get_block_number",
+        )
+        self.history_start_block = start_block
+        self.history_end_block = end_block
+
+        raw_normal, normal_state = self.etherscan.get_normal_transactions_with_state(
+            addr, start_block=start_block, end_block=end_block
+        )
+        raw_internal, internal_state = (
+            self.etherscan.get_internal_transactions_with_state(
+                addr, start_block=start_block, end_block=end_block
+            )
+        )
+        history_retrieved_at = datetime.now(timezone.utc)
         raw_erc20    = self.etherscan.get_erc20_transfers(addr, start_block)
 
         normal   = self.normalizer.normal_txs(raw_normal, addr)
         internal = self.normalizer.internal_txs(raw_internal, addr)
         erc20    = self.normalizer.erc20_transfers(raw_erc20, addr)
+        normal_state = _provider_state_with_record_validation(
+            normal_state, normal, "normal"
+        )
+        internal_state = _provider_state_with_record_validation(
+            internal_state, internal, "internal"
+        )
 
-        print(f"  [OK] Normal txs   : {len(normal):,}")
-        print(f"  [OK] Internal txs : {len(internal):,}")
+        normal_marker = (
+            "OK"
+            if normal_state.status in {"available", "empty"}
+            and normal_state.completeness == "complete"
+            else "!!"
+        )
+        internal_marker = (
+            "OK"
+            if internal_state.status in {"available", "empty"}
+            and internal_state.completeness == "complete"
+            else "!!"
+        )
+        print(
+            f"  [{normal_marker}] Normal txs   : {len(normal):,} "
+            f"({normal_state.status}/{normal_state.completeness})"
+        )
+        print(
+            f"  [{internal_marker}] Internal txs : {len(internal):,} "
+            f"({internal_state.status}/{internal_state.completeness})"
+        )
         print(f"  [OK] ERC-20 txs   : {len(erc20):,}")
 
-        return {"normal": normal, "internal": internal, "erc20": erc20}
+        return {
+            "normal": normal,
+            "internal": internal,
+            "erc20": erc20,
+            "provider_states": {
+                "normal_transactions": normal_state,
+                "internal_transactions": internal_state,
+            },
+            "history_start_block": start_block,
+            "history_end_block": end_block,
+            "opening_balance_block": start_block,
+            "history_retrieved_at": history_retrieved_at,
+        }
 
     # ── IDENTITY LAYER ───────────────────────────────────────────
 
@@ -2446,14 +3099,73 @@ class WalletInvestigator:
                     print(f"    [!!] {name} failed after {max_retries} attempts — using fallback")
                     return fallback
 
-    def get_identity(self, address: str) -> dict:
+    def get_identity(
+        self,
+        address: str,
+        block_identifier: int | None = None,
+        opening_block_identifier: int | None = None,
+    ) -> dict:
         checksummed = Web3.to_checksum_address(address)
+        target_block = (
+            block_identifier
+            if block_identifier is not None
+            else getattr(self, "history_end_block", None)
+        )
 
-        # Fetch balance with retry logic (3 attempts, 1s/2s backoff)
-        balance = self._retry_rpc_call(
-            lambda: float(self.w3.from_wei(self.w3.eth.get_balance(checksummed), "ether")),
-            fallback=0.0,
+        balance_wei = self._retry_rpc_call(
+            lambda: self.w3.eth.get_balance(
+                checksummed, block_identifier=target_block
+            ) if target_block is not None else self.w3.eth.get_balance(checksummed),
+            fallback=None,
             name="get_balance"
+        )
+        balance_snapshot_block = target_block if balance_wei is not None else None
+        balance_warning = None
+        balance_error = None
+
+        if balance_wei is None and target_block is not None:
+            balance_wei = self._retry_rpc_call(
+                lambda: self.w3.eth.get_balance(checksummed),
+                fallback=None,
+                name="get_latest_balance",
+            )
+            if balance_wei is not None:
+                balance_warning = (
+                    "RPC could not read the history end-block balance; latest "
+                    "balance is shown without a matching block snapshot."
+                )
+        if balance_wei is None:
+            balance_error = "RPC balance read failed; balance is unavailable."
+        elif target_block is None:
+            balance_warning = (
+                "No fixed history end block was available; the balance was "
+                "read at latest and is not a block-pinned snapshot."
+            )
+
+        balance = (
+            float(self.w3.from_wei(balance_wei, "ether"))
+            if balance_wei is not None else None
+        )
+
+        opening_balance_wei = None
+        opening_balance_error = None
+        if opening_block_identifier is not None:
+            opening_balance_wei = self._retry_rpc_call(
+                lambda: self.w3.eth.get_balance(
+                    checksummed,
+                    block_identifier=opening_block_identifier,
+                ),
+                fallback=None,
+                name="get_opening_balance",
+            )
+            if opening_balance_wei is None:
+                opening_balance_error = (
+                    "RPC historical balance read failed; opening balance is "
+                    "unavailable."
+                )
+        opening_balance = (
+            float(self.w3.from_wei(opening_balance_wei, "ether"))
+            if opening_balance_wei is not None else None
         )
 
         # Fetch nonce with retry logic
@@ -2476,6 +3188,38 @@ class WalletInvestigator:
         return {
             "address":     address.lower(),
             "balance_eth": balance,
+            "balance_wei": str(balance_wei) if balance_wei is not None else None,
+            "balance_status": (
+                "available" if balance_wei is not None else "unavailable"
+            ),
+            "balance_snapshot_block": balance_snapshot_block,
+            "balance_source": "rpc:eth_getBalance",
+            "balance_retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "balance_warning": balance_warning,
+            "balance_error": balance_error,
+            "opening_balance_eth": opening_balance,
+            "opening_balance_wei": (
+                str(opening_balance_wei)
+                if opening_balance_wei is not None else None
+            ),
+            "opening_balance_status": (
+                "available"
+                if opening_balance_wei is not None
+                else "unavailable"
+            ),
+            "opening_balance_snapshot_block": (
+                opening_block_identifier
+                if opening_balance_wei is not None else None
+            ),
+            "opening_balance_source": (
+                "rpc:eth_getBalance"
+                if opening_block_identifier is not None else None
+            ),
+            "opening_balance_retrieved_at": (
+                datetime.now(timezone.utc).isoformat()
+                if opening_block_identifier is not None else None
+            ),
+            "opening_balance_error": opening_balance_error,
             "nonce":       nonce,
             "is_contract": is_contract,
             "label":       label_info.get("label"),
@@ -2493,45 +3237,155 @@ class WalletInvestigator:
         normal   = data["normal"]
         internal = data["internal"]
         erc20    = data["erc20"]
+        successful_normal = _non_self_transfer_rows(
+            _successful_transfer_rows(normal)
+        )
+        successful_internal = _non_self_transfer_rows(
+            _successful_transfer_rows(internal)
+        )
 
         result = {
             "eth_in":             0.0,
             "eth_out":            0.0,
+            "eth_in_wei":         "0",
+            "eth_out_wei":        "0",
             "internal_eth_in":    0.0,
             "internal_eth_out":   0.0,
+            "internal_eth_in_wei": "0",
+            "internal_eth_out_wei": "0",
             "total_tx_fees_eth":  0.0,
+            "total_tx_fees_wei":  "0",
             "unique_tokens":      0,
             "first_seen":         None,
             "last_seen":          None,
             "active_days":        0,
+            "usd_valuation_basis": (
+                "Per-transaction ETH spot prices at each transaction timestamp "
+                "(DefiLlama); aggregate covers the reported transaction times."
+            ),
+            "usd_valuation_status": "not_requested" if oracle is None else "unavailable",
+            "usd_valuation_time_range": None,
         }
 
         if not normal.empty:
-            result["eth_in"]            = normal[normal["direction"] == "in"]["value_eth"].sum()
-            result["eth_out"]           = normal[normal["direction"] == "out"]["value_eth"].sum()
-            result["total_tx_fees_eth"] = normal[normal["from"] == addr]["txFee_eth"].sum()
+            eth_in_wei = sum(_wei_series(
+                _direction_rows(successful_normal, "in"),
+                "value_wei",
+                "value_eth",
+            ))
+            eth_out_wei = sum(_wei_series(
+                _direction_rows(successful_normal, "out"),
+                "value_wei",
+                "value_eth",
+            ))
+            fee_rows = normal[normal["from"] == addr]
+            tx_fees_wei = sum(_wei_series(
+                fee_rows,
+                "txFee_wei",
+                "txFee_eth",
+            ))
+            result["eth_in_wei"] = str(eth_in_wei)
+            result["eth_out_wei"] = str(eth_out_wei)
+            result["eth_in"] = float(_wei_to_eth(eth_in_wei))
+            result["eth_out"] = float(_wei_to_eth(eth_out_wei))
+            result["total_tx_fees_wei"] = str(tx_fees_wei)
+            result["total_tx_fees_eth"] = float(_wei_to_eth(tx_fees_wei))
             result["first_seen"]        = normal["timeStamp"].min()
             result["last_seen"]         = normal["timeStamp"].max()
+            result["usd_valuation_time_range"] = {
+                "first_transaction": result["first_seen"].isoformat(),
+                "last_transaction": result["last_seen"].isoformat(),
+            }
             result["active_days"]       = (
                 result["last_seen"] - result["first_seen"]
             ).days if result["first_seen"] else 0
 
         if not internal.empty:
-            result["internal_eth_in"]  = internal[internal["direction"] == "in"]["value_eth"].sum()
-            result["internal_eth_out"] = internal[internal["direction"] == "out"]["value_eth"].sum()
+            internal_in_wei = sum(_wei_series(
+                _direction_rows(successful_internal, "in"),
+                "value_wei",
+                "value_eth",
+            ))
+            internal_out_wei = sum(_wei_series(
+                _direction_rows(successful_internal, "out"),
+                "value_wei",
+                "value_eth",
+            ))
+            result["internal_eth_in_wei"] = str(internal_in_wei)
+            result["internal_eth_out_wei"] = str(internal_out_wei)
+            result["internal_eth_in"] = float(_wei_to_eth(internal_in_wei))
+            result["internal_eth_out"] = float(_wei_to_eth(internal_out_wei))
 
         if not erc20.empty:
             result["unique_tokens"] = erc20["tokenSymbol"].nunique()
 
         # NEW: Feature3 — USD enrichment if oracle provided and usd_value col present
-        if oracle is not None and not normal.empty and "usd_value" in normal.columns:  # NEW: Feature3
-            try:  # NEW: Feature3
-                in_usd  = normal[normal["direction"] == "in"]["usd_value"].sum(skipna=True)  # NEW: Feature3
-                out_usd = normal[normal["direction"] == "out"]["usd_value"].sum(skipna=True)  # NEW: Feature3
-                result["eth_in_usd"]  = float(in_usd)   if not pd.isna(in_usd)  else None  # NEW: Feature3
-                result["eth_out_usd"] = float(out_usd)  if not pd.isna(out_usd) else None  # NEW: Feature3
-            except Exception:  # NEW: Feature3
-                pass  # NEW: Feature3
+        if oracle is not None and "usd_value" in successful_normal.columns:
+            usd_complete = True
+            for direction, key in (("in", "eth_in_usd"), ("out", "eth_out_usd")):
+                rows = _direction_rows(successful_normal, direction)
+                if rows.empty:
+                    result[key] = 0.0
+                elif rows["usd_value"].notna().all():
+                    result[key] = float(rows["usd_value"].sum())
+                else:
+                    result[key] = None
+                    usd_complete = False
+            result["usd_valuation_status"] = (
+                "available" if usd_complete else "partial"
+            )
+
+        states = data.get("provider_states", {})
+        normal_state = states.get("normal_transactions")
+        internal_state = states.get("internal_transactions")
+        state_dict = {
+            name: (
+                state.to_dict() if hasattr(state, "to_dict")
+                else state if isinstance(state, dict) else None
+            )
+            for name, state in (
+                ("normal_transactions", normal_state),
+                ("internal_transactions", internal_state),
+            )
+        }
+        normal_unavailable = (
+            state_dict["normal_transactions"] is None and normal.empty
+        ) or (
+            state_dict["normal_transactions"] is not None
+            and state_dict["normal_transactions"].get("status")
+            not in {"available", "empty"}
+        )
+        internal_unavailable = (
+            state_dict["internal_transactions"] is None and internal.empty
+        ) or (
+            state_dict["internal_transactions"] is not None
+            and state_dict["internal_transactions"].get("status")
+            not in {"available", "empty"}
+        )
+        unavailable = normal_unavailable or internal_unavailable
+        partial = any(
+            state is None or state.get("completeness") != "complete"
+            for state in state_dict.values()
+        )
+        result["status"] = (
+            "unavailable" if unavailable
+            else "partial" if partial
+            else "complete"
+        )
+        if normal_unavailable:
+            result["eth_in"] = None
+            result["eth_out"] = None
+            result["eth_in_wei"] = None
+            result["eth_out_wei"] = None
+            result["eth_in_usd"] = None
+            result["eth_out_usd"] = None
+            result["total_tx_fees_eth"] = None
+            result["total_tx_fees_wei"] = None
+        if internal_unavailable:
+            result["internal_eth_in"] = None
+            result["internal_eth_out"] = None
+            result["internal_eth_in_wei"] = None
+            result["internal_eth_out_wei"] = None
 
         return result
 
@@ -2544,7 +3398,8 @@ class WalletInvestigator:
         """
         ETH reconciliation balance sheet.
 
-        Answers: of all ETH received, where did it go?
+        Reports bounded native-ETH movement and the residual against opening
+        and closing snapshots; the residual is diagnostic, not proof of a gap.
 
         Categories
         ----------
@@ -2555,92 +3410,407 @@ class WalletInvestigator:
         to_known_mixer      : ETH sent to labelled mixer addresses
         to_unknown          : ETH sent to addresses with no label
         fees_paid           : gas fees spent
+        opening_balance    : RPC snapshot at the requested history start block
         current_balance     : live on-chain balance
-        unaccounted         : total_received - all outflows - fees - balance
-                              (should be near zero; large value = data gap)
-        accounted_pct       : % of inflows traced to a known destination
+        reconciliation_residual: opening + inflows - outflows - fees - closing
+        known_destination_share_pct: recognized outflows divided by inflows
+        accounted_pct       : legacy alias for known_destination_share_pct
         """
         addr   = address.lower()
         normal = data["normal"]
-
-        normal_in = (
-            normal[normal["direction"] == "in"]["value_eth"].sum()
-            if not normal.empty else 0.0
+        internal = _deduplicated_internal_transfers(normal, data["internal"])
+        successful_normal = _non_self_transfer_rows(
+            _successful_transfer_rows(normal)
         )
-        internal_in = (
-            data["internal"][data["internal"]["direction"] == "in"]["value_eth"].sum()
-            if not data["internal"].empty else 0.0
+        successful_internal = _non_self_transfer_rows(
+            _successful_transfer_rows(internal)
         )
-        total_received = normal_in + internal_in
 
-        fees_paid       = normal[normal["from"] == addr]["txFee_eth"].sum() \
-                          if not normal.empty else 0.0
-        current_balance = identity.get("balance_eth", 0.0)
+        normal_in_wei = sum(_wei_series(
+            _direction_rows(successful_normal, "in"),
+            "value_wei",
+            "value_eth",
+        ))
+        internal_in_wei = sum(_wei_series(
+            _direction_rows(successful_internal, "in"),
+            "value_wei",
+            "value_eth",
+        ))
+        normal_out = _direction_rows(successful_normal, "out")
+        internal_out = _direction_rows(successful_internal, "out")
+        normal_out_wei = sum(_wei_series(
+            normal_out,
+            "value_wei",
+            "value_eth",
+        ))
+        internal_out_wei = sum(_wei_series(
+            internal_out,
+            "value_wei",
+            "value_eth",
+        ))
+        total_received_wei = normal_in_wei + internal_in_wei
+        total_outflows_wei = normal_out_wei + internal_out_wei
+        total_received = float(_wei_to_eth(total_received_wei))
+
+        fee_rows = (
+            normal[normal["from"] == addr]
+            if not normal.empty and "from" in normal.columns
+            else normal.iloc[0:0]
+        )
+        fees_paid_wei = sum(_wei_series(
+            fee_rows,
+            "txFee_wei",
+            "txFee_eth",
+        ))
+        fees_paid = float(_wei_to_eth(fees_paid_wei))
+
+        current_balance = identity.get("balance_eth")
+        current_balance_wei = identity.get("balance_wei")
+        if current_balance_wei is None:
+            current_balance_wei = _eth_to_wei(current_balance)
+        else:
+            current_balance_wei = int(current_balance_wei)
+        if identity.get("balance_status") == "unavailable":
+            current_balance = None
+            current_balance_wei = None
+
+        opening_balance = identity.get("opening_balance_eth")
+        opening_balance_wei = identity.get("opening_balance_wei")
+        if opening_balance_wei is None:
+            opening_balance_wei = _eth_to_wei(opening_balance)
+        else:
+            opening_balance_wei = int(opening_balance_wei)
+        opening_balance_status = identity.get(
+            "opening_balance_status",
+            "available" if opening_balance_wei is not None else "unavailable",
+        )
+        if opening_balance_status != "available":
+            opening_balance = None
+            opening_balance_wei = None
 
         # Categorise outflows using counterparty label data
-        to_cex    = 0.0
-        to_defi   = 0.0
-        to_bridge = 0.0
-        to_mixer  = 0.0
-        to_unknown = 0.0
+        cat_map = {}
+        if not counterparties.empty and "address_category" in counterparties.columns:
+            cat_map = dict(zip(
+                counterparties["address"].str.lower(),
+                counterparties["address_category"].fillna("unknown"),
+            ))
+        category_wei = {
+            "cex": 0,
+            "defi": 0,
+            "bridge": 0,
+            "mixer": 0,
+            "high_risk": 0,
+            "unknown": 0,
+        }
+        for outflows in (normal_out, internal_out):
+            for _, transfer in outflows.iterrows():
+                recipient = str(
+                    transfer.get("movement_to", transfer.get("to", ""))
+                ).lower()
+                category = cat_map.get(recipient, "unknown")
+                if category not in category_wei:
+                    category = "unknown"
+                category_wei[category] += _wei_from_row(
+                    transfer, "value_wei", "value_eth"
+                )
 
-        if not counterparties.empty and not normal.empty:
-            # Build address → category map from enriched counterparties
-            cat_map = {}
-            if "address_category" in counterparties.columns:
-                cat_map = dict(zip(
-                    counterparties["address"],
-                    counterparties["address_category"].fillna("unknown")
+        recipient_addresses = set()
+        for outflows in (normal_out, internal_out):
+            for _, transfer in outflows.iterrows():
+                if _wei_from_row(transfer, "value_wei", "value_eth") <= 0:
+                    continue
+                recipient = str(
+                    transfer.get("movement_to", transfer.get("to", ""))
+                ).lower()
+                if recipient and recipient != addr:
+                    recipient_addresses.add(recipient)
+        label_map = {}
+        if not counterparties.empty and "address" in counterparties.columns:
+            label_column = (
+                "address_label"
+                if "address_label" in counterparties.columns
+                else None
+            )
+            if label_column:
+                label_map = dict(zip(
+                    counterparties["address"].str.lower(),
+                    counterparties[label_column],
                 ))
+        labeled_recipient_addresses = {
+            recipient
+            for recipient in recipient_addresses
+            if label_map.get(recipient)
+            and str(label_map[recipient]).strip().lower() != recipient
+        }
+        recipient_label_coverage_pct = (
+            len(labeled_recipient_addresses) / len(recipient_addresses) * 100
+            if recipient_addresses else None
+        )
 
-            out_txs = normal[
-                (normal["direction"] == "out") & (normal["isError"] == 0)
-            ]
+        to_cex = float(_wei_to_eth(category_wei["cex"]))
+        to_defi = float(_wei_to_eth(category_wei["defi"]))
+        to_bridge = float(_wei_to_eth(category_wei["bridge"]))
+        to_mixer = float(_wei_to_eth(category_wei["mixer"]))
+        to_high_risk = float(_wei_to_eth(category_wei["high_risk"]))
+        to_unknown = float(_wei_to_eth(category_wei["unknown"]))
+        total_outflows = float(_wei_to_eth(total_outflows_wei))
 
-            for _, tx in out_txs.iterrows():
-                cat = cat_map.get(tx["to"], "unknown")
-                v   = tx["value_eth"]
-                if cat == "cex":
-                    to_cex    += v
-                elif cat == "defi":
-                    to_defi   += v
-                elif cat == "bridge":
-                    to_bridge += v
-                elif cat == "mixer":
-                    to_mixer  += v
-                else:
-                    to_unknown += v
-
-        total_outflows = to_cex + to_defi + to_bridge + to_mixer + to_unknown
-        unaccounted    = total_received - total_outflows - fees_paid - current_balance
-        accounted_pct  = (
-            ((to_cex + to_defi + to_bridge + to_mixer) / total_received * 100)
-            if total_received > 0 else 0.0
+        if (
+            opening_balance_wei is not None
+            and current_balance_wei is not None
+        ):
+            residual_wei = (
+                opening_balance_wei
+                + total_received_wei
+                - total_outflows_wei
+                - fees_paid_wei
+                - current_balance_wei
+            )
+            residual = float(_wei_to_eth(residual_wei))
+        else:
+            residual_wei = None
+            residual = None
+        known_destination_share_pct = (
+            float(
+                Decimal(
+                    category_wei["cex"]
+                    + category_wei["defi"]
+                    + category_wei["bridge"]
+                    + category_wei["mixer"]
+                )
+                / Decimal(total_received_wei)
+                * Decimal(100)
+            )
+            if total_received_wei > 0 else None
         )
 
         result = {
             "total_received":  total_received,
+            "total_received_wei": str(total_received_wei),
+            "normal_outflows": float(_wei_to_eth(normal_out_wei)),
+            "normal_outflows_wei": str(normal_out_wei),
+            "internal_outflows": float(_wei_to_eth(internal_out_wei)),
+            "internal_outflows_wei": str(internal_out_wei),
+            "total_outflows": total_outflows,
+            "total_outflows_wei": str(total_outflows_wei),
             "to_known_cex":    to_cex,
+            "to_known_cex_wei": str(category_wei["cex"]),
             "to_known_defi":   to_defi,
+            "to_known_defi_wei": str(category_wei["defi"]),
             "to_known_bridge": to_bridge,
+            "to_known_bridge_wei": str(category_wei["bridge"]),
             "to_known_mixer":  to_mixer,
+            "to_known_mixer_wei": str(category_wei["mixer"]),
+            "to_known_high_risk": to_high_risk,
+            "to_known_high_risk_wei": str(category_wei["high_risk"]),
             "to_unknown":      to_unknown,
+            "to_unknown_wei": str(category_wei["unknown"]),
+            "recipient_addresses_total": len(recipient_addresses),
+            "labeled_recipient_addresses": len(labeled_recipient_addresses),
+            "recipient_label_coverage_pct": recipient_label_coverage_pct,
+            "recipient_label_coverage_basis": (
+                "Unique nonzero successful native-ETH destinations in fetched "
+                "normal and internal history."
+            ),
             "fees_paid":       fees_paid,
+            "fees_paid_wei": str(fees_paid_wei),
+            "opening_balance_eth": opening_balance,
+            "opening_balance_wei": (
+                str(opening_balance_wei)
+                if opening_balance_wei is not None else None
+            ),
+            "opening_balance_status": opening_balance_status,
             "current_balance": current_balance,
-            "unaccounted":     unaccounted,
-            "accounted_pct":   accounted_pct,
+            "current_balance_wei": (
+                str(current_balance_wei)
+                if current_balance_wei is not None else None
+            ),
+            "reconciliation_residual": residual,
+            "reconciliation_residual_wei": (
+                str(residual_wei) if residual_wei is not None else None
+            ),
+            "unaccounted":     residual,
+            "known_destination_share_pct": known_destination_share_pct,
+            "accounted_pct":   known_destination_share_pct,
+            "usd_valuation_basis": (
+                "Balance-sheet ETH amounts converted at the ETH spot price "
+                "for the latest successful native-ETH movement timestamp; "
+                "an estimate, not a transaction-time valuation."
+            ),
+            "usd_valuation_timestamp": None,
+            "usd_valuation_source": "DefiLlama" if oracle is not None else None,
+            "usd_valuation_status": (
+                "not_requested" if oracle is None else "unavailable"
+            ),
         }
 
+        # NEW: BalanceSheetFetchCompleteness
+        provider_states = data.get("provider_states", {})
+        provider_state_dicts = {
+            name: state.to_dict() if hasattr(state, "to_dict") else dict(state)
+            for name, state in provider_states.items()
+        }
+        history_start = data.get("history_start_block")
+        history_end = data.get("history_end_block")
+        history_retrieved_at = data.get("history_retrieved_at")
+        expected_sources = ("normal_transactions", "internal_transactions")
+        source_states = [provider_state_dicts.get(name) for name in expected_sources]
+        unavailable_source = any(
+            state is None
+            or state.get("status") not in {"available", "empty"}
+            for state in source_states
+        )
+        incomplete_source = unavailable_source or any(
+            state.get("completeness") != "complete"
+            for state in source_states if state is not None
+        )
+        balance_unavailable = (
+            identity.get("balance_status") == "unavailable"
+            or current_balance_wei is None
+        )
+        opening_balance_unavailable = (
+            opening_balance_status != "available"
+            or opening_balance_wei is None
+        )
+        end_balance_pinned = (
+            history_end is not None
+            and identity.get("balance_snapshot_block") == history_end
+        )
+        opening_balance_pinned = (
+            history_start is not None
+            and identity.get("opening_balance_snapshot_block") == history_start
+        )
+        if unavailable_source or balance_unavailable:
+            reconciliation_status = "unavailable"
+        elif (
+            incomplete_source
+            or opening_balance_unavailable
+            or not end_balance_pinned
+            or not opening_balance_pinned
+            or residual_wei is None
+        ):
+            reconciliation_status = "partial"
+        elif residual_wei == 0:
+            reconciliation_status = "reconciled"
+        else:
+            reconciliation_status = "partial"
+        metadata = BalanceSheetMetadata(
+            status=reconciliation_status,
+            reconciliation_status=reconciliation_status,
+            coverage={
+                "start_block": history_start,
+                "end_block": history_end,
+                "opening_balance_block": identity.get(
+                    "opening_balance_snapshot_block"
+                ),
+                "balance_snapshot_block": identity.get("balance_snapshot_block"),
+                "opening_balance_status": opening_balance_status,
+            },
+            completeness={
+                "normal_transactions": provider_state_dicts.get(
+                    "normal_transactions"
+                ),
+                "internal_transactions": provider_state_dicts.get(
+                    "internal_transactions"
+                ),
+                "history_status": "partial" if incomplete_source else "complete",
+            },
+            provenance={
+                "source": (
+                    "Etherscan account/txlist + account/txlistinternal; "
+                    "RPC eth_getBalance"
+                ),
+                "retrieved_at": (
+                    history_retrieved_at.isoformat()
+                    if hasattr(history_retrieved_at, "isoformat")
+                    else history_retrieved_at
+                ),
+                "balance_source": identity.get("balance_source"),
+                "balance_retrieved_at": identity.get("balance_retrieved_at"),
+                "opening_balance_source": identity.get(
+                    "opening_balance_source"
+                ),
+                "opening_balance_retrieved_at": identity.get(
+                    "opening_balance_retrieved_at"
+                ),
+            },
+            residual_scope_note=(
+                "Residual may include ETH absent from txlist and txlistinternal, "
+                "including validator withdrawals, block rewards, and "
+                "self-destruct payouts; those endpoints are not queried here."
+            ),
+            asset_scope_note=(
+                "WETH wrap/unwrap is shown only as native ETH sent to or received "
+                "from the WETH contract; no token ledger is included."
+            ),
+        ).to_dict()
+        result.update(metadata)
+
+        # Missing sources and balances must not become success-shaped zeroes.
+        if unavailable_source:
+            for key in (
+                "total_received", "to_known_cex", "to_known_defi",
+                "to_known_bridge", "to_known_mixer", "to_known_high_risk",
+                "to_unknown",
+                "accounted_pct", "known_destination_share_pct",
+                "recipient_addresses_total", "labeled_recipient_addresses",
+                "recipient_label_coverage_pct",
+                "normal_outflows", "normal_outflows_wei",
+                "internal_outflows", "internal_outflows_wei",
+                "total_outflows", "total_outflows_wei",
+                "total_received_wei", "to_known_cex_wei",
+                "to_known_defi_wei", "to_known_bridge_wei",
+                "to_known_mixer_wei", "to_known_high_risk_wei",
+                "to_unknown_wei",
+            ):
+                result[key] = None
+            if any(
+                state is None
+                or state.get("status") not in {"available", "empty"}
+                for state in source_states[:1]
+            ):
+                result["fees_paid"] = None
+            result["unaccounted"] = None
+            result["reconciliation_residual"] = None
+            result["reconciliation_residual_wei"] = None
+            result["fees_paid_wei"] = (
+                None if result["fees_paid"] is None else result["fees_paid_wei"]
+            )
+        elif current_balance_wei is None or opening_balance_unavailable:
+            result["unaccounted"] = None
+            result["reconciliation_residual"] = None
+            result["reconciliation_residual_wei"] = None
+        elif incomplete_source or not end_balance_pinned or not opening_balance_pinned:
+            result["unaccounted"] = None
+            result["reconciliation_residual"] = None
+            result["reconciliation_residual_wei"] = None
+
         # NEW: Feature3 — compute USD equivalents using spot price at last tx
-        if oracle is not None and not data["normal"].empty:  # NEW: Feature3
+        successful_times = [
+            frame["timeStamp"].max()
+            for frame in (successful_normal, successful_internal)
+            if not frame.empty and "timeStamp" in frame.columns
+        ]
+        price_timestamp = max(successful_times) if successful_times else None
+        if price_timestamp is not None:
+            result["usd_valuation_timestamp"] = price_timestamp.isoformat()
+        if oracle is not None and price_timestamp is not None:
             try:  # NEW: Feature3
-                last_ts  = data["normal"]["timeStamp"].max()  # NEW: Feature3
-                eth_price = oracle.get_eth_price(last_ts)  # NEW: Feature3
+                eth_price = oracle.get_eth_price(price_timestamp)
                 if eth_price:  # NEW: Feature3
                     for key in ("total_received", "to_known_cex", "to_known_defi",  # NEW: Feature3
-                                "to_known_bridge", "to_known_mixer", "to_unknown",  # NEW: Feature3
-                                "fees_paid", "current_balance", "unaccounted"):  # NEW: Feature3
-                        result[f"{key}_usd"] = result[key] * eth_price  # NEW: Feature3
+                                "to_known_bridge", "to_known_mixer",
+                                "to_known_high_risk", "to_unknown",  # NEW: Feature3
+                                "normal_outflows", "internal_outflows",
+                                "total_outflows", "fees_paid",
+                                "opening_balance_eth", "current_balance",
+                                "reconciliation_residual", "unaccounted"):
+                        result[f"{key}_usd"] = (  # NEW: Feature3
+                            result[key] * eth_price  # NEW: Feature3
+                            if result[key] is not None else None  # NEW: Feature3
+                        )  # NEW: Feature3
+                    result["usd_valuation_status"] = "available"
             except Exception:  # NEW: Feature3
                 pass  # NEW: Feature3
 
@@ -2650,61 +3820,143 @@ class WalletInvestigator:
 
     def get_counterparties(self, address: str, data: dict) -> pd.DataFrame:
         """
-        Build a counterparty table from normal and ERC-20 transactions.
-        Fully vectorised — no iterrows, safe on large wallets.
+        Build native-ETH counterparties from successful normal and internal
+        movements, retaining call-target and ERC-20 interaction counts.
         """
-        addr   = address.lower()
+        addr = address.lower()
         normal = data["normal"]
+        internal = _deduplicated_internal_transfers(
+            normal, data.get("internal", pd.DataFrame())
+        )
+        movement_frames = []
 
-        if normal.empty:
-            return pd.DataFrame()
+        for frame in (normal, internal):
+            if frame.empty:
+                continue
+            transfers = _non_self_transfer_rows(
+                _successful_transfer_rows(frame)
+            )
+            if transfers.empty:
+                continue
+            recipient_col = (
+                "movement_to" if "movement_to" in transfers.columns else "to"
+            )
+            values_wei = _wei_series(transfers, "value_wei", "value_eth")
+            outgoing = transfers[
+                (transfers["from"] == addr)
+                & (transfers[recipient_col] != "")
+            ].copy()
+            if not outgoing.empty:
+                outgoing["address"] = outgoing[recipient_col].str.lower()
+                outgoing["eth_sent_wei"] = values_wei.loc[outgoing.index]
+                outgoing["eth_received_wei"] = 0
+                outgoing["sent_count"] = (
+                    outgoing["eth_sent_wei"].map(int) > 0
+                ).astype(int)
+                outgoing["recv_count"] = 0
+                outgoing["ts"] = outgoing["timeStamp"]
+                movement_frames.append(outgoing[[
+                    "address", "eth_sent_wei", "eth_received_wei",
+                    "sent_count", "recv_count", "ts",
+                ]])
 
-        # ── Outgoing txs ─────────────────────────────────────────
-        out_df = normal[
-            (normal["from"] == addr) & (normal["to"] != addr) & (normal["to"] != "")
-        ][["to", "value_eth", "timeStamp"]].copy()
-        out_df.columns = ["address", "eth_sent", "ts"]
-        out_df["eth_received"] = 0.0
+            incoming = transfers[
+                (transfers["to"] == addr) & (transfers["from"] != "")
+            ].copy()
+            if not incoming.empty:
+                incoming["address"] = incoming["from"].str.lower()
+                incoming["eth_received_wei"] = values_wei.loc[incoming.index]
+                incoming["eth_sent_wei"] = 0
+                incoming["recv_count"] = (
+                    incoming["eth_received_wei"].map(int) > 0
+                ).astype(int)
+                incoming["sent_count"] = 0
+                incoming["ts"] = incoming["timeStamp"]
+                movement_frames.append(incoming[[
+                    "address", "eth_sent_wei", "eth_received_wei",
+                    "sent_count", "recv_count", "ts",
+                ]])
 
-        # ── Incoming txs ─────────────────────────────────────────
-        in_df = normal[
-            (normal["to"] == addr) & (normal["from"] != addr) & (normal["from"] != "")
-        ][["from", "value_eth", "timeStamp"]].copy()
-        in_df.columns = ["address", "eth_received", "ts"]
-        in_df["eth_sent"] = 0.0
+        if movement_frames:
+            combined = pd.concat(movement_frames, ignore_index=True)
+            agg = combined.groupby("address").agg(
+                eth_sent_wei=("eth_sent_wei", "sum"),
+                eth_received_wei=("eth_received_wei", "sum"),
+                sent_count=("sent_count", "sum"),
+                recv_count=("recv_count", "sum"),
+                first_seen=("ts", "min"),
+                last_seen=("ts", "max"),
+            ).reset_index()
+        else:
+            agg = pd.DataFrame(columns=[
+                "address", "eth_sent_wei", "eth_received_wei",
+                "sent_count", "recv_count", "first_seen", "last_seen",
+            ])
 
-        combined = pd.concat([out_df, in_df], ignore_index=True)
+        if (
+            not normal.empty
+            and "is_contract_call" in normal.columns
+            and {"from", "to"}.issubset(normal.columns)
+        ):
+            calls = _successful_transfer_rows(normal)
+            calls = calls[
+                (calls["from"] == addr)
+                & (calls["to"] != "")
+                & (calls["is_contract_call"] == 1)
+            ]
+            call_targets = (
+                calls.groupby("to").size().rename("call_target_count")
+                .rename_axis("address").reset_index()
+            )
+            call_targets["address"] = call_targets["address"].str.lower()
+            agg = agg.merge(call_targets, on="address", how="outer")
+        else:
+            agg["call_target_count"] = 0
 
-        agg = combined.groupby("address").agg(
-            eth_sent     = ("eth_sent",     "sum"),
-            eth_received = ("eth_received", "sum"),
-            sent_count   = ("eth_sent",     lambda x: (x > 0).sum()),
-            recv_count   = ("eth_received", lambda x: (x > 0).sum()),
-            first_seen   = ("ts",           "min"),
-            last_seen    = ("ts",           "max"),
-        ).reset_index()
-
-        # ── ERC-20 token interaction counts ───────────────────────
-        if not data["erc20"].empty:
-            erc20 = data["erc20"]
+        erc20 = data.get("erc20", pd.DataFrame())
+        if not erc20.empty:
             token_peers = pd.concat([
                 erc20[erc20["from"] == addr]["to"],
-                erc20[erc20["to"]   == addr]["from"],
+                erc20[erc20["to"] == addr]["from"],
             ]).value_counts().rename("token_interactions").reset_index()
             token_peers.columns = ["address", "token_interactions"]
-            agg = agg.merge(token_peers, on="address", how="left")
-            agg["token_interactions"] = agg["token_interactions"].fillna(0).astype(int)
+            token_peers["address"] = token_peers["address"].str.lower()
+            agg = agg.merge(token_peers, on="address", how="outer")
         else:
             agg["token_interactions"] = 0
 
-        agg["total_interactions"] = (
-            agg["sent_count"] + agg["recv_count"] + agg["token_interactions"]
+        if agg.empty:
+            return agg
+        for column in (
+            "eth_sent_wei", "eth_received_wei", "sent_count",
+            "recv_count", "call_target_count", "token_interactions",
+        ):
+            if column not in agg.columns:
+                agg[column] = 0
+            agg[column] = agg[column].map(
+                lambda value: 0 if pd.isna(value) else int(value)
+            )
+        agg["eth_sent"] = agg["eth_sent_wei"].map(
+            lambda value: float(_wei_to_eth(value))
         )
-        agg["net_flow_eth"]     = agg["eth_received"] - agg["eth_sent"]
-        agg["is_bidirectional"] = (agg["sent_count"] > 0) & (agg["recv_count"] > 0)
+        agg["eth_received"] = agg["eth_received_wei"].map(
+            lambda value: float(_wei_to_eth(value))
+        )
+        agg["total_interactions"] = (
+            np.maximum(agg["sent_count"], agg["call_target_count"])
+            + agg["recv_count"]
+            + agg["token_interactions"]
+        )
+        agg["net_flow_wei"] = agg["eth_received_wei"] - agg["eth_sent_wei"]
+        agg["net_flow_eth"] = agg["eth_received"] - agg["eth_sent"]
+        agg["is_bidirectional"] = (
+            (agg["sent_count"] > 0) & (agg["recv_count"] > 0)
+        )
 
         agg = self.enricher.enrich_df(agg, "address")
-        return agg.sort_values("total_interactions", ascending=False).reset_index(drop=True)
+        return agg.sort_values(
+            "total_interactions", ascending=False
+        ).reset_index(drop=True)
 
     # ── RISK FLAGS ───────────────────────────────────────────────
 
@@ -2772,8 +4024,19 @@ class WalletInvestigator:
                      f"All ETH received from one address: {funders.iloc[0]['address']}")
 
         if not normal.empty:
-            eth_in  = normal[normal["direction"] == "in"]["value_eth"].sum()
-            eth_out = normal[normal["direction"] == "out"]["value_eth"].sum()
+            valid_transfers = _non_self_transfer_rows(
+                _successful_transfer_rows(normal)
+            )
+            eth_in = _sum_wei_as_eth(
+                _direction_rows(valid_transfers, "in"),
+                "value_wei",
+                "value_eth",
+            )
+            eth_out = _sum_wei_as_eth(
+                _direction_rows(valid_transfers, "out"),
+                "value_wei",
+                "value_eth",
+            )
             if eth_in > 0 and eth_out > 0:
                 passthrough_ratio = min(eth_in, eth_out) / max(eth_in, eth_out)
                 if passthrough_ratio > 0.85 and identity["nonce"] < 20:
@@ -2867,12 +4130,30 @@ class WalletInvestigator:
 
         print("\n[+] Building identity profile...")
         try:
-            identity = self.get_identity(address)
+            identity = self.get_identity(
+                address,
+                block_identifier=data.get("history_end_block"),
+                opening_block_identifier=data.get("opening_balance_block"),
+            )
         except Exception as e:
             print(f"  [!!] Identity profile build failed: {e} — using defaults")
             identity = {
                 "address":     address.lower(),
-                "balance_eth": 0.0,
+                "balance_eth": None,
+                "balance_wei": None,
+                "balance_status": "unavailable",
+                "balance_snapshot_block": None,
+                "balance_source": "rpc:eth_getBalance",
+                "balance_retrieved_at": datetime.now(timezone.utc).isoformat(),
+                "balance_warning": None,
+                "balance_error": f"RPC identity read failed: {e}",
+                "opening_balance_eth": None,
+                "opening_balance_wei": None,
+                "opening_balance_status": "unavailable",
+                "opening_balance_snapshot_block": None,
+                "opening_balance_source": "rpc:eth_getBalance",
+                "opening_balance_retrieved_at": None,
+                "opening_balance_error": f"RPC identity read failed: {e}",
                 "nonce":       0,
                 "is_contract": False,
                 "label":       None,
@@ -2915,6 +4196,64 @@ class WalletInvestigator:
             G, out_dir, f"graph_{short}", formats=["gexf", "graphml"]  # NEW: Feature6
         )  # NEW: Feature6
 
+        # NEW: BalanceSheetFetchCompleteness
+        provider_states = {
+            name: state.to_dict()
+            for name, state in data["provider_states"].items()
+        }
+        result_warnings = []
+        result_errors = []
+        for name, state in provider_states.items():
+            if state["status"] not in {"available", "empty"}:
+                result_errors.append({
+                    "code": "TRANSACTION_HISTORY_UNAVAILABLE",
+                    "component": name,
+                    "message": (
+                        state.get("error", {}).get("message")
+                        or f"{name} could not be retrieved."
+                    ),
+                    "severity": "error",
+                    "provider": state.get("provider"),
+                    "retryable": state["status"] in {"rate_limited", "failed"},
+                })
+            elif state.get("completeness") != "complete":
+                result_warnings.append({
+                    "code": "TRANSACTION_HISTORY_PARTIAL",
+                    "component": name,
+                    "message": "; ".join(state.get("warnings", []))
+                    or f"{name} history is partial.",
+                    "severity": "warning",
+                    "provider": state.get("provider"),
+                })
+        if identity.get("balance_status") == "unavailable":
+            result_errors.append({
+                "code": "RPC_BALANCE_UNAVAILABLE",
+                "component": "native_balance",
+                "message": identity.get("balance_error")
+                or "RPC balance read failed; balance is unavailable.",
+                "severity": "error",
+                "provider": "rpc",
+                "retryable": True,
+            })
+        elif identity.get("balance_warning"):
+            result_warnings.append({
+                "code": "RPC_BALANCE_SNAPSHOT_UNPINNED",
+                "component": "native_balance",
+                "message": identity["balance_warning"],
+                "severity": "warning",
+                "provider": "rpc",
+            })
+        if identity.get("opening_balance_status") == "unavailable":
+            result_warnings.append({
+                "code": "RPC_OPENING_BALANCE_UNAVAILABLE",
+                "component": "opening_balance",
+                "message": identity.get("opening_balance_error")
+                or "Historical opening balance is unavailable; reconciliation "
+                "remains partial.",
+                "severity": "warning",
+                "provider": "rpc",
+            })
+
         report = {
             "address":        address.lower(),
             "chain":          self.chain,
@@ -2929,6 +4268,21 @@ class WalletInvestigator:
             "time_of_day":    time_of_day,
             "bridge_events":  bridge_events,
             "raw_data":       data,
+            "provider_states": provider_states,
+            "result_status": "partial",
+            "warnings": result_warnings,
+            "errors": result_errors,
+            "history_scope": {
+                "start_block": data.get("history_start_block"),
+                "end_block": data.get("history_end_block"),
+                "opening_balance_block": identity.get(
+                    "opening_balance_snapshot_block"
+                ),
+                "source": (
+                    "Etherscan account/txlist + account/txlistinternal"
+                ),
+                "retrieved_at": data.get("history_retrieved_at"),
+            },
             "graph_exports":  graph_exports,  # NEW: Feature6
         }
 
@@ -2989,7 +4343,13 @@ class WalletInvestigator:
         print(f"{'═'*60}")
 
         sep("IDENTITY")
-        print(f"  Balance      : {ident['balance_eth']:.8f} {token}")
+        # NEW: BalanceSheetFetchCompleteness
+        balance_eth = ident.get("balance_eth")
+        balance_display = (
+            f"{_format_eth_amount(balance_eth, ident.get('balance_wei'))} {token}"
+            if balance_eth is not None else "Unavailable (RPC)"
+        )
+        print(f"  Balance      : {balance_display}")
         print(f"  Nonce        : {ident['nonce']:,}")
         print(f"  Is Contract  : {ident['is_contract']}")
         print(f"  Known Label  : {ident['label'] or 'Unknown'}")
@@ -3005,12 +4365,33 @@ class WalletInvestigator:
         # NEW: Feature3 — display USD in parentheses if available
         _usd_in  = f"  (~${vol['eth_in_usd']:,.0f} USD)"  if vol.get("eth_in_usd")  is not None else ""  # NEW: Feature3
         _usd_out = f"  (~${vol['eth_out_usd']:,.0f} USD)" if vol.get("eth_out_usd") is not None else ""  # NEW: Feature3
-        print(f"  {token} In           : {vol['eth_in']:.5f}{_usd_in}")
-        print(f"  {token} Out          : {vol['eth_out']:.5f}{_usd_out}")
-        print(f"  Internal {token} In  : {vol['internal_eth_in']:.5f}")
-        print(f"  Internal {token} Out : {vol['internal_eth_out']:.5f}")
-        print(f"  Total Fees Paid  : {vol['total_tx_fees_eth']:.6f} {token}")
+        def _volume_eth(key):
+            amount = vol.get(key)
+            if amount is None:
+                return "Unavailable"
+            wei_key = (
+                "total_tx_fees_wei"
+                if key == "total_tx_fees_eth"
+                else f"{key}_wei"
+            )
+            return _format_eth_amount(amount, vol.get(wei_key))
+
+        print(f"  {token} In           : {_volume_eth('eth_in')}{_usd_in}")
+        print(f"  {token} Out          : {_volume_eth('eth_out')}{_usd_out}")
+        print(f"  Internal {token} In  : {_volume_eth('internal_eth_in')}")
+        print(f"  Internal {token} Out : {_volume_eth('internal_eth_out')}")
+        print(f"  Total Fees Paid  : {_volume_eth('total_tx_fees_eth')} {token}")
         print(f"  Unique Tokens    : {vol['unique_tokens']}")
+        print(f"  USD valuation status: {vol.get('usd_valuation_status', 'not_requested')}")
+        if vol.get("usd_valuation_basis"):
+            print(f"  USD valuation basis: {vol['usd_valuation_basis']}")
+        if vol.get("usd_valuation_time_range"):
+            time_range = vol["usd_valuation_time_range"]
+            print(
+                "  USD valuation times: "
+                f"{time_range['first_transaction']}–"
+                f"{time_range['last_transaction']}"
+            )
 
         sep("BALANCE SHEET")
         bs = report.get("balance_sheet", {})
@@ -3019,18 +4400,106 @@ class WalletInvestigator:
             def _usd(key):  # NEW: Feature3
                 v = bs.get(f"{key}_usd")  # NEW: Feature3
                 return f"  (~${v:,.0f} USD)" if v is not None else ""  # NEW: Feature3
-            print(f"  Total Received       : {bs['total_received']:.5f} {token_str}{_usd('total_received')}")
-            print(f"  ── To Known CEX      : {bs['to_known_cex']:.5f} {token_str}{_usd('to_known_cex')}")
-            print(f"  ── To Known DeFi     : {bs['to_known_defi']:.5f} {token_str}{_usd('to_known_defi')}")
-            print(f"  ── To Known Bridge   : {bs['to_known_bridge']:.5f} {token_str}{_usd('to_known_bridge')}")
-            print(f"  ── To Known Mixer    : {bs['to_known_mixer']:.5f} {token_str}{_usd('to_known_mixer')}",
-                  "  ⚠️" if bs['to_known_mixer'] > 0 else "")
-            print(f"  ── To Unknown Addrs  : {bs['to_unknown']:.5f} {token_str}{_usd('to_unknown')}")
-            print(f"  ── Fees Paid         : {bs['fees_paid']:.6f} {token_str}{_usd('fees_paid')}")
-            print(f"  ── Current Balance   : {bs['current_balance']:.5f} {token_str}{_usd('current_balance')}")
-            print(f"  Unaccounted          : {bs['unaccounted']:.5f} {token_str}{_usd('unaccounted')}",
-                  "  ← data gap" if abs(bs['unaccounted']) > 0.01 else "")
-            print(f"  Accounted For        : {bs['accounted_pct']:.1f}%")
+            def _display_eth(key, precision=5):
+                value = bs.get(key)
+                if value is None or pd.isna(value):
+                    return "Unavailable"
+                wei_key = f"{key}_wei"
+                if key == "unaccounted":
+                    wei_key = "reconciliation_residual_wei"
+                return (
+                    f"{_format_eth_amount(value, bs.get(wei_key))} "
+                    f"{token_str}{_usd(key)}"
+                )
+
+            # NEW: BalanceSheetFetchCompleteness
+            coverage = bs.get("coverage", {})
+            history_start = coverage.get("start_block")
+            history_end = coverage.get("end_block")
+            history_range = (
+                f"{history_start if history_start is not None else 'unknown'}"
+                f"–{history_end if history_end is not None else 'unknown'}"
+            )
+            print(f"  Status                : {bs.get('status', 'partial')}")
+            print(
+                "  Reconciliation Status: "
+                f"{bs.get('reconciliation_status', 'partial')}"
+            )
+            print(
+                "  Opening Balance Status: "
+                f"{bs.get('opening_balance_status', 'unavailable')}"
+            )
+            print(f"  History Range         : {history_range}")
+            provenance = bs.get("provenance", {})
+            print(f"  Source                : {provenance.get('source', 'unknown')}")
+            print(f"  Total Received       : {_display_eth('total_received')}")
+            print(f"  Opening Balance      : {_display_eth('opening_balance_eth')}")
+            print(f"  ── To Known CEX      : {_display_eth('to_known_cex')}")
+            print(f"  ── To Known DeFi     : {_display_eth('to_known_defi')}")
+            print(f"  ── To Known Bridge   : {_display_eth('to_known_bridge')}")
+            mixer_value = bs.get("to_known_mixer")
+            mixer_marker = (
+                "  ⚠️" if mixer_value is not None and mixer_value > 0 else ""
+            )
+            print(
+                f"  ── To Known Mixer    : "
+                f"{_display_eth('to_known_mixer')}{mixer_marker}"
+            )
+            print(
+                f"  ── To Known High-Risk: "
+                f"{_display_eth('to_known_high_risk')}"
+            )
+            print(f"  ── To Unknown Addrs  : {_display_eth('to_unknown')}")
+            print(f"  Total Outflows       : {_display_eth('total_outflows')}")
+            print(f"  ── Fees Paid         : {_display_eth('fees_paid', 6)}")
+            print(f"  ── Current Balance   : {_display_eth('current_balance')}")
+            print(
+                "  Reconciliation Residual: "
+                f"{_display_eth('unaccounted')}"
+            )
+            known_share = bs.get(
+                "known_destination_share_pct", bs.get("accounted_pct")
+            )
+            print(
+                "  Known Destination Share: "
+                f"{known_share:.1f}%"
+                if known_share is not None and not pd.isna(known_share)
+                else "  Known Destination Share: Unavailable"
+            )
+            labeled_recipients = bs.get("labeled_recipient_addresses")
+            total_recipients = bs.get("recipient_addresses_total")
+            print(
+                "  Labeled Recipient Addresses: "
+                f"{labeled_recipients} / {total_recipients} "
+                f"({bs.get('recipient_label_coverage_pct'):.1f}%)"
+                if labeled_recipients is not None
+                and total_recipients is not None
+                and bs.get("recipient_label_coverage_pct") is not None
+                else (
+                    "  Labeled Recipient Addresses: "
+                    f"{labeled_recipients} / {total_recipients}"
+                    if labeled_recipients is not None
+                    and total_recipients is not None
+                    else "  Labeled Recipient Addresses: Unavailable"
+                )
+            )
+            if bs.get("recipient_label_coverage_basis"):
+                print(
+                    f"  Recipient label coverage basis: "
+                    f"{bs['recipient_label_coverage_basis']}"
+                )
+            if bs.get("usd_valuation_basis"):
+                print(
+                    f"  USD valuation status: "
+                    f"{bs.get('usd_valuation_status', 'unavailable')}"
+                )
+                print(f"  USD valuation basis: {bs['usd_valuation_basis']}")
+            if bs.get("usd_valuation_timestamp"):
+                print(f"  USD valuation time : {bs['usd_valuation_timestamp']}")
+            if bs.get("residual_scope_note"):
+                print(f"  Residual scope       : {bs['residual_scope_note']}")
+            if bs.get("asset_scope_note"):
+                print(f"  Asset scope          : {bs['asset_scope_note']}")
 
         sep("COUNTERPARTIES")
         if not cps.empty:
@@ -3038,16 +4507,24 @@ class WalletInvestigator:
             print(f"  Bidirectional relationships: {cps['is_bidirectional'].sum()}")
 
             print(f"\n  Top 5 Funders ({token} received from):")
-            funders = cps[cps["eth_received"] > 0].head(5)
+            funders = _rank_counterparties(cps, "eth_received")
             for _, r in funders.iterrows():
                 label = r.get("address_label") or r["address"]
-                print(f"    {label[:42]:42s}  {r['eth_received']:.5f} {token}  ({r['recv_count']} txs)")
+                print(
+                    f"    {label[:42]:42s}  "
+                    f"{_format_eth_amount(r['eth_received'], r['eth_received_wei'])} "
+                    f"{token}  ({r['recv_count']} txs)"
+                )
 
             print(f"\n  Top 5 Recipients ({token} sent to):")
-            recipients = cps[cps["eth_sent"] > 0].head(5)
+            recipients = _rank_counterparties(cps, "eth_sent")
             for _, r in recipients.iterrows():
                 label = r.get("address_label") or r["address"]
-                print(f"    {label[:42]:42s}  {r['eth_sent']:.5f} {token}  ({r['sent_count']} txs)")
+                print(
+                    f"    {label[:42]:42s}  "
+                    f"{_format_eth_amount(r['eth_sent'], r['eth_sent_wei'])} "
+                    f"{token}  ({r['sent_count']} txs)"
+                )
 
         sep("CROSS-CHAIN BRIDGE ACTIVITY")
         self.bridge_detector.print_report(
@@ -3200,18 +4677,46 @@ def _json_safe(value):  # NEW: StructuredReport
     return value
 
 
+def _rank_counterparties(
+    cps: pd.DataFrame,
+    amount_col: str,
+    n: int = 5,
+) -> pd.DataFrame:
+    if (
+        not isinstance(cps, pd.DataFrame)
+        or cps.empty
+        or amount_col not in cps.columns
+    ):
+        return pd.DataFrame()
+    rows = cps[cps[amount_col].notna() & (cps[amount_col] > 0)]
+    sort_columns = [amount_col]
+    ascending = [False]
+    if "address" in rows.columns:
+        sort_columns.append("address")
+        ascending.append(True)
+    return rows.sort_values(
+        sort_columns,
+        ascending=ascending,
+        kind="mergesort",
+    ).head(n)
+
+
 def _top_counterparties(cps, amount_col: str, count_col: str, n: int = 5) -> list[dict]:  # NEW: StructuredReport
     """Top-N counterparties by `amount_col`, mirroring print_report()'s
     'Top 5 Funders/Recipients' tables."""
-    if not isinstance(cps, pd.DataFrame) or cps.empty or amount_col not in cps.columns:
+    rows = _rank_counterparties(cps, amount_col, n)
+    if rows.empty:
         return []
-    rows = cps[cps[amount_col] > 0].sort_values(amount_col, ascending=False).head(n)
     out = []
     for _, r in rows.iterrows():
+        wei_value = r.get(f"{amount_col}_wei")
+        if wei_value is None or pd.isna(wei_value):
+            wei_value = _eth_to_wei(r.get(amount_col))
         out.append({
             "address": r.get("address"),
             "label":   r.get("address_label") or r.get("address"),
             "eth":     float(r.get(amount_col, 0.0)),
+            "wei":     str(wei_value) if wei_value is not None else None,
             "txs":     int(r.get(count_col, 0)) if pd.notna(r.get(count_col)) else 0,
         })
     return out
@@ -3230,12 +4735,43 @@ def build_investigation_summary(report: dict, chain_cfg: dict,  # NEW: Structure
     flags = report.get("risk_flags", []) or []
     cps   = report.get("counterparties", pd.DataFrame())
     G     = report.get("graph")
+    balance_sheet = dict(bs)
+    if "status" not in balance_sheet:
+        balance_sheet.update(BalanceSheetMetadata(
+            status="partial",
+            reconciliation_status="partial",
+            coverage=report.get("history_scope", {}),
+            completeness=report.get("provider_states", {}),
+            provenance={
+                "source": "legacy result; provider provenance unavailable",
+                "retrieved_at": None,
+            },
+            residual_scope_note=(
+                "Residual may include ETH absent from txlist and txlistinternal, "
+                "including validator withdrawals, block rewards, and "
+                "self-destruct payouts; those endpoints are not queried here."
+            ),
+            asset_scope_note=(
+                "WETH wrap/unwrap is shown only as native ETH sent to or received "
+                "from the WETH contract; no token ledger is included."
+            ),
+        ).to_dict())
+    provider_states = {
+        name: state.to_dict() if hasattr(state, "to_dict") else state
+        for name, state in report.get("provider_states", {}).items()
+    }
+    identity_balance = ident.get("balance_eth")
 
     summary = {
         "schema_version": 1,
         "result_type": "wallet_investigation",
         "result_id": f"investigation:{report.get('chain', 'ethereum')}:{str(report.get('address', '')).lower()}",
-        "status": "completed",
+        "status": report.get(
+            "result_status",
+            "completed"
+            if balance_sheet.get("reconciliation_status") == "reconciled"
+            else "partial",
+        ),
         "request": {
             "chain": report.get("chain"),
             "address": report.get("address"),
@@ -3247,7 +4783,30 @@ def build_investigation_summary(report: dict, chain_cfg: dict,  # NEW: Structure
         "native_token":   chain_cfg.get("native_token", "ETH"),
         "generated_at":   datetime.now(timezone.utc).isoformat(),
         "identity": {
-            "balance_eth": ident.get("balance_eth"),
+            "balance_eth": identity_balance,
+            "balance_wei": ident.get("balance_wei"),
+            "balance_status": ident.get(
+                "balance_status",
+                "available" if identity_balance is not None else "unavailable",
+            ),
+            "balance_snapshot_block": ident.get("balance_snapshot_block"),
+            "balance_source": ident.get("balance_source"),
+            "balance_retrieved_at": ident.get("balance_retrieved_at"),
+            "balance_warning": ident.get("balance_warning"),
+            "balance_error": ident.get("balance_error"),
+            "opening_balance_eth": ident.get("opening_balance_eth"),
+            "opening_balance_wei": ident.get("opening_balance_wei"),
+            "opening_balance_status": ident.get(
+                "opening_balance_status", "unavailable"
+            ),
+            "opening_balance_snapshot_block": ident.get(
+                "opening_balance_snapshot_block"
+            ),
+            "opening_balance_source": ident.get("opening_balance_source"),
+            "opening_balance_retrieved_at": ident.get(
+                "opening_balance_retrieved_at"
+            ),
+            "opening_balance_error": ident.get("opening_balance_error"),
             "nonce":       ident.get("nonce"),
             "is_contract": ident.get("is_contract"),
             "label":       ident.get("label"),
@@ -3263,15 +4822,26 @@ def build_investigation_summary(report: dict, chain_cfg: dict,  # NEW: Structure
         },
         "volume": {
             "eth_in":            vol.get("eth_in"),
+            "eth_in_wei":        vol.get("eth_in_wei"),
             "eth_out":           vol.get("eth_out"),
+            "eth_out_wei":       vol.get("eth_out_wei"),
             "internal_eth_in":   vol.get("internal_eth_in"),
+            "internal_eth_in_wei": vol.get("internal_eth_in_wei"),
             "internal_eth_out":  vol.get("internal_eth_out"),
+            "internal_eth_out_wei": vol.get("internal_eth_out_wei"),
             "total_tx_fees_eth": vol.get("total_tx_fees_eth"),
+            "total_tx_fees_wei": vol.get("total_tx_fees_wei"),
             "unique_tokens":     vol.get("unique_tokens"),
             "eth_in_usd":        vol.get("eth_in_usd"),
             "eth_out_usd":       vol.get("eth_out_usd"),
+            "status":            vol.get("status"),
+            "usd_valuation_basis": vol.get("usd_valuation_basis"),
+            "usd_valuation_status": vol.get("usd_valuation_status"),
+            "usd_valuation_time_range": vol.get("usd_valuation_time_range"),
         },
-        "balance_sheet": dict(bs),
+        "balance_sheet": balance_sheet,
+        "provider_states": provider_states,
+        "history_scope": report.get("history_scope"),
         "counterparties": {
             "total_unique":  int(len(cps)) if isinstance(cps, pd.DataFrame) else 0,
             "bidirectional": (
@@ -3302,8 +4872,8 @@ def build_investigation_summary(report: dict, chain_cfg: dict,  # NEW: Structure
             "status": "partial",
             "evidence_ids": [],
         },
-        "warnings": [],
-        "errors": [],
+        "warnings": report.get("warnings", []),
+        "errors": report.get("errors", []),
     }
     return _json_safe(summary)
 

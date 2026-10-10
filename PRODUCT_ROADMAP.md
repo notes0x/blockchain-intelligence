@@ -1153,19 +1153,55 @@ interesting.
 
 ## 13. Current status and immediate next action
 
+### Critical blocker 0 — native ETH balance-sheet accuracy
+
+**Implementation status (October 2026):** Steps 1–6 of
+[the balance-sheet audit](./docs/balance_sheet_audit_2026-10-08.md) have been
+implemented and committed separately. Deterministic
+synthetic-ledger tests cover source failure/empty distinctions, transfer
+validity and trace identity, bounded reconciliation, native-ETH counterparties,
+metric semantics, display precision, and USD valuation provenance. CLI,
+structured summary, PDF, and dashboard output contracts are documented in
+[INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md) and
+[CANONICAL_CONTRACTS.md](./CANONICAL_CONTRACTS.md).
+
+**Resolution status: implementation complete; blocker remains open pending
+operational validation.** Offline acceptance tests pass, but live-wallet
+behavior, RPC historical-state support, actual provider-side completeness,
+and observed production surface parity have not been verified. Do not mark the
+blocker complete until those checks are performed. No ERC-20 token-triage work
+is included.
+
+**Recipient-label follow-up (October 10, 2026):** Etherscan page checks for the
+three saved top recipients identified two Binance Deposit addresses and one
+address Etherscan marks as `Fake_Phishing4309467` / a poisoning address.
+Source, retrieval date, confidence, and source URL are recorded in the manual
+label supplement. The balance-sheet report now separates labeled high-risk
+outflows from unknown outflows and displays labeled recipient coverage
+separately from known-destination share. Re-running the saved CSVs offline
+produced **3/3 labeled recipients**, **3,176.2705 ETH** to Binance-labeled
+addresses, **5,908.2168 ETH** to the Etherscan high-risk-labeled address, and
+**34.96%** known-destination share. These labels are a manually maintained
+local subset, not automatic Etherscan label coverage. A separate saved-wallet
+review found **0/15** recipients matched local labels; this means only that
+none of those recipients were labeled in the local data, not that none have
+Etherscan or other external labels. Provider completeness and live wallet
+behavior remain unverified.
+
 **Current status snapshot (October 9, 2026):** Phase 0 is complete. Phases 1–2
 have substantial evidence and chain-aware identity foundations; the Layer 1
-static-label change is committed on the feature branch but pending merge.
+static-label change is committed.
 Phase 3 remains incomplete. Phase 4's
 analyst-feedback workflow is implemented, while retrospective calibration is
 unverified. Phase 5 has a working bounded on-demand release; Phases 6–7 retain
 reporting, export, chain-of-custody, and grounded publication work. The wallet
-balance-sheet accuracy audit is a critical release blocker, followed by the
-ERC-20 token-triage audit; see their
+balance-sheet accuracy audit remains a critical release blocker pending
+operational validation. The ERC-20 token-triage audit follows it; see their
 [balance-sheet](./docs/balance_sheet_audit_2026-10-08.md) and
 [token-triage](./docs/erc20_token_triage_audit_2026-10-09.md) handoffs. Resolve
-and verify both before taking other roadmap features. See the current handoff
-at the end of this section for the recommended order.
+and verify the balance-sheet blocker before taking the token-triage item or
+other roadmap features. See the current handoff at the end of this section for
+the recommended order.
 
 Phase 0 scope audit is complete; findings and limitations are recorded in
 [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Canonical contracts are implemented

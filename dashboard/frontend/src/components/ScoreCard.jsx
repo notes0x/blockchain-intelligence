@@ -14,6 +14,11 @@
 import { useEffect, useState } from "react";
 import { ShieldCheckIcon, ShieldSlashIcon } from "./Icons.jsx";
 import { fetchInvestigationSummary } from "./graph/investigateResult.js";
+import {
+  balanceSheetStatusFields,
+  formatEthAmount,
+  formatBalanceSheetAmount,
+} from "./balanceSheetDisplay.js";
 
 function priorityFromFlags(flags) {
   if (flags.some((f) => f.severity === "critical")) return "CRITICAL";
@@ -130,8 +135,8 @@ function parseLines(lines) {
 
 // NEW: StructuredReport — formatting helpers for investigation_summary.json,
 // mirroring wallet_investigator.py's print_report() value formats.
-function fmtEth(v, decimals = 5) {
-  return (v === null || v === undefined || Number.isNaN(v)) ? null : Number(v).toFixed(decimals);
+function fmtEth(v, weiValue) {
+  return formatEthAmount(v, weiValue);
 }
 function withUsd(ethStr, usdVal) {
   if (ethStr === null) return null;
@@ -164,9 +169,16 @@ function fromSummaryJson(summary) {
   }));
 
   const bsField = (key) => {
-    const ethStr = fmtEth(bs[key]);
-    if (ethStr === null) return undefined;
-    return `${withUsd(ethStr, bs[`${key}_usd`])} ${token}`;
+    const weiKey = {
+      current_balance: "current_balance_wei",
+      opening_balance_eth: "opening_balance_wei",
+    }[key] || `${key}_wei`;
+    return formatBalanceSheetAmount(
+      bs[key],
+      bs[`${key}_usd`],
+      token,
+      bs[weiKey],
+    ) || "Unavailable";
   };
 
   const result = {
@@ -174,7 +186,9 @@ function fromSummaryJson(summary) {
     chain:     summary.chain || "",
     generated: fmtDate(summary.generated_at) || "",
     identity: {
-      "Balance":     ident.balance_eth !== undefined && ident.balance_eth !== null ? `${fmtEth(ident.balance_eth, 8)} ${token}` : undefined,
+      "Balance":     ident.balance_eth !== undefined && ident.balance_eth !== null
+        ? `${fmtEth(ident.balance_eth, ident.balance_wei)} ${token}`
+        : ident.balance_status === "unavailable" ? "Unavailable (RPC)" : undefined,
       "Nonce":       ident.nonce !== undefined && ident.nonce !== null ? ident.nonce.toLocaleString() : undefined,
       "Is Contract": ident.is_contract !== undefined && ident.is_contract !== null ? String(ident.is_contract) : undefined,
       "Known Label": ident.label || "Unknown",
@@ -187,29 +201,47 @@ function fromSummaryJson(summary) {
       "Active days": act.active_days !== undefined && act.active_days !== null ? act.active_days.toLocaleString() : "—",
     },
     volume: {
-      [`${token} In`]:            withUsd(fmtEth(vol.eth_in), vol.eth_in_usd),
-      [`${token} Out`]:           withUsd(fmtEth(vol.eth_out), vol.eth_out_usd),
-      [`Internal ${token} In`]:   fmtEth(vol.internal_eth_in),
-      [`Internal ${token} Out`]:  fmtEth(vol.internal_eth_out),
-      "Total Fees Paid":          vol.total_tx_fees_eth !== undefined && vol.total_tx_fees_eth !== null ? `${fmtEth(vol.total_tx_fees_eth, 6)} ${token}` : undefined,
+      [`${token} In`]:            withUsd(fmtEth(vol.eth_in, vol.eth_in_wei), vol.eth_in_usd) ?? "Unavailable",
+      [`${token} Out`]:           withUsd(fmtEth(vol.eth_out, vol.eth_out_wei), vol.eth_out_usd) ?? "Unavailable",
+      [`Internal ${token} In`]:   fmtEth(vol.internal_eth_in, vol.internal_eth_in_wei) ?? "Unavailable",
+      [`Internal ${token} Out`]:  fmtEth(vol.internal_eth_out, vol.internal_eth_out_wei) ?? "Unavailable",
+      "Total Fees Paid":          vol.total_tx_fees_eth !== undefined && vol.total_tx_fees_eth !== null ? `${fmtEth(vol.total_tx_fees_eth, vol.total_tx_fees_wei)} ${token}` : "Unavailable",
       "Unique Tokens":            vol.unique_tokens !== undefined && vol.unique_tokens !== null ? String(vol.unique_tokens) : undefined,
+      "USD Valuation Basis":      vol.usd_valuation_basis,
+      "USD Valuation Status":     vol.usd_valuation_status,
+      "USD Valuation Times":      vol.usd_valuation_time_range
+        ? `${fmtDate(vol.usd_valuation_time_range.first_transaction)}–${fmtDate(vol.usd_valuation_time_range.last_transaction)}`
+        : undefined,
     },
     balance: {
+      ...balanceSheetStatusFields(bs, ident),
       "Total Received":      bsField("total_received"),
+      "Opening Balance":     bsField("opening_balance_eth"),
       "── To Known CEX":     bsField("to_known_cex"),
       "── To Known DeFi":    bsField("to_known_defi"),
       "── To Known Bridge":  bsField("to_known_bridge"),
       "── To Known Mixer":   bsField("to_known_mixer"),
+      "── To Known High-Risk": bsField("to_known_high_risk"),
       "── To Unknown Addrs": bsField("to_unknown"),
       "── Fees Paid":        bsField("fees_paid"),
       "── Current Balance":  bsField("current_balance"),
-      "Unaccounted":         bsField("unaccounted"),
-      "Accounted For":       bs.accounted_pct !== undefined && bs.accounted_pct !== null ? `${Number(bs.accounted_pct).toFixed(1)}%` : undefined,
+      "Total Outflows":      bsField("total_outflows"),
+      "Reconciliation Residual": formatBalanceSheetAmount(
+        bs.reconciliation_residual ?? bs.unaccounted,
+        bs.reconciliation_residual_usd ?? bs.unaccounted_usd,
+        token,
+        bs.reconciliation_residual_wei,
+      ) || undefined,
+      "Known Destination Share": (
+        bs.known_destination_share_pct ?? bs.accounted_pct
+      ) !== undefined && (bs.known_destination_share_pct ?? bs.accounted_pct) !== null
+        ? `${Number(bs.known_destination_share_pct ?? bs.accounted_pct).toFixed(1)}%`
+        : "Unavailable",
     },
     flags,
     counterparties: {
-      funders:    (cps.funders    || []).map((f) => ({ label: f.label || f.address, eth: fmtEth(f.eth) ?? "0.00000", txs: f.txs })),
-      recipients: (cps.recipients || []).map((r) => ({ label: r.label || r.address, eth: fmtEth(r.eth) ?? "0.00000", txs: r.txs })),
+      funders:    (cps.funders    || []).map((f) => ({ label: f.label || f.address, eth: fmtEth(f.eth, f.wei) ?? "0.00000", txs: f.txs })),
+      recipients: (cps.recipients || []).map((r) => ({ label: r.label || r.address, eth: fmtEth(r.eth, r.wei) ?? "0.00000", txs: r.txs })),
     },
     sanctioned: summary.sanctioned === undefined ? null : summary.sanctioned,
     graphInfo: {

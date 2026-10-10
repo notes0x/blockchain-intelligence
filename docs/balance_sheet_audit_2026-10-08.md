@@ -234,3 +234,65 @@ two are equivalent valuations.
 
 Etherscan is the source for these endpoint field semantics; the product must
 still independently make completeness and reconciliation scope explicit.
+
+## Resolution status
+
+**Implementation:** Steps 1–6 were implemented in separate commits on the
+wallet-balance-sheet-fix feature branch. The implementation is offline-tested;
+it did not add ERC-20 token-triage behavior or the excluded multi-hop
+pagination change.
+
+**Tested acceptance criteria:**
+
+- confirmed zero versus unavailable balance in CLI, JSON, and dashboard
+  formatting;
+- valid empty, API-error, malformed, rate-limited, and capped history states;
+- failed normal/internal transfer exclusion while failed top-level fees remain;
+- successful internal inflows/outflows, exact trace identity, and exact
+  normal/root-trace duplicate suppression;
+- normal and internal native-ETH movements, contract creation, self-transfer,
+  zero-value call targets, and WETH wrap/unwrap as native ETH only;
+- known versus unknown destination handling and amount-based counterparty
+  rankings;
+- partial/unavailable history and missing snapshots preventing a reconciled
+  status;
+- exact synthetic-ledger residual and wei values;
+- visible small nonzero ETH values and explicit USD valuation basis/time.
+
+Final offline validation:
+
+| Check | Baseline | Final |
+|---|---:|---:|
+| Python suite (`python -m pytest tests/ -q`) | 690 passed | 728 passed |
+| API endpoints (`python -m pytest tests/test_api_endpoints.py -q`) | 232 passed | 232 passed |
+| Frontend (`cd dashboard/frontend && npm test`) | 144 passed | 150 passed |
+| Frontend production build | Passed | Passed; existing >500 kB chunk warning |
+
+Acceptance tests are deterministic and do not require live API calls.
+
+**Still unverified:** live-wallet behavior, provider-side history
+completeness, availability of historical RPC state at the requested start
+block, and production deployment parity. Etherscan free-tier access was not
+used for this implementation. Keep the roadmap blocker open until operational
+validation confirms these provider-dependent conditions.
+
+### Follow-up — manual recipient labels (October 10, 2026)
+
+Review of the saved investigation CSVs and summary found three unique native
+ETH recipients: `0x4c6a8d0c26a3567f79caf6adc976a7d92c15256f`
+(5,908.216779551079 ETH), `0xb3dd4fe6369c63a18c6db0af8c2a88c843a82d5a`
+(2,811.194995334490 ETH), and `0x83d9f3d4fa51a2ccb5edc2435967a331804e7af9`
+(365.075482435282 ETH). Etherscan currently displays the first as
+`Fake_Phishing4309467` / a poisoning address and the latter two as Binance
+deposit addresses. The local `known_labels_supplement.json` entries record the
+source URL, retrieval date, confidence, and category; the poisoning-label
+confidence describes Etherscan's displayed warning, not independent
+attribution.
+
+The report now shows unique labeled-recipient coverage separately from known
+destination share, and separates high-risk-labeled ETH outflows from truly
+uncategorized outflows. This additive follow-up is covered by offline
+regression tests. The manually reviewed labels are stored with their evidence
+in the tracked supplement file. The status in the roadmap remains pending
+operational validation. These labels are a local, manually maintained subset;
+the tool does not automatically retrieve or mirror Etherscan's address labels.

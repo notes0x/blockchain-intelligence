@@ -72,6 +72,26 @@ class ProviderState:
     fresh_until: Optional[datetime] = None
     warnings: list = field(default_factory=list)
     error: Optional[dict] = None
+    source: Optional[str] = None
+    start_block: Optional[int] = None
+    end_block: Optional[int] = None
+    record_count: Optional[int] = None
+    completeness: Optional[str] = None
+    provider_completeness_verified: Optional[bool] = None
+
+    def to_dict(self) -> dict:
+        return _json_value(asdict(self))
+
+
+@dataclass(frozen=True)
+class BalanceSheetMetadata:
+    status: str
+    reconciliation_status: str
+    coverage: dict = field(default_factory=dict)
+    completeness: dict = field(default_factory=dict)
+    provenance: dict = field(default_factory=dict)
+    residual_scope_note: Optional[str] = None
+    asset_scope_note: Optional[str] = None
 
     def to_dict(self) -> dict:
         return _json_value(asdict(self))
