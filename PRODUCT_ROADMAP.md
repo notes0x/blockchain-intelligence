@@ -1167,9 +1167,12 @@ structured summary, PDF, and dashboard output contracts are documented in
 [CANONICAL_CONTRACTS.md](./CANONICAL_CONTRACTS.md).
 
 **Resolution status: implementation complete; blocker remains open pending
-operational validation.** Offline acceptance tests pass, but live-wallet
-behavior, RPC historical-state support, actual provider-side completeness,
-and observed production surface parity have not been verified. Do not mark the
+broader operational validation.** A live spot-check of one wallet succeeded:
+its opening and closing RPC snapshots were available at the requested blocks,
+and the fetched ETH history, fees, and closing balance reconciled exactly in
+wei. The overall result remained `partial`; Etherscan pagination was complete
+but provider-side completeness was unverified. This does not establish
+completeness across wallets or production surface parity. Do not mark the
 blocker complete until those checks are performed. No ERC-20 token-triage work
 is included.
 
@@ -1194,6 +1197,17 @@ reconciles to zero while the overall investigation remains `partial` and
 Etherscan provider completeness is unverified. Interpret `reconciled` as
 arithmetic agreement between fetched history and the pinned balance snapshot,
 not proof of provider-side completeness.
+
+**Operational check (October 10, 2026):** A live run of
+`0xe8b6…169e` covered blocks 0–26,163,223; 69 normal transactions were
+available, internal history was empty, and RPC returned an available zero
+opening balance at block 0 plus an end-block balance. Exact received, outflow,
+fee, and closing-balance wei values matched the saved run, with zero residual.
+The terminal report and structured summary agreed. Targeted Python tests
+passed (62), dashboard formatting tests passed (7), and the production build
+passed with the existing large-chunk advisory. A live/deployed dashboard
+render and independent Etherscan completeness remain unverified; the blocker
+therefore remains open.
 
 **Current status snapshot (October 9, 2026):** Phase 0 is complete. Phases 1–2
 have substantial evidence and chain-aware identity foundations; the Layer 1

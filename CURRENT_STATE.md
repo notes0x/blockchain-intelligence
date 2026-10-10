@@ -5,9 +5,24 @@
 The native-ETH balance-sheet accuracy implementation (audit steps 1–6) and
 the manual recipient-label coverage follow-up were merged into local `main` in
 `3b6b329`. The merge and follow-up documentation changes are local only; no
-push or deployment was performed. The balance-sheet blocker remains open
-pending operational validation, including provider-side history completeness,
-historical RPC opening-state support, and production surface parity.
+push or deployment was performed. One live-wallet spot-check is now complete,
+but the balance-sheet blocker remains open pending provider-side history
+completeness, validation across more wallets, and actual production surface
+parity.
+
+**Live operational spot-check:** A rate-limited Ethereum run for
+`0xe8b6e5c8433dddf68a2ee968393e25e40f1c169e` covered block 0 through
+26,163,223 (69 normal transactions; internal history returned empty).
+Historical RPC reads returned an available 0-wei opening snapshot at block 0
+and an available closing snapshot at the fetched end block. Received
+`185905010212774168042` wei; outflows `140847469666344536917` wei; sender fees
+`225230094067337` wei; closing balance `45057315316335563788` wei; residual
+`0` wei. Terminal text and structured summary matched. The investigation was
+`partial`, while the balance sheet was `reconciled`: Etherscan pagination
+reported complete but provider completeness was not verified. This is evidence
+of arithmetic agreement for this response, not proof that the provider
+returned every on-chain movement. The dashboard's specific live rendering was
+not exercised.
 
 **Saved-wallet review:** For `0xe8b6e5c8433dddf68a2ee968393e25e40f1c169e`,
 the saved summary and CSVs reconcile 185.905010212774168042 ETH received
@@ -34,11 +49,13 @@ themselves establish fake-token status, victims, or operator intent. Treat the
 alert as a heuristic and the “victims” assertion as unsupported pending a
 separately scoped wording/detection fix.
 
-**Validation recorded for the implementation:** Python suite baseline 690 and
-final 728 passed; API tests 232 passed at baseline and final; frontend tests
-144 baseline and 150 after the balance-sheet change (151 after the manual
-label follow-up); production frontend build passed with the existing large
-bundle advisory. No suite was rerun during the documentation-only merge/update.
+**Validation recorded:** implementation Python suite baseline 690 and final
+728 passed; API tests 232 passed at baseline and final; frontend tests 144
+baseline and 150 after the balance-sheet change (151 after the manual-label
+follow-up); production build passed with the existing large-bundle advisory.
+For this operational check, 62 targeted Python tests and 7 targeted dashboard
+formatter tests passed, and the production build passed with the same advisory.
+No full suite was rerun for the spot-check.
 
 ## Historical handoff — October 6, 2026
 

@@ -271,10 +271,34 @@ Final offline validation:
 Acceptance tests are deterministic and do not require live API calls.
 
 **Still unverified:** live-wallet behavior, provider-side history
-completeness, availability of historical RPC state at the requested start
-block, and production deployment parity. Etherscan free-tier access was not
-used for this implementation. Keep the roadmap blocker open until operational
-validation confirms these provider-dependent conditions.
+completeness across wallets, historical RPC support beyond the one spot-checked
+start block, and production deployment parity. Etherscan free-tier access was
+not used for implementation; one rate-limited free-tier operational spot-check
+is recorded below. Keep the roadmap blocker open until operational validation
+confirms these provider-dependent conditions.
+
+**Operational spot-check (October 10, 2026):** A live Ethereum investigation
+of `0xe8b6e5c8433dddf68a2ee968393e25e40f1c169e` fetched normal history from
+block 0 through block 26,163,223 (69 records) and an empty internal-history
+response over the same range. The configured RPC returned an available zero
+opening balance at block 0 and the closing balance at block 26,163,223.
+Received value was `185905010212774168042` wei, outflows were
+`140847469666344536917` wei, sender fees were `225230094067337` wei, and the
+closing balance was `45057315316335563788` wei; recomputation gives exactly
+zero residual. Values and status matched the saved investigation, apart from
+the later end block. The overall investigation status was `partial`, and
+Etherscan marked pagination complete while explicitly leaving
+`provider_completeness_verified` false for both endpoints. The terminal report
+and structured summary agreed on the amounts and block scope.
+
+This establishes a successful spot-check for one wallet and one run only; it
+does not establish Etherscan provider-side completeness. Dashboard formatter
+regression tests passed (7 tests) and the production frontend build passed
+with its existing large-chunk advisory, but the live summary was not rendered
+through a running/deployed dashboard. The targeted Python source, transfer,
+and summary suites passed (62 tests); the full suites were not rerun for this
+spot-check. Accordingly, live behavior across wallets and actual production
+surface parity remain unverified.
 
 ### Follow-up — manual recipient labels (October 10, 2026)
 
