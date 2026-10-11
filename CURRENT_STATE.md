@@ -19,13 +19,13 @@ Missing or malformed artifacts or a run with no ERC-20 fetch show
 valuation. The latest token-balance query uses Etherscan's `latest` tag and is
 not block-pinned to history; USD is an estimate at current price.
 
-**Validation actually run in this worktree:** the complete Python suite passed
-(748), the focused triage/trace/API/contract suites passed (338, including
-233 API endpoint tests), frontend tests passed (154), modified Python modules
-compiled, and the Vite production build succeeded with the pre-existing
-large-chunk advisory. No live token-provider trace has been run. Etherscan
-transfer completeness and total account-wide API quota remain unverified. The
-token-specific daily limit meters only this feature's balance queries.
+**Validation after merge to local `main` (`7b92654`):** the complete Python
+suite passed (748), the focused triage/trace/API/contract suites passed (338,
+including 233 API endpoint tests), frontend tests passed (154), and the Vite
+production build succeeded with the pre-existing large-chunk advisory. No live
+token-provider trace has been run. Etherscan transfer completeness and total
+account-wide API quota remain unverified. The token-specific daily limit
+meters only this feature's balance queries.
 
 See [the token-triage audit](./docs/erc20_token_triage_audit_2026-10-09.md)
 for acceptance coverage and limitations. The implementation was committed as

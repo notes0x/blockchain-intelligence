@@ -2841,7 +2841,8 @@ def remove_from_watchlist(address):
 # ── Cases API — NEW: Case ──────────────────────────────────────────────────────
 # A Case bundles a trace, its signals, and labelled addresses into a named
 # investigation. Phase 1: cases CRUD only (no DELETE — close via PATCH
-# status='closed'). case_artifacts is schema-only and gets no endpoints yet.
+# status='closed'). Case artifact create/list/update and case timeline
+# endpoints are implemented below.
 
 CASE_STATUSES = ("open", "awaiting_action", "closed")
 # Active five-band UPPERCASE priority vocabulary (see db/cases_schema.sql).

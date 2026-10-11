@@ -705,10 +705,11 @@ router path with contradictory timestamps, plus an anonymized analyst-reviewed
 repeated exact-amount flow fixture. The exact amount/time evidence addition
 reports candidate matches only and retains the unverified fund-continuity
 caveat. Both modified Layer 1 modules compile and `git diff --check` passes.
-The chain-aware label change is in feature-branch commit `c408deb`; the
-additional route amount/time evidence is uncommitted. Neither has been merged
-into `main` or pushed; multi-chain identity should not be considered released
-until that merge is verified.
+The chain-aware label change and additional route amount/time evidence were
+included in `05485a4` and merged into local `main` (`7b92654`, not pushed).
+Automated tests cover label isolation and candidate-only route interpretation;
+multi-chain live-provider behavior and independent analyst validation remain
+unverified.
 
 ### Phase 3 — Trace and path-quality hardening
 
@@ -1318,8 +1319,9 @@ status.
 
 **Acceptance-status review (October 6, 2026):** the criterion-by-criterion
 review of Phases 1–4 is recorded in the table under Phase 4. The Layer 1
-chain-label implementation is committed on the feature branch but is not yet
-released in `main`.
+chain-label implementation was subsequently merged into local `main` in
+`05485a4`; automated regression tests pass, but multi-chain live-provider
+behavior remains unverified.
 The review identifies partial or unverified criteria in each of Phases 1–4;
 do not infer full phase completion solely from feature presence or passing
 tests.
@@ -1364,9 +1366,10 @@ the user reopens the feature.
 6. Continue Phase 6 reporting, export, and chain-of-custody work after the
    higher-priority accuracy gaps are bounded. Phase 7 remains future work.
 
-The Layer 1 chain-label implementation described under Phase 2 is committed
-on the feature branch but is not merged into `main`. Verify its integration in
-`main` before marking the remaining multi-chain identity gap closed.
+The Layer 1 chain-label implementation described under Phase 2 is integrated
+into local `main` in `05485a4`. Keep the remaining multi-chain identity gap
+open until live-provider behavior and non-Ethereum label isolation are
+verified beyond the existing regression tests.
 
 Phase 5's on-demand web-evidence workflow is a working initial release with
 bounded search, citations, persistence, analyst dispositions, and visible

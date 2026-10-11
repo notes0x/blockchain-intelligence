@@ -224,8 +224,9 @@ acceptance criteria directly; no additional spec file is required to begin.
 
 ## Resolution status — October 11, 2026
 
-The candidate-first token-triage implementation is present in the feature
-worktree and has deterministic offline tests. Implemented: event-level ERC-20
+The candidate-first token-triage implementation is merged into local `main` as
+`05485a4` (merge commit `7b92654`, not pushed) and has deterministic offline
+tests. Implemented: event-level ERC-20
 identity with overlap pagination handling; raw-unit net/gross positions keyed
 by chain, wallet, and contract; first/last observation times and fetch range;
 contract-keyed batch current-price estimates; visible unpriced/failed states;
