@@ -270,12 +270,14 @@ Final offline validation:
 
 Acceptance tests are deterministic and do not require live API calls.
 
-**Still unverified:** live-wallet behavior, provider-side history
-completeness across wallets, historical RPC support beyond the one spot-checked
-start block, and production deployment parity. Etherscan free-tier access was
-not used for implementation; one rate-limited free-tier operational spot-check
-is recorded below. Keep the roadmap blocker open until operational validation
-confirms these provider-dependent conditions.
+**Still unverified:** provider-side history completeness across wallets and
+production deployment parity. Live-wallet behavior and historical RPC reads
+have now been exercised on four Ethereum addresses, including block 0 and
+block 24,783,700, but this small sample does not establish general provider or
+RPC behavior. Etherscan free-tier access was not used for implementation; the
+rate-limited operational checks below use the existing client. Keep the
+roadmap blocker open until provider-dependent conditions are independently
+established.
 
 **Operational spot-check (October 10, 2026):** A live Ethereum investigation
 of `0xe8b6e5c8433dddf68a2ee968393e25e40f1c169e` fetched normal history from
@@ -303,13 +305,49 @@ surfaces' displayed amounts and statuses agreed with their respective
 structured run data. The investigation remained `partial` because provider
 completeness was unverified.
 
-This establishes a successful spot-check for one wallet and two runs only; it
-does not establish Etherscan provider-side completeness or broader-wallet
-behavior. Dashboard formatter regression tests passed (7 tests), the
-production frontend build passed with its existing large-chunk advisory, and
-the targeted Python source, transfer, and summary suites passed (62 tests);
-the full suites were not rerun for this spot-check. A production deployment
-was not exercised. The roadmap blocker therefore remains open.
+This establishes successful spot-checks for one wallet only; it does not
+establish Etherscan provider-side completeness or broader-wallet behavior.
+Dashboard formatter regression tests passed (7 tests), the production
+frontend build passed with its existing large-chunk advisory, and the targeted
+Python source, transfer, and summary suites passed (62 tests); the full suites
+were not rerun for these spot-checks. A production deployment was not
+exercised. The roadmap blocker therefore remains open.
+
+**Additional wallet checks (October 11, 2026):** two addresses from the saved
+April 1 flagged-wallet data were checked over blocks
+24,783,700–26,169,557/26,169,561 using the Python investigation pipeline's
+text report and structured JSON summary. Normal history was deliberately
+capped at 100 rows; this cap was reached for both wallets, so neither result
+claims a complete ledger or computes a reconciliation residual.
+
+| Wallet | Normal / internal history | Opening balance | Received | Outflows | Fees | Closing balance | Result |
+|---|---|---:|---:|---:|---:|---:|---|
+| `0x8e5a…f743` | 100 / 0; normal partial, internal empty | 13,072,087,843,444 wei at block 24,783,700 | 188,774,571,228,090,763,009 wei | 188,774,304,066,166,546,609 wei | 257,104,015,508,144 wei | 43,543,159,405,440 wei | `partial`; residual unavailable |
+| `0xa9ac…4573` | 100 / 79; normal partial, internal available | 64,790,063,343,094,839,403,887 wei at block 24,783,700 | 314,606,756,646,320,258,734 wei | 339,878,946,800,000,000,000 wei | 2,331,740,734,509,478 wei | 38,555,212,281,747,133,655,337 wei | `partial`; residual unavailable |
+| `0x72b6…f628` | 32 / 1; both pagination-complete | 0 wei at block 0 | 11,523,192,830,237,730,562 wei | 11,521,236,135,349,431,385 wei | 1,956,694,888,299,177 wei | 0 wei | Balance sheet `reconciled`, 0 wei residual; investigation remains `partial` |
+
+The third wallet's known-bridge outflow was 4,232,232,344,642,681,677 wei.
+Its arithmetic identity is exact: opening + received − outflows − fees −
+closing = 0 wei. Both endpoint pagination states were complete for the
+requested range, but `provider_completeness_verified` remained false for both;
+therefore the overall investigation correctly remained `partial`.
+
+The opening historical RPC reads succeeded at the requested start block; all
+end snapshots were pinned to their respective recorded end blocks. For both
+capped runs, the text report and generated `investigation_summary.json` agree
+on amounts, blocks, and `partial` status. The prior saved flagged-wallet CSV
+contains scan-window `total_eth_observed` values (5.960903 ETH and 404.808751
+ETH respectively), not prior balance-sheet summaries; no comparable
+before CLI/JSON balance-sheet snapshot exists for these two wallets.
+
+For bounded execution, ENS resolution was disabled on the label enricher; the
+local static/supplement labels remained available. No dashboard request or
+production deployment was exercised for these three wallets. The legacy
+ERC-20 history call also reported 1,000 rows despite a requested 100-row cap;
+this does not affect the native-ETH balance-sheet rows above and is not fixed
+by this audit. Provider-side Etherscan completeness remains unverified for
+every endpoint. These checks broaden operational evidence to four wallets,
+but do not close the roadmap blocker.
 
 ### Follow-up — manual recipient labels (October 10, 2026)
 

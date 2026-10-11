@@ -2081,6 +2081,7 @@ class MultiHopTracer:
         spoofs = summary.get("spoof_token_addresses", [])
         if spoofs:
             print(f"  ⚠️  Spoof tokens at  : {len(spoofs)} address(es)")
+            print("  Metadata caveat     : flags are heuristic and do not establish token authenticity, victim impact, or sender intent.")  # NEW: TokenMetadataCaveat
         print(f"  Total {token} traced    : {summary.get('total_eth_traced', 0.0):.5f}")
         fetch_status = result.get("fetch_completeness", {})  # NEW: TraceCompleteness
         if fetch_status:  # NEW: TraceCompleteness

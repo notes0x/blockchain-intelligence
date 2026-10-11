@@ -476,7 +476,12 @@ historical RPC support remain operational validation items; this update does
 not represent those as verified. A live dashboard run and a separate CLI
 operational run on the same wallet displayed matching balance-sheet numbers
 and status; they ended at different recorded blocks and do not establish
-provider completeness or broader-wallet behavior.
+provider completeness or broader-wallet behavior. Three further saved wallets
+were exercised in the text-report/JSON path: two deliberately capped histories
+remained partial with residual unavailable, and one low-activity fetched
+ledger reconciled to zero while the overall investigation remained partial.
+These checks do not establish provider completeness, additional-wallet
+dashboard parity, or production behavior.
 
 ## ERC-20 token-triage surface update (October 11, 2026)
 
@@ -486,5 +491,13 @@ The Flask `/api/trace/result` response exposes the triage state and summary;
 the React `TraceTab` shows contract-keyed positions, price/balance query states,
 candidate reasons, and budget counts. Legacy graph edges/nodes and the existing
 candidate-view CSV alias remain. Missing artifacts are explicitly unavailable.
-Offline API/frontend tests and a production build pass. No live token-provider
-trace or provider-completeness check has been performed.
+The CLI trace summary now appends a tested caveat that metadata flags do not
+establish token authenticity, victim impact, or sender intent; legacy
+`Spoof tokens at` wording and the `spoof_token_addresses` compatibility field
+remain. Two bounded live token traces have run: one returned 100 events and
+reached its local cap; another returned 135 events and 29 contract positions
+over blocks 0–26,163,294, with two latest-balance reads succeeding. The latter
+did not persist a trace artifact. Provider completeness and account-wide quota
+remain unverified. The full Python suite now passes 751 tests; earlier
+frontend/API coverage and the production build are recorded in the token
+triage audit.
