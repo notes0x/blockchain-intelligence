@@ -16,6 +16,12 @@ matched. This broadens fail-closed operational evidence to three wallets but
 does not establish provider completeness or dashboard parity for the two new
 wallets. See the additional checks in the balance-sheet audit.
 
+A fourth low-activity wallet returned 32 normal and one internal record with
+pagination exhausted. Its fetched ledger reconciled to zero wei, but the
+investigation remained `partial` because Etherscan provider completeness was
+not verified. This is arithmetic evidence, not proof that the provider
+returned every movement.
+
 ERC-20 triage retains fetched events by event identity, computes exact
 chain/wallet/contract positions, batch-prices by contract, ranks material
 flow/net candidates before querying `tokenbalance`, and writes separate
