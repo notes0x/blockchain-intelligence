@@ -12,6 +12,7 @@ import { useActiveCase } from "../ActiveCaseContext.jsx";
 // NEW: PhasePanes — phase-aware collapsible workspace (setup/running/results)
 import CollapsiblePane from "./panes/CollapsiblePane.jsx";
 import usePhasePanes from "./panes/usePhasePanes.js";
+import { normalizeTokenTriage } from "./tokenTriage.js";
 
 // NEW: PhasePanes — Trace defaults: the form auto-collapses to a rail the
 // moment a trace runs and stays collapsed in results so the graph gets the
@@ -122,6 +123,144 @@ function TerminalIcon() {
   );
 }
 
+function TokenTriagePanel({ triage }) {
+  if (!triage) return null;
+  const normalized = normalizeTokenTriage(triage);
+  const status = normalized.status;
+  const positions = normalized.positions;
+  const queries = normalized.balanceQueries;
+  const priceStates = normalized.priceStates;
+  const statusColor = status === "available"
+    ? "var(--accent-green)"
+    : status === "disabled" ? "var(--text-dim)" : "var(--accent-amber)";
+
+  return (
+    <section style={{
+      border: "1px solid var(--border-normal)", borderRadius: 4,
+      background: "var(--bg-card)", padding: 12, overflow: "hidden",
+    }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <strong style={{ fontFamily: "var(--font-mono)", fontSize: "0.68rem", letterSpacing: "0.08em" }}>
+          ERC-20 TOKEN TRIAGE · LATEST TRACE SEGMENT
+        </strong>
+        <span style={{ color: statusColor, fontFamily: "var(--font-mono)", fontSize: "0.65rem" }}>
+          {status.toUpperCase()}
+        </span>
+      </div>
+      {status === "disabled" ? (
+        <p style={{ color: "var(--text-dim)", fontSize: "0.72rem", margin: "8px 0 0" }}>
+          Token tracing was disabled for this run.
+        </p>
+      ) : status !== "available" ? (
+        <p style={{ color: "var(--accent-amber)", fontSize: "0.72rem", margin: "8px 0 0" }}>
+          Token triage is unavailable ({normalized.reason || "unknown reason"}); missing data is not an empty result.
+        </p>
+      ) : (
+        <>
+          <p style={{ color: "var(--text-secondary)", fontSize: "0.68rem", margin: "8px 0" }}>
+            {normalized.transferEventCount ?? "Unknown"} transfer events · {positions.length} chain/wallet/contract positions.
+            {" "}Coverage: {normalized.coverageStatus} ({normalized.fetches.length} ERC-20 history fetches).
+            {" "}Net units are transfer-derived over the fetched block range, not an authoritative balance.
+            {" "}USD amounts use current contract-keyed prices.
+          </p>
+          <div style={{ color: "var(--text-dim)", fontSize: "0.65rem", marginBottom: 8 }}>
+            Balance queries: {queries.queried || 0} queried · {queries.cached || 0} cached ·
+            {" "}{queries.deferred || 0} per-trace deferred · {queries.deferred_daily_budget || 0} daily-budget deferred ·
+            {" "}{queries.failed || 0} failed · {queries.unsupported_chain || 0} unsupported chain · {queries.skipped || 0} not eligible.
+            {" "}Prices: {priceStates.available || 0} available · {priceStates.stale || 0} stale · {priceStates.unpriced || 0} unpriced · {priceStates.failed || 0} failed.
+          </div>
+          {positions.length === 0 ? (
+            <p style={{ color: "var(--text-dim)", fontSize: "0.72rem", margin: 0 }}>
+              No contract-keyed positions were built from the fetched trace range; this does not establish that the wallet has no token holdings.
+            </p>
+          ) : (
+            <div style={{ overflowX: "auto", maxHeight: 360 }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--font-mono)", fontSize: "0.62rem", minWidth: 1380 }}>
+                <thead>
+                  <tr style={{ color: "var(--text-dim)", textAlign: "left", position: "sticky", top: 0, background: "var(--bg-card)" }}>
+                    {["Chain / wallet", "Token contract", "Net units (raw)", "Gross flow / USD estimate", "Price state", "Candidate / review", "Balance state / value", "Counterparties"].map((heading) => (
+                      <th key={heading} style={{ padding: "6px 8px", borderBottom: "1px solid var(--border-normal)" }}>{heading}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {positions.map((position) => (
+                    <tr key={`${position.chain}:${position.wallet_address}:${position.contract_address}`} style={{ borderBottom: "1px solid var(--border-normal)" }}>
+                      <td style={{ padding: 8, verticalAlign: "top" }}>
+                        {position.chain}<br /><span style={{ color: "var(--text-dim)" }}>{position.wallet_address}</span>
+                      </td>
+                      <td style={{ padding: 8, verticalAlign: "top" }}>
+                        {position.token_symbol || "Unknown"}<br />
+                        <span style={{ color: "var(--text-dim)" }}>{position.contract_address}</span>
+                      </td>
+                      <td style={{ padding: 8, verticalAlign: "top" }}>
+                        {position.net_units ?? "Unavailable"}<br />
+                        <span style={{ color: "var(--text-dim)" }}>raw: {position.net_raw ?? "Unavailable"}</span>
+                      </td>
+                      <td style={{ padding: 8, verticalAlign: "top" }}>
+                        {position.gross_flow_units ?? "Unavailable"} units<br />
+                        <span style={{ color: "var(--text-dim)" }}>
+                          gross estimate: {position.gross_flow_usd == null ? "Unavailable" : `$${position.gross_flow_usd}`}<br />
+                          net estimate: {position.net_position_usd_estimate == null ? "Unavailable" : `$${position.net_position_usd_estimate}`}<br />
+                          {position.transfer_count ?? 0} transfer events
+                        </span>
+                      </td>
+                      <td style={{ padding: 8, verticalAlign: "top" }}>
+                        {position.price_status === "available" ? `$${position.price_usd}` : position.price_status || "unpriced"}<br />
+                        <span style={{ color: "var(--text-dim)" }}>
+                          {position.price_status === "stale" && position.last_known_price_usd != null
+                            ? <>last known: ${position.last_known_price_usd}<br /></>
+                            : null}
+                          {position.price_source || "No price source"}<br />
+                          {position.price_retrieved_at || "No retrieval time"}
+                        </span>
+                      </td>
+                      <td style={{ padding: 8, verticalAlign: "top" }}>
+                        {position.candidate_status || (position.candidate ? "candidate" : "not selected")}
+                        {position.candidate_reasons?.length > 0 && (
+                          <div style={{ color: "var(--text-dim)", marginTop: 3 }}>{position.candidate_reasons.join(", ")}</div>
+                        )}
+                        {position.metadata_risk && (
+                          <div style={{ color: "var(--accent-amber)", marginTop: 3 }}>Metadata review: {position.metadata_risk}</div>
+                        )}
+                      </td>
+                      <td style={{ padding: 8, verticalAlign: "top" }}>
+                        {position.balance_query_status || "unknown"}<br />
+                        <span style={{ color: "var(--text-dim)" }}>
+                          {position.balance_status === "available"
+                            ? `${position.balance_units} (${position.balance_raw} raw) · ${position.balance_snapshot_tag || "latest"}`
+                            : position.balance_status === "failed"
+                              ? position.balance_error || "query failed"
+                              : "no confirmed balance"}
+                          <br />{position.balance_source || "No balance source"}
+                          <br />{position.balance_retrieved_at || ""}
+                        </span>
+                      </td>
+                      <td style={{ padding: 8, verticalAlign: "top", maxWidth: 280, overflowWrap: "anywhere" }}>
+                        {position.counterparties?.length
+                          ? position.counterparties.map((counterparty) => (
+                            <div key={counterparty} style={{
+                              color: position.notable_counterparties?.includes(counterparty)
+                                ? "var(--accent-amber)" : "var(--text-dim)",
+                            }}>
+                              {position.notable_counterparties?.includes(counterparty) ? "★ " : ""}
+                              {counterparty}
+                            </div>
+                          ))
+                          : "None observed"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 // job prop = { jobId, address, chain, direction, depth, minEth, minUsd,
 //              startBlock, endBlock, seedRecordCap, traceTokens } | null — lifted from App.jsx.
 // Lazy initialisers read it once on mount; subsequent prop changes are ignored by useState.
@@ -149,6 +288,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
   const [streamDone, setStreamDone] = useState(false);
   const [streamStatus, setStreamStatus] = useState(null);
   const [error, setError] = useState(null);
+  const [tokenTriage, setTokenTriage] = useState(null);
 
   const [edges, setEdges] = useState([]);
 
@@ -535,6 +675,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
       clearLastTrace();
       setRestoredFrom(null);
       setEdges([]);
+      setTokenTriage(null);
       setHiddenNodes(new Set());   // NEW: VisibilityWorkspace — new seed, fresh view
       setHiddenEdges(new Set());
       setTraceNodes([]);
@@ -802,6 +943,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
             continue;
           }
           const d = await r.json();
+          setTokenTriage(d.token_triage || null);
 
           if (d.edges && d.edges.length > 0) {
             fetchedRef.current = true;
@@ -1000,6 +1142,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
               continue;
             }
             const d = await r.json();
+            setTokenTriage(d.token_triage || null);
             console.log(`[Trace useEffect] Graph data received on attempt ${attempt + 1}:`, d.edges?.length, 'edges,', d.nodes?.length, 'nodes');
 
             if (d.edges && d.edges.length > 0) {
@@ -1545,7 +1688,9 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
 
         {/* Graph or raw logs — switches on toggle; only shown after streaming ends */}
         {(streamDone || edges.length > 0) && (
-          view === "logs" && showToggle
+          <>
+          <TokenTriagePanel triage={tokenTriage} />
+          {view === "logs" && showToggle
             ? <LogPanel lines={logLines} />
             // Only blank to "Loading" when we have NOTHING to show yet (initial
             // forward fetch). Once edges exist, keep rendering them while a
@@ -1592,6 +1737,8 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
                       hoverHighlightAddr={nodeListHover}
                     />
                   </div>
+          }
+          </>
         )}
 
         {/* Edge table + node list — below both toggle states.

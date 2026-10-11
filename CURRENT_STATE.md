@@ -1,6 +1,37 @@
-# Current State — October 10, 2026
+# Current State — October 11, 2026
 
-## Latest handoff — October 10, 2026: balance-sheet merge and label coverage
+## Latest handoff — ERC-20 triage implementation and balance-sheet validation
+
+The native-ETH balance-sheet fix was checked for one live wallet through CLI
+and dashboard surfaces; their values and statuses agreed for their respective
+runs, which ended at different blocks. The investigation remained `partial`.
+This does not establish Etherscan history completeness, broader-wallet
+reliability, or deployed production parity.
+
+ERC-20 triage retains fetched events by event identity, computes exact
+chain/wallet/contract positions, batch-prices by contract, ranks material
+flow/net candidates before querying `tokenbalance`, and writes separate
+all-event and candidate outputs. The API and `TraceTab` expose event counts,
+raw/net units, gross-flow estimates, counterparties, explicit fetch coverage,
+candidate/exclusion reasons, price and balance states, and request budgets.
+Missing or malformed artifacts or a run with no ERC-20 fetch show
+`unavailable`, not an empty result. Stale prices are not used for USD
+valuation. The latest token-balance query uses Etherscan's `latest` tag and is
+not block-pinned to history; USD is an estimate at current price.
+
+**Validation actually run in this worktree:** the complete Python suite passed
+(748), the focused triage/trace/API/contract suites passed (338, including
+233 API endpoint tests), frontend tests passed (154), modified Python modules
+compiled, and the Vite production build succeeded with the pre-existing
+large-chunk advisory. No live token-provider trace has been run. Etherscan
+transfer completeness and total account-wide API quota remain unverified. The
+token-specific daily limit meters only this feature's balance queries.
+
+See [the token-triage audit](./docs/erc20_token_triage_audit_2026-10-09.md)
+for acceptance coverage and limitations. The implementation was committed as
+`05485a4` and merged into local `main`; it has not been pushed.
+
+## Historical handoff — October 10, 2026: balance-sheet merge and label coverage
 
 The native-ETH balance-sheet accuracy implementation (audit steps 1–6) and
 the manual recipient-label coverage follow-up were merged into local `main` in

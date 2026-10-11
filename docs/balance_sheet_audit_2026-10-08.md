@@ -291,14 +291,25 @@ Etherscan marked pagination complete while explicitly leaving
 `provider_completeness_verified` false for both endpoints. The terminal report
 and structured summary agreed on the amounts and block scope.
 
-This establishes a successful spot-check for one wallet and one run only; it
-does not establish Etherscan provider-side completeness. Dashboard formatter
-regression tests passed (7 tests) and the production frontend build passed
-with its existing large-chunk advisory, but the live summary was not rendered
-through a running/deployed dashboard. The targeted Python source, transfer,
-and summary suites passed (62 tests); the full suites were not rerun for this
-spot-check. Accordingly, live behavior across wallets and actual production
-surface parity remain unverified.
+**Dashboard surface check (October 10, 2026):** the same wallet was submitted
+through the running local dashboard in a separate run ending at block
+26,163,294. The rendered balance sheet showed received
+`185.905010212774168042 ETH`, outflows `140.847469666344536917 ETH`, fees
+`0.000225230094067337 ETH`, closing balance `45.057315316335563788 ETH`, and
+zero residual. The dashboard showed 69 normal transactions, empty internal
+history, and local recipient-label coverage `0 / 15`. The CLI operational run
+ended at block 26,163,223, so these were separate live snapshots; both
+surfaces' displayed amounts and statuses agreed with their respective
+structured run data. The investigation remained `partial` because provider
+completeness was unverified.
+
+This establishes successful spot-checks for one wallet only; it does not
+establish Etherscan provider-side completeness or broader-wallet behavior.
+Dashboard formatter regression tests passed (7 tests), the production
+frontend build passed with its existing large-chunk advisory, and the targeted
+Python source, transfer, and summary suites passed (62 tests); the full suites
+were not rerun for these spot-checks. A production deployment was not
+exercised. The roadmap blocker therefore remains open.
 
 ### Follow-up — manual recipient labels (October 10, 2026)
 

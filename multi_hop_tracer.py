@@ -42,6 +42,12 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from dotenv import load_dotenv
 from web3 import Web3
+from core.token_triage import (
+    BatchTokenPriceOracle,
+    TokenBalanceCache,
+    build_token_positions,
+    query_candidate_balances,
+)
 
 from wallet_investigator import (
     EtherscanClient,
@@ -92,14 +98,7 @@ def _passes_usd_filter(value_eth, usd_value, min_eth, min_usd):  # NEW: Feature3
 
 
 def _token_usd_value(symbol, value_norm, price, stablecoins):  # NEW: Feature3(USD trace)
-    """USD-equivalent value for an ERC-20 transfer. Stablecoins are 1:1
-    USD (same proxy already used for the token_flows summary table);
-    other tokens use `price` (per-unit USD) when available. Returns None
-    when neither applies."""  # NEW: Feature3(USD trace)
-    if not isinstance(symbol, str):  # NEW: Feature3(USD trace)
-        return None  # NEW: Feature3(USD trace)
-    if symbol.lower() in stablecoins:  # NEW: Feature3(USD trace)
-        return value_norm  # NEW: Feature3(USD trace)
+    """Return a price-based ERC-20 USD estimate; ticker labels are ignored."""  # NEW: Feature3(USD trace)
     if price is not None:  # NEW: Feature3(USD trace)
         try:  # NEW: Feature3(USD trace)
             return value_norm * price  # NEW: Feature3(USD trace)
@@ -109,12 +108,10 @@ def _token_usd_value(symbol, value_norm, price, stablecoins):  # NEW: Feature3(U
 
 
 def _passes_token_usd_filter(value_norm, usd_value, min_token_usd, min_usd):  # NEW: Feature3(USD trace)
-    """Whether a token-transfer edge survives filtering once USD filtering
-    is active. Falls back to the existing min_token_usd heuristic when a
-    real USD value couldn't be computed (fail-safe)."""  # NEW: Feature3(USD trace)
+    """Only price-verified values can pass a USD threshold."""  # NEW: Feature3(USD trace)
     if usd_value is not None:  # NEW: Feature3(USD trace)
         return usd_value >= min_usd  # NEW: Feature3(USD trace)
-    return value_norm >= min_token_usd  # NEW: Feature3(USD trace)
+    return False  # NEW: TokenTriage - unpriced units are never compared to USD.
 
 
 def filter_eth_edges(df, min_eth, min_usd=None, price_fn=None):  # NEW: Feature3(USD trace)
@@ -159,13 +156,10 @@ def filter_eth_edges(df, min_eth, min_usd=None, price_fn=None):  # NEW: Feature3
 
 
 def filter_token_edges(df, min_usd, min_token_usd, stablecoins, price_fn=None):  # NEW: Feature3(USD trace)
-    """Given an already direction-filtered, legitimate (non-spoofed) ERC-20
-    transfers DataFrame, return the rows that should become graph edges
-    once USD filtering is active. Adds a `usd_value` column (stablecoins
-    treated as 1:1 USD; other tokens priced via `price_fn(contractAddress,
-    timeStamp)`, falling back to the existing min_token_usd heuristic when
-    a real price is unavailable). Callers only invoke this when min_usd is
-    not None."""  # NEW: Feature3(USD trace)
+    """Filter token graph edges by contract-address price only.
+
+    Compatibility parameters do not serve as USD valuation fallbacks.
+    """  # NEW: Feature3(USD trace)
     if df.empty:  # NEW: Feature3(USD trace)
         out = df.copy()  # NEW: Feature3(USD trace)
         out["usd_value"] = None  # NEW: Feature3(USD trace)
@@ -174,9 +168,6 @@ def filter_token_edges(df, min_usd, min_token_usd, stablecoins, price_fn=None): 
     out = df.copy()  # NEW: Feature3(USD trace)
 
     def _priced(row):  # NEW: Feature3(USD trace)
-        sym = row.tokenSymbol  # NEW: Feature3(USD trace)
-        if isinstance(sym, str) and sym.lower() in stablecoins:  # NEW: Feature3(USD trace)
-            return None  # stablecoin path is handled directly by _token_usd_value  # NEW: Feature3(USD trace)
         try:  # NEW: Feature3(USD trace)
             return price_fn(getattr(row, "contractAddress", ""), row.timeStamp) if price_fn else None  # NEW: Feature3(USD trace)
         except Exception:  # NEW: Feature3(USD trace)
@@ -627,11 +618,16 @@ class MultiHopTracer:
         start_block:   int   = 0,
         end_block:     int   = EtherscanClient.TRACE_MAX_BLOCK,
         seed_max_records: int = 0,
+        max_token_balance_queries: int = 10,
     ) -> dict:
         if start_block < 0 or end_block < start_block:
             raise ValueError("block range must satisfy 0 <= start_block <= end_block")
         if seed_max_records < 0:
             raise ValueError("seed_max_records cannot be negative")
+        if max_token_balance_queries < 0:
+            raise ValueError("max_token_balance_queries cannot be negative")
+        if min_token_usd < 0:
+            raise ValueError("min_token_usd cannot be negative")
 
         print(f"\n{'='*60}")
         print(f"  MULTI-HOP TRACE")
@@ -656,7 +652,11 @@ class MultiHopTracer:
         queue             = deque([(seed, 0, None)])
         visited           = set()
         all_bridge_events = []   # Stage 1: accumulate bridge events across all hops
-        token_flows       = []   # ERC-20 flows found across all hops
+        token_flows       = []   # Complete ERC-20 transfer evidence across all hops
+        token_position_rows = []
+        token_price_oracle = BatchTokenPriceOracle() if trace_tokens else None
+        token_balance_cache = TokenBalanceCache() if trace_tokens else None
+        notable_token_addresses = set()
         all_internal_txs  = []   # NEW: Feature4 — collect internal txs for clustering
         seed_candidate_edges = []  # NEW: RouteAmountMatching
         fetch_completeness = []  # NEW: TraceCompleteness
@@ -981,77 +981,128 @@ class MultiHopTracer:
                     erc20_df = self.normalizer.erc20_transfers(raw_erc20, current_addr)
 
                     if not erc20_df.empty:
-                        # ── Spoof token detection ─────────────────
-                        # Real token symbols contain only ASCII printable chars.
-                        # Homoglyph attacks use Unicode lookalikes (Lisu, Cyrillic,
-                        # etc.) to impersonate ETH, USDC, USDT etc.
-                        # Generic names like "ERC20" are also common scam contracts.
-                        GENERIC_SCAM_NAMES = {"erc20", "erc-20", "token", "coin",
-                                              "airdrop", "reward", "free"}
-                        def is_spoofed(sym: str) -> bool:
-                            if not isinstance(sym, str):
-                                return False
-                            # Non-ASCII character anywhere in the symbol
-                            if not sym.isascii():
-                                return True
-                            # Generic scam contract name
-                            if sym.lower() in GENERIC_SCAM_NAMES:
-                                return True
-                            return False
+                        erc20_df = erc20_df.copy()
+                        erc20_df["chain"] = self.chain
+                        erc20_df["hop_address"] = current_addr
+                        erc20_df["hop_depth"] = depth
+                        other_addresses = set(
+                            erc20_df["from"].dropna().astype(str).str.lower()
+                        ) | set(
+                            erc20_df["to"].dropna().astype(str).str.lower()
+                        )
+                        other_addresses.discard(current_addr)
+                        local_notable = {
+                            address for address in other_addresses
+                            if get_known_label(address, chain=self.chain).get("label")
+                        }
+                        notable_token_addresses.update(local_notable)
+                        prices = token_price_oracle.get_prices(
+                            self.chain,
+                            erc20_df["contractAddress"].dropna().astype(str).unique().tolist(),
+                        )
+                        position_records = build_token_positions(
+                            erc20_df,
+                            prices=prices,
+                            notable_addresses=local_notable,
+                            min_candidate_usd=Decimal(str(min_token_usd)),
+                        )
+                        fetch_scope_status = (
+                            "local_cap_reached"
+                            if fetch_record_cap and len(raw_erc20) >= fetch_record_cap
+                            else "bounded_range"
+                            if (
+                                start_block > 0
+                                or end_block < EtherscanClient.TRACE_MAX_BLOCK
+                            )
+                            else "pagination_exhausted_provider_unverified"
+                        )
+                        for position in position_records:
+                            position["start_block"] = start_block
+                            position["end_block"] = end_block
+                            position["history_scope_status"] = fetch_scope_status
+                        token_position_rows.extend(position_records)
+                        positions_by_contract = {
+                            row["contract_address"]: row for row in position_records
+                        }
+                        erc20_df["is_candidate"] = erc20_df["contractAddress"].map(
+                            lambda contract: bool(
+                                positions_by_contract.get(str(contract).lower(), {}).get("candidate")
+                            )
+                        )
+                        erc20_df["candidate_reasons"] = erc20_df["contractAddress"].map(
+                            lambda contract: ";".join(
+                                positions_by_contract.get(str(contract).lower(), {}).get(
+                                    "candidate_reasons", []
+                                )
+                            )
+                        )
+                        erc20_df["price_usd"] = erc20_df["contractAddress"].map(
+                            lambda contract: positions_by_contract.get(
+                                str(contract).lower(), {}
+                            ).get("price_usd")
+                        )
+                        erc20_df["price_status"] = erc20_df["contractAddress"].map(
+                            lambda contract: positions_by_contract.get(
+                                str(contract).lower(), {}
+                            ).get("price_status", "unpriced")
+                        )
+                        erc20_df["metadata_risk"] = erc20_df["contractAddress"].map(
+                            lambda contract: positions_by_contract.get(
+                                str(contract).lower(), {}
+                            ).get("metadata_risk")
+                        )
+                        erc20_df["evidence_status"] = "retained"
+                        token_flows.append(erc20_df)
 
-                        erc20_df["is_spoof"] = erc20_df["tokenSymbol"].apply(is_spoofed)
-                        spoofed = erc20_df[erc20_df["is_spoof"]]
-                        legit   = erc20_df[~erc20_df["is_spoof"]]
+                        for position in position_records:
+                            if position["metadata_risk"]:
+                                contract_rows = erc20_df[
+                                    erc20_df["contractAddress"]
+                                    == position["contract_address"]
+                                ]
+                                sent_rows = contract_rows[
+                                    contract_rows["direction"] == "out"
+                                ]
+                                recv_rows = contract_rows[
+                                    contract_rows["direction"] == "in"
+                                ]
+                                metadata_flag = {
+                                    "symbol": position["token_symbol"],
+                                    "contract_address": position["contract_address"],
+                                    "metadata_risk": position["metadata_risk"],
+                                    "sent_count": len(sent_rows),
+                                    "recv_count": len(recv_rows),
+                                    "sent_vol": float(
+                                        sent_rows["value_norm"].fillna(0).sum()
+                                    ),
+                                    "recv_vol": float(
+                                        recv_rows["value_norm"].fillna(0).sum()
+                                    ),
+                                    "role": (
+                                        "Outbound transfers observed; token intent "
+                                        "and recipient impact are unverified."
+                                        if len(sent_rows)
+                                        else "Inbound transfers observed; token intent "
+                                        "and recipient impact are unverified."
+                                    ),
+                                    "icon": "⚠️",
+                                }
+                                spoof_symbols.append(metadata_flag)
+                                print(
+                                    f"    [⚠️ TOKEN METADATA] "
+                                    f"{position['token_symbol']!r} "
+                                    f"({position['contract_address']}) "
+                                    f"{position['metadata_risk']}; "
+                                    f"out={len(sent_rows)} in={len(recv_rows)}"
+                                )
 
-                        if not spoofed.empty:
-                            for sym in spoofed["tokenSymbol"].unique():
-                                sym_rows   = spoofed[spoofed["tokenSymbol"] == sym]
-                                sent_count = int((sym_rows["direction"] == "out").sum())
-                                recv_count = int((sym_rows["direction"] == "in").sum())
-                                sent_vol   = float(sym_rows[sym_rows["direction"] == "out"]["value_norm"].sum())
-                                recv_vol   = float(sym_rows[sym_rows["direction"] == "in"]["value_norm"].sum())
-
-                                # Direction determines the investigative interpretation:
-                                # OUT → wallet actively sent fake tokens to victims (phishing operator)
-                                # IN  → wallet received fake tokens from third parties (spam/dust noise)
-                                # BOTH → mixed — worth examining individually
-                                if sent_count > 0 and recv_count == 0:
-                                    role = "ACTIVE SENDER — wallet distributed fake tokens to victims"
-                                    icon = "🔴"
-                                elif sent_count == 0 and recv_count > 0:
-                                    role = "RECEIVER ONLY — likely dust/spam noise, not operator"
-                                    icon = "🟡"
-                                else:
-                                    role = "BOTH DIRECTIONS — examine individually"
-                                    icon = "🟠"
-
-                                spoof_symbols.append({
-                                    "symbol":     sym,
-                                    "sent_count": sent_count,
-                                    "recv_count": recv_count,
-                                    "sent_vol":   sent_vol,
-                                    "recv_vol":   recv_vol,
-                                    "role":       role,
-                                    "icon":       icon,
-                                })
-
-                                print(f"    [{icon} SPOOF] '{sym}'  "
-                                      f"sent={sent_count} ({sent_vol:,.2f})  "
-                                      f"recv={recv_count} ({recv_vol:,.2f})")
-                                print(f"           → {role}")
-
-                        # Only process legitimate tokens going forward
-                        erc20_df = legit
-
-                        # Record significant token flows for the summary report
-                        # "Significant" = value_norm above min_token_usd threshold.
-                        # We use a rough USD proxy: USDT/USDC value_norm ≈ USD,
-                        # other tokens recorded by volume only (no price oracle).
-                        stablecoins = {"usdt", "usdc", "dai", "busd", "tusd",
-                                       "usdd", "frax", "gusd", "usdp", "lusd"}
+                        trace_contracts = {
+                            position["contract_address"]
+                            for position in position_records
+                            if position["trace_expansion_eligible"]
+                        }
                         sig_erc20 = erc20_df[
-                            erc20_df["tokenSymbol"].str.lower().isin(stablecoins) |
-                            (erc20_df["value_norm"] >= min_token_usd)
+                            erc20_df["contractAddress"].isin(trace_contracts)
                         ]
 
                         if include_seed_opposite_direction_candidates and depth == 0:  # NEW: RouteAmountMatching
@@ -1083,11 +1134,11 @@ class MultiHopTracer:
                         # active, so stablecoin/token flow is visible in the
                         # rendered graph (previously used only for BFS
                         # traversal + the token_flows summary table above).
-                        if min_usd is not None and not erc20_df.empty:  # NEW: Feature3(USD trace)
-                            tok_dir = erc20_df[  # NEW: Feature3(USD trace)
-                                erc20_df["direction"] == ("out" if direction == "forward" else "in")]  # NEW: Feature3(USD trace)
+                        if min_usd is not None and not sig_erc20.empty:  # NEW: Feature3(USD trace)
+                            tok_dir = sig_erc20[  # NEW: Feature3(USD trace)
+                                sig_erc20["direction"] == ("out" if direction == "forward" else "in")]  # NEW: Feature3(USD trace)
                             tok_sig = filter_token_edges(  # NEW: Feature3(USD trace)
-                                tok_dir, min_usd, min_token_usd, stablecoins, self._safe_token_price)  # NEW: Feature3(USD trace)
+                                tok_dir, min_usd, min_token_usd, set(), self._safe_token_price)  # NEW: Feature3(USD trace)
                             for _, tx in tok_sig.iterrows():  # NEW: Feature3(USD trace)
                                 if tx["from"] and tx["to"]:  # NEW: Feature3(USD trace)
                                     tok_record = {  # NEW: Feature3(USD trace)
@@ -1116,27 +1167,25 @@ class MultiHopTracer:
                                         )  # NEW: Feature3(USD trace)
 
                         if not sig_erc20.empty:
-                            sig_erc20 = sig_erc20.copy()
-                            sig_erc20["hop_address"] = current_addr
-                            sig_erc20["hop_depth"]   = depth
-                            token_flows.append(sig_erc20)
-
-                            # Print significant token flows
-                            for sym, grp in sig_erc20.groupby("tokenSymbol"):
+                            for contract, grp in sig_erc20.groupby("contractAddress"):
                                 total_out = grp[grp["direction"] == "out"]["value_norm"].sum()
                                 total_in  = grp[grp["direction"] == "in"]["value_norm"].sum()
                                 if total_out > 0:
-                                    print(f"    [🪙] TOKEN: {sym}  out={total_out:,.2f}  in={total_in:,.2f}")
+                                    symbol = grp["tokenSymbol"].iloc[0]
+                                    print(
+                                        f"    [🪙] TOKEN: {symbol} ({contract}) "
+                                        f"out={total_out:,.2f} in={total_in:,.2f}"
+                                    )
 
                         # Queue wallets that received tokens OUT from this wallet
                         # Skip DEX/bridge/CEX contracts — NodeClassifier halts them
                         if direction == "forward":
-                            erc20_next = erc20_df[
-                                erc20_df["direction"] == "out"
+                            erc20_next = sig_erc20[
+                                sig_erc20["direction"] == "out"
                             ]["to"].dropna()
                         else:
-                            erc20_next = erc20_df[
-                                erc20_df["direction"] == "in"
+                            erc20_next = sig_erc20[
+                                sig_erc20["direction"] == "in"
                             ]["from"].dropna()
             else:  # NEW: TraceCompleteness
                 fetch_completeness.append(self._fetch_completeness_entry(  # NEW: TraceCompleteness
@@ -1183,6 +1232,23 @@ class MultiHopTracer:
             pd.concat(token_flows, ignore_index=True)
             if token_flows else pd.DataFrame()
         )
+        token_positions, token_balance_query_summary = (
+            query_candidate_balances(
+                token_position_rows,
+                client=self.etherscan,
+                cache=token_balance_cache,
+                max_queries=max_token_balance_queries,
+                supported_chains=ETHERSCAN_ALLOWED_CHAINS,
+            )
+            if trace_tokens
+            else ([], {
+                "queried": 0, "cached": 0, "skipped": 0,
+                "deferred": 0, "deferred_daily_budget": 0,
+                "unsupported_chain": 0, "failed": 0, "selected": 0,
+                "candidate_count": 0, "balance_eligible_count": 0,
+                "daily_query_limit": TokenBalanceCache.DAILY_QUERY_LIMIT,
+            })
+        )
 
         # NEW: Feature4 + Feature2 — Enrich hops_df with clusters and sanctions
         if not hops_df.empty:
@@ -1209,7 +1275,17 @@ class MultiHopTracer:
             if hits > 0:
                 print(f"  [🚨] Sanctions screening: {int(hits)} direct hit(s) on OFAC SDN list")
 
-        summary            = self._build_summary(seed, hops_df, G, combined_token_df)
+        summary = self._build_summary(
+            seed, hops_df, G, combined_token_df, token_positions=token_positions
+        )
+        summary["token_balance_queries"] = token_balance_query_summary
+        summary["token_price_states"] = {
+            status: sum(
+                1 for position in token_positions
+                if position.get("price_status") == status
+            )
+            for status in ("available", "unpriced", "stale", "failed")
+        }
         peel_chain_result  = self._assess_trace_peel_chains(G, hops_df)  # NEW: PeelChainEvidence
 
         # ── Export unknown high-volume addresses ──────────────────
@@ -1266,6 +1342,23 @@ class MultiHopTracer:
             fetch_completeness_summary["coverage_note"] += (
                 " The requested block range excludes activity outside its bounds."
             )
+        token_triage_coverage = _token_triage_coverage(
+            trace_tokens, fetch_completeness, start_block, end_block
+        )
+        token_triage_status = token_triage_coverage["status"]
+        summary["token_triage"] = {
+            **token_triage_coverage,
+            "transfer_event_count": (
+                len(combined_token_df)
+                if token_triage_status == "available" else None
+            ),
+            "position_count": (
+                len(token_positions)
+                if token_triage_status == "available" else None
+            ),
+            "balance_queries": token_balance_query_summary,
+            "price_states": summary["token_price_states"],
+        }
         return {
             "seed":                seed,
             "chain":               self.chain,
@@ -1275,6 +1368,11 @@ class MultiHopTracer:
             "summary":             summary,
             "bridge_events":       combined_bridge_df,
             "token_flows":         combined_token_df,
+            "token_positions":    token_positions,
+            "token_balance_queries": token_balance_query_summary,
+            "token_price_states": summary["token_price_states"],
+            "token_triage_status": token_triage_status,
+            "token_triage_coverage": token_triage_coverage,
             "peel_chain_evidence": peel_chain_result["assessments"],  # NEW: PeelChainEvidence
             "peel_chain_cycles_excluded": peel_chain_result["cycles_excluded"],  # NEW: PeelChainEvidence
             "exchange_paths": route_paths,  # NEW: RouteAmountMatching
@@ -1872,23 +1970,34 @@ class MultiHopTracer:
 
     # ── SUMMARY BUILDER ──────────────────────────────────────────
 
-    def _build_summary(self, seed, hops_df, G, token_df: pd.DataFrame = None) -> dict:
+    def _build_summary(
+        self,
+        seed,
+        hops_df,
+        G,
+        token_df: pd.DataFrame = None,
+        token_positions: list[dict] | None = None,
+    ) -> dict:
         if hops_df.empty:
             return {}
 
-        token_summary       = {}   # all tokens (raw, for data export)
-        token_summary_clean = {}   # signal tokens only (for printed report)
-
-        if token_df is not None and not token_df.empty:
-            for sym, grp in token_df.groupby("tokenSymbol"):
-                out_vol = float(grp[grp["direction"] == "out"]["value_norm"].sum())
-                in_vol  = float(grp[grp["direction"] == "in"]["value_norm"].sum())
-                entry   = {"volume_out": out_vol, "volume_in": in_vol,
-                           "tx_count": len(grp)}
-                token_summary[sym] = entry
-
-                if self._is_signal_token(sym, out_vol, in_vol):
-                    token_summary_clean[sym] = entry
+        token_summary = {}
+        token_summary_clean = {}
+        positions = token_positions or []
+        for position in positions:
+            key = (
+                f"{position['chain']}:{position['wallet_address']}:"
+                f"{position['contract_address']}"
+            )
+            entry = {
+                **position,
+                "volume_out": float(Decimal(position["outgoing_units"] or "0")),
+                "volume_in": float(Decimal(position["incoming_units"] or "0")),
+                "tx_count": position["transfer_count"],
+            }
+            token_summary[key] = entry
+            if position.get("candidate_status") == "value_candidate":
+                token_summary_clean[key] = entry
 
         spoof_addresses = (
             hops_df[hops_df["spoof_tokens"].apply(lambda x: len(x) > 0)]["address"].tolist()
@@ -1908,10 +2017,16 @@ class MultiHopTracer:
             ),
             "total_eth_traced":       sum(  # NEW: Feature3(USD trace)
                 self._native_edge_weight(G, u, v) for u, v in G.edges()),  # NEW: Feature3(USD trace)
-            "token_symbols_seen":     list(token_summary_clean.keys()),
+            "token_symbols_seen":     [
+                f"{entry.get('token_symbol') or 'Unknown'} "
+                f"({entry.get('contract_address')})"
+                for entry in token_summary_clean.values()
+            ],
             "token_summary":          token_summary_clean,
             "token_summary_all":      token_summary,
             "spoof_token_addresses":  spoof_addresses,
+            "token_metadata_review_addresses": spoof_addresses,
+            "token_positions": positions,
         }
 
     # ── REPORT PRINTER ───────────────────────────────────────────
@@ -2060,25 +2175,32 @@ class MultiHopTracer:
                 # Show spoof tokens detected at this hop
                 spoofs = hop.get("spoof_tokens", [])
                 if spoofs:
-                    print(f"    ⚠️  SPOOF TOKENS ({len(spoofs)}):")
+                    print(f"    ⚠️  TOKEN METADATA REVIEW FLAGS ({len(spoofs)}):")
                     for s in spoofs:
                         if isinstance(s, dict):
-                            print(f"       {s['icon']} '{s['symbol']}'  "
+                            print(f"       {s['icon']} '{s['symbol']}' "
+                                  f"({s.get('contract_address', 'contract unavailable')}) "
+                                  f"[{s.get('metadata_risk', 'metadata heuristic')}]  "
                                   f"sent={s['sent_count']} ({s['sent_vol']:,.2f})  "
                                   f"recv={s['recv_count']} ({s['recv_vol']:,.2f})")
                             print(f"          → {s['role']}")
                         else:
                             print(f"       ⚠️  {s}")
 
-                # Show token flows at this hop — signal tokens only
+                # Show price-qualified token candidates at this hop.
                 if not token_df.empty and "hop_address" in token_df.columns:
                     hop_tokens = token_df[token_df["hop_address"] == hop["address"]]
                     if not hop_tokens.empty:
-                        for sym, grp in hop_tokens.groupby("tokenSymbol"):
+                        candidate_tokens = hop_tokens[hop_tokens["is_candidate"]]
+                        for contract, grp in candidate_tokens.groupby("contractAddress"):
                             out_v = grp[grp["direction"] == "out"]["value_norm"].sum()
                             in_v  = grp[grp["direction"] == "in"]["value_norm"].sum()
-                            if self._is_signal_token(sym, out_v, in_v):
-                                print(f"    🪙 {sym:<8}      in={in_v:>12,.2f}  out={out_v:>12,.2f}")
+                            symbol = grp["tokenSymbol"].iloc[0]
+                            status = grp["price_status"].iloc[0]
+                            print(
+                                f"    🪙 {symbol} ({contract}) in={in_v:,.6f} "
+                                f"out={out_v:,.6f} price={status}"
+                            )
 
         # ── Token flow summary — signal tokens only ───────────────
         token_summary     = summary.get("token_summary", {})
@@ -2092,12 +2214,99 @@ class MultiHopTracer:
                 print(f"  {suppressed} spam/airdrop/URL tokens suppressed — "
                       f"all tokens saved to token_flows CSV")
             print(f"{'─'*60}")
-            print(f"  {'Symbol':<12} {'Vol Out':>15} {'Vol In':>15} {'Txs':>6}")
-            print(f"  {'──────':<12} {'───────':>15} {'──────':>15} {'───':>6}")
-            for sym, stats in sorted(token_summary.items(),
-                                     key=lambda x: x[1]["volume_out"], reverse=True):
-                print(f"  {sym:<12} {stats['volume_out']:>15,.2f} "
-                      f"{stats['volume_in']:>15,.2f} {stats['tx_count']:>6}")
+            print(f"  {'Token / contract':<54} {'Vol Out':>15} {'Vol In':>15} {'Txs':>6}")
+            for key, stats in sorted(
+                token_summary.items(),
+                key=lambda item: item[1]["volume_out"],
+                reverse=True,
+            ):
+                identity = (
+                    f"{stats.get('token_symbol') or 'Unknown'} "
+                    f"{stats.get('contract_address')}"
+                )
+                print(
+                    f"  {identity[:54]:<54} "
+                    f"{stats['volume_out']:>15,.6f} "
+                    f"{stats['volume_in']:>15,.6f} {stats['tx_count']:>6}"
+                )
+
+        query_counts = result.get("token_balance_queries", {})
+        triage_status = result.get("token_triage_status", "unavailable")
+        triage_positions = result.get("token_positions", [])
+        print(f"\n  ERC-20 triage: {triage_status}")
+        if triage_status == "available":
+            print(
+                f"  {len(token_df)} transfer events · "
+                f"{len(triage_positions)} chain/wallet/contract positions"
+            )
+            print(
+                "  Net units are transfer-derived over the fetched range, not an "
+                "authoritative balance; USD estimates use current contract prices."
+            )
+        if query_counts:
+            print(
+                "\n  Token balance checks: "
+                f"{query_counts.get('queried', 0)} queried, "
+                f"{query_counts.get('cached', 0)} cached, "
+                f"{query_counts.get('deferred', 0)} deferred by per-trace budget, "
+                f"{query_counts.get('deferred_daily_budget', 0)} deferred by daily budget, "
+                f"{query_counts.get('failed', 0)} failed, "
+                f"{query_counts.get('unsupported_chain', 0)} unsupported chain, "
+                f"{query_counts.get('skipped', 0)} not eligible"
+            )
+        for position in triage_positions:
+            net_units = position.get("net_units")
+            net_raw = position.get("net_raw")
+            gross_units = position.get("gross_flow_units")
+            gross_usd = position.get("gross_flow_usd")
+            net_usd = position.get("net_position_usd_estimate")
+            price_usd = position.get("price_usd")
+            balance_value = (
+                f"{position.get('balance_units')} units "
+                f"({position.get('balance_raw')} raw)"
+                if position.get("balance_status") == "available"
+                else position.get("balance_error") or "no confirmed balance"
+            )
+            print(
+                f"    {position.get('chain')} {position.get('wallet_address')} | "
+                f"{position.get('token_symbol') or 'Unknown'} "
+                f"{position.get('contract_address')}"
+            )
+            print(
+                f"      transfers={position.get('transfer_count', 0)} "
+                f"net={net_units if net_units is not None else 'unavailable'} "
+                f"(raw={net_raw if net_raw is not None else 'unavailable'}) | "
+                f"gross={gross_units if gross_units is not None else 'unavailable'} "
+                f"(estimate_usd={gross_usd if gross_usd is not None else 'unavailable'}) "
+                f"net_estimate_usd={net_usd if net_usd is not None else 'unavailable'}"
+            )
+            print(
+                f"      price={position.get('price_status')} "
+                f"value_usd={price_usd if price_usd is not None else 'unavailable'} "
+                f"source={position.get('price_source') or 'unavailable'} "
+                f"retrieved={position.get('price_retrieved_at') or 'unavailable'}"
+            )
+            print(
+                f"      candidate={position.get('candidate_status')} "
+                f"reasons={','.join(position.get('candidate_reasons') or [])} "
+                f"metadata_review={position.get('metadata_risk') or 'none'}"
+            )
+            print(
+                f"      balance_query={position.get('balance_query_status')} "
+                f"balance={balance_value} "
+                f"tag={position.get('balance_snapshot_tag') or 'not queried'} "
+                f"retrieved={position.get('balance_retrieved_at') or 'unavailable'}"
+            )
+            print(
+                f"      counterparties="
+                f"{','.join(position.get('counterparties') or []) or 'none observed'} "
+                f"notable={','.join(position.get('notable_counterparties') or []) or 'none'}"
+            )
+        if triage_status == "available" and triage_positions:
+            print(
+                "  Token balance queries read the latest available state; "
+                "they are not pinned to the history end block."
+            )
 
         # ── Cross-chain bridge section ────────────────────────────
         if not bridge_df.empty:
@@ -2526,6 +2735,42 @@ def _non_negative_int(value):
     return parsed
 
 
+def _token_triage_coverage(trace_tokens, entries, start_block, end_block):
+    erc20_fetches = [
+        entry for entry in entries
+        if entry.get("transaction_type") == "erc20"
+    ]
+    if not trace_tokens:
+        return {
+            "status": "disabled",
+            "reason": "disabled_by_request",
+            "coverage_status": "disabled",
+            "fetches": [],
+        }
+    if not erc20_fetches:
+        return {
+            "status": "unavailable",
+            "reason": "no_erc20_fetches",
+            "coverage_status": "not_fetched",
+            "fetches": [],
+        }
+    if any(entry.get("local_limit_reached") for entry in erc20_fetches):
+        coverage_status = "local_cap_reached"
+    elif (
+        start_block > 0
+        or end_block < EtherscanClient.TRACE_MAX_BLOCK
+    ):
+        coverage_status = "bounded_range_provider_unverified"
+    else:
+        coverage_status = "pagination_exhausted_provider_unverified"
+    return {
+        "status": "available",
+        "reason": None,
+        "coverage_status": coverage_status,
+        "fetches": erc20_fetches,
+    }
+
+
 def _parse_trace_cli_args(argv):
     parser = argparse.ArgumentParser(
         description="Trace native-asset and token flows across wallet hops."
@@ -2547,6 +2792,12 @@ def _parse_trace_cli_args(argv):
         type=_non_negative_int,
         default=0,
         help="maximum records per type at the seed (0 means unlimited)",
+    )
+    parser.add_argument(
+        "--max-token-balance-queries",
+        type=_non_negative_int,
+        default=10,
+        help="maximum new Etherscan tokenbalance calls per trace",
     )
     parser.add_argument(
         "--no-token-tracing",
@@ -2579,7 +2830,69 @@ def _parse_trace_cli_args(argv):
         "end_block": args.end_block,
         "seed_max_records": args.seed_record_cap,
         "trace_tokens": args.trace_tokens,
+        "max_token_balance_queries": args.max_token_balance_queries,
     }
+
+
+def write_token_triage_artifacts(result, out_dir, short, direction):
+    token_df = result.get("token_flows", pd.DataFrame())
+    token_positions = result.get("token_positions", [])
+    os.makedirs(out_dir, exist_ok=True)
+
+    if not token_df.empty:
+        token_path = os.path.join(out_dir, f"token_flows_{short}_{direction}.csv")
+        token_df.to_csv(token_path, index=False)
+        print(f"[+] Complete token transfer evidence saved: {token_path}")
+
+        candidate_mask = (
+            token_df["is_candidate"].fillna(False).astype(bool)
+            if "is_candidate" in token_df
+            else pd.Series(False, index=token_df.index)
+        )
+        candidate_df = token_df.loc[candidate_mask]
+        candidate_path = os.path.join(
+            out_dir, f"token_flows_{short}_{direction}_candidates.csv"
+        )
+        candidate_df.to_csv(candidate_path, index=False)
+        print(f"[+] Token candidate transfer rows saved: {candidate_path}")
+
+        signal_path = os.path.join(
+            out_dir, f"token_flows_{short}_{direction}_signal.csv"
+        )
+        candidate_df.to_csv(signal_path, index=False)
+
+    if token_positions:
+        positions_path = os.path.join(
+            out_dir, f"token_positions_{short}_{direction}.csv"
+        )
+        pd.DataFrame(token_positions).to_csv(positions_path, index=False)
+        print(f"[+] Contract-keyed token triage saved: {positions_path}")
+
+    import json
+    token_triage_path = os.path.join(
+        out_dir, f"token_triage_{short}_{direction}.json"
+    )
+    token_triage_payload = {
+        "status": result.get("token_triage_status", "unavailable"),
+        "reason": result.get("token_triage_coverage", {}).get("reason"),
+        "coverage_status": result.get("token_triage_coverage", {}).get(
+            "coverage_status", "unknown"
+        ),
+        "transfer_event_count": (
+            len(token_df)
+            if result.get("token_triage_status") == "available" else None
+        ),
+        "positions": token_positions,
+        "balance_queries": result.get("token_balance_queries", {}),
+        "price_states": result.get("token_price_states", {}),
+        "fetch_scope": result.get("fetch_scope", {}),
+        "fetches": result.get("token_triage_coverage", {}).get("fetches", []),
+    }
+    temporary_path = f"{token_triage_path}.tmp"
+    with open(temporary_path, "w", encoding="utf-8") as token_triage_file:
+        json.dump(token_triage_payload, token_triage_file, ensure_ascii=False)
+    os.replace(temporary_path, token_triage_path)
+    print(f"[+] Token triage status saved: {token_triage_path}")
 
 
 def main(argv=None):
@@ -2600,6 +2913,7 @@ def main(argv=None):
         end_block=options["end_block"],
         seed_max_records=options["seed_max_records"],
         trace_tokens=options["trace_tokens"],
+        max_token_balance_queries=options["max_token_balance_queries"],
     )
     tracer.print_trace(result)
 
@@ -2653,27 +2967,7 @@ def main(argv=None):
         bridge_df.to_csv(bridge_path, index=False)
         print(f"[+] Bridge events saved: {bridge_path}")
 
-    token_df = result.get("token_flows", pd.DataFrame())
-    if not token_df.empty:
-        # Full token flows (all tokens including spam) — for completeness
-        token_path = os.path.join(out_dir, f"token_flows_{short}_{direction}.csv")
-        token_df.to_csv(token_path, index=False)
-        print(f"[+] Token flows saved (all): {token_path}")
-
-        # Signal-only token flows — filtered, ready for report use
-        signal_df = token_df[
-            token_df.apply(
-                lambda r: MultiHopTracer._is_signal_token(
-                    r["tokenSymbol"],
-                    r["value_norm"] if r["direction"] == "out" else 0.0,
-                    r["value_norm"] if r["direction"] == "in"  else 0.0,
-                ), axis=1
-            )
-        ]
-        if not signal_df.empty:
-            signal_path = os.path.join(out_dir, f"token_flows_{short}_{direction}_signal.csv")
-            signal_df.to_csv(signal_path, index=False)
-            print(f"[+] Token flows saved (signal only): {signal_path}")
+    write_token_triage_artifacts(result, out_dir, short, direction)
 
 
 if __name__ == "__main__":

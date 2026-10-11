@@ -1167,14 +1167,30 @@ structured summary, PDF, and dashboard output contracts are documented in
 [CANONICAL_CONTRACTS.md](./CANONICAL_CONTRACTS.md).
 
 **Resolution status: implementation complete; blocker remains open pending
-broader operational validation.** A live spot-check of one wallet succeeded:
-its opening and closing RPC snapshots were available at the requested blocks,
-and the fetched ETH history, fees, and closing balance reconciled exactly in
-wei. The overall result remained `partial`; Etherscan pagination was complete
-but provider-side completeness was unverified. This does not establish
-completeness across wallets or production surface parity. Do not mark the
-blocker complete until those checks are performed. No ERC-20 token-triage work
-is included.
+broader operational validation.** One live wallet was checked through the
+CLI and local dashboard in separate runs ending at different blocks. Their
+balance-sheet values and statuses agreed with each run's structured data.
+Provider-side history completeness remains unverified, and the overall result
+must remain `partial`; no wider wallet set or production deployment was
+validated. See [CURRENT_STATE.md](./CURRENT_STATE.md) and the
+[balance-sheet audit](./docs/balance_sheet_audit_2026-10-08.md).
+
+### Next accuracy priority — ERC-20 token triage
+
+Candidate-first token triage is implemented and merged into local `main` as
+`05485a4` (not pushed).
+Offline coverage verifies event-preserving normalization/pagination,
+contract-keyed raw-unit positions and current-price estimates, candidate-only
+balance-query selection and budgets, separately retained all-event and
+candidate outputs, unavailable-versus-empty API behavior, and the dashboard
+view model. The full Python suite passes (748); the focused token/trace/API/
+contract suites pass (338, including 233 API endpoint tests); 154 frontend
+tests pass; and the production build
+succeeds with the existing large-bundle advisory. No live token-provider run
+has been performed. Etherscan history completeness, runtime provider behavior,
+and the overall account daily quota remain unverified. Details and remaining
+limits are in the
+[ERC-20 triage audit](./docs/erc20_token_triage_audit_2026-10-09.md).
 
 **Recipient-label follow-up (October 10, 2026):** Etherscan page checks for the
 three saved top recipients identified two Binance Deposit addresses and one
@@ -1192,37 +1208,22 @@ none of those recipients were labeled in the local data, not that none have
 Etherscan or other external labels. Provider completeness and live wallet
 behavior remain unverified.
 
-For the separate `0xe8b6…169e` saved-wallet review, the exact-wei equation
-reconciles to zero while the overall investigation remains `partial` and
-Etherscan provider completeness is unverified. Interpret `reconciled` as
-arithmetic agreement between fetched history and the pinned balance snapshot,
-not proof of provider-side completeness.
-
-**Operational check (October 10, 2026):** A live run of
-`0xe8b6…169e` covered blocks 0–26,163,223; 69 normal transactions were
-available, internal history was empty, and RPC returned an available zero
-opening balance at block 0 plus an end-block balance. Exact received, outflow,
-fee, and closing-balance wei values matched the saved run, with zero residual.
-The terminal report and structured summary agreed. Targeted Python tests
-passed (62), dashboard formatting tests passed (7), and the production build
-passed with the existing large-chunk advisory. A live/deployed dashboard
-render and independent Etherscan completeness remain unverified; the blocker
-therefore remains open.
-
-**Current status snapshot (October 9, 2026):** Phase 0 is complete. Phases 1–2
-have substantial evidence and chain-aware identity foundations; the Layer 1
-static-label change is committed.
+**Current status snapshot (October 11, 2026):** Phase 0 is complete. Phases 1–2
+have substantial evidence and chain-aware identity foundations. The native-ETH
+balance sheet is implemented; one live dashboard/CLI validation showed parity,
+but provider completeness remains unverified and the result remains `partial`.
+ERC-20 triage is implemented and merged locally; offline tests pass, but no
+live token-provider validation has been run.
 Phase 3 remains incomplete. Phase 4's
 analyst-feedback workflow is implemented, while retrospective calibration is
 unverified. Phase 5 has a working bounded on-demand release; Phases 6–7 retain
 reporting, export, chain-of-custody, and grounded publication work. The wallet
-balance-sheet accuracy audit remains a critical release blocker pending
-operational validation. The ERC-20 token-triage audit follows it; see their
+balance-sheet accuracy blocker remains open pending broader operational
+validation. See the
 [balance-sheet](./docs/balance_sheet_audit_2026-10-08.md) and
-[token-triage](./docs/erc20_token_triage_audit_2026-10-09.md) handoffs. Resolve
-and verify the balance-sheet blocker before taking the token-triage item or
-other roadmap features. See the current handoff at the end of this section for
-the recommended order.
+[token-triage](./docs/erc20_token_triage_audit_2026-10-09.md) audits and the
+current handoff at the end of this section for remaining validation and
+accuracy work.
 
 Phase 0 scope audit is complete; findings and limitations are recorded in
 [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Canonical contracts are implemented
@@ -1342,28 +1343,25 @@ The user considers AI comparison complete and wants to move on; retain these
 outcomes as limitations and do not schedule further comparison work unless
 the user reopens the feature.
 
-**Current remaining work and recommended order (October 9, 2026):**
+**Current remaining work and recommended order (October 11, 2026):**
 
-0. **Critical blocker — repair and verify wallet balance-sheet accounting
-   first.** Follow the ordered plan and
-   acceptance criteria in
-   [docs/balance_sheet_audit_2026-10-08.md](./docs/balance_sheet_audit_2026-10-08.md).
-   This is a production accuracy issue, not optional polish.
-1. **Next accuracy priority — implement ERC-20 token triage after the balance
-   sheet and before other roadmap work.** Follow
-   [docs/erc20_token_triage_audit_2026-10-09.md](./docs/erc20_token_triage_audit_2026-10-09.md);
-   specifically validate token identity, transfer completeness, selection
-   reasons, retained dust counterparties, price coverage, and API-call budget.
-2. Close the partial/unverified Phase 1–4 gaps identified in the October 6
-   acceptance review; do not treat code presence as acceptance.
-3. Continue Phase 3 accuracy work with path-level false-positive fixtures for
+1. Continue native-ETH operational validation across representative wallets.
+   Keep provider completeness explicitly unverified unless independent evidence
+   establishes it; do not promote a `partial` result to complete based only on
+   arithmetic reconciliation.
+2. Validate ERC-20 triage with a rate-limited live wallet and inspect the
+   outputs end to end. Etherscan event completeness and account-wide daily
+   budget remain unverified; see the token-triage audit.
+3. Close the partial/unverified Phase 1–4 acceptance gaps identified in the
+   Phase 1–4 review; do not treat code presence as acceptance.
+4. Continue Phase 3 accuracy work with path-level false-positive fixtures for
    routing noise, dust, and other meaningful-path risks, using
    [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md) as the output
    contract.
-4. For Phase 4, use the persisted analyst feedback to evaluate signal quality
+5. For Phase 4, use the persisted analyst feedback to evaluate signal quality
    before claiming score calibration is complete. Keep this distinct from the
    already implemented feedback-collection workflow.
-5. Continue Phase 6 reporting, export, and chain-of-custody work after the
+6. Continue Phase 6 reporting, export, and chain-of-custody work after the
    higher-priority accuracy gaps are bounded. Phase 7 remains future work.
 
 The Layer 1 chain-label implementation described under Phase 2 is committed

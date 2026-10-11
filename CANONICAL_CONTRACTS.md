@@ -415,10 +415,35 @@ contract only; no ERC-20 ledger is implied.
   "clusters": [],
   "exposures": [],
   "summary": {},
+  "token_triage": {
+    "status": "available",
+    "coverage_status": "pagination_exhausted_provider_unverified",
+    "transfer_event_count": 0,
+    "positions": [],
+    "balance_queries": {},
+    "price_states": {},
+    "fetch_scope": {},
+    "fetches": [{
+      "address": "0xabc...",
+      "transaction_type": "erc20",
+      "records_returned": 0,
+      "status": "returned_below_local_limit_provider_completeness_unverified"
+    }]
+  },
   "warnings": [],
   "errors": []
 }
 ```
+
+`token_triage.status` is `available`, `disabled`, or `unavailable`; `available`
+requires at least one successful ERC-20 history fetch. A missing fetch or
+artifact must not be represented as an available empty result.
+`coverage_status` and per-address/type `fetches` keep range/cap state distinct
+from unverified provider completeness. Positions are scoped by chain, wallet,
+and token contract. They retain raw integer balances/net flows, display units,
+price source/status/retrieval time, balance source/tag/retrieval time,
+candidate/exclusion reasons, and fetch block scope. The legacy trace nodes,
+edges, and summary fields remain unchanged.
 
 ### 7.1 Trace node
 

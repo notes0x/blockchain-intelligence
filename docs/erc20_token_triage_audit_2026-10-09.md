@@ -1,7 +1,7 @@
 # ERC-20 Token Triage Audit
 
 **Date:** October 9, 2026
-**Status:** Accuracy and API-efficiency priority; audit only, no implementation changes made
+**Status:** Offline implementation complete; operational validation pending
 **Scope:** ERC-20 transfer collection, token identification, candidate triage,
 per-token balances, price estimates, spam/dust handling, and trace output
 
@@ -222,6 +222,51 @@ acceptance criteria directly; no additional spec file is required to begin.
 - [Etherscan `tokentx`: Get ERC-20 Token Transfers by Address](https://docs.etherscan.io/api-reference/endpoint/tokentx) — transfer endpoint and fields including contract, raw value, decimals, sender, recipient, timestamp, and transaction hash.
 - [Etherscan `tokenbalance`: Get ERC20-Token Account Balance for TokenContractAddress](https://docs.etherscan.io/api-reference/endpoint/tokenbalance) — single-token balance endpoint for a wallet and token contract.
 
-The next agent should use this audit, together with the existing roadmap and
-repository contracts, as the implementation handoff. The placeholder filename
-does not indicate missing work or block implementation.
+## Resolution status — October 11, 2026
+
+The candidate-first token-triage implementation is present in the feature
+worktree and has deterministic offline tests. Implemented: event-level ERC-20
+identity with overlap pagination handling; raw-unit net/gross positions keyed
+by chain, wallet, and contract; first/last observation times and fetch range;
+contract-keyed batch current-price estimates; visible unpriced/failed states;
+retained all-event and separate candidate CSV outputs; notable counterparty
+and metadata review annotations; candidate-only `tokenbalance` reads with a
+shared per-client 3 calls/second limiter, persistent feature-specific daily
+budget, and short-lived balance cache; and trace API/CLI/dashboard surfaces.
+Unavailable triage artifacts fail closed rather than becoming an empty result.
+Existing trace edges/nodes and legacy candidate CSV name are preserved.
+
+Offline validation passes the full Python suite (748), the frontend suite
+(154), and the production Vite build; the focused triage/trace/API/contract set
+passes 338, including 233 API endpoint tests. The production build retains the
+existing large-chunk advisory.
+
+| Acceptance criterion | Regression coverage / current evidence |
+|---|---|
+| Use Etherscan `account/tokentx`; do not balance-query before candidate selection | The trace path calls paged `tokentx`; candidate-only balance selection is covered by `test_balance_reads_are_candidate_only_rate_limited_by_budget_and_cached`. |
+| Zero net but material gross flow remains a candidate | `test_zero_net_but_material_gross_flow_remains_balance_candidate`. |
+| Notable-sender dust remains visible but is not balance-query eligible | `test_notable_sender_dust_stays_visible_but_is_not_balance_query_eligible`; the all-event CSV test retains dust rows. |
+| Same ticker contracts remain separate; ticker alone grants no stablecoin value | `test_position_groups_by_chain_wallet_and_contract_not_symbol` and the existing token USD filter tests. |
+| Repeated events survive, overlapping pages deduplicate | Normalizer event-ID tests and `test_token_page_pagination_preserves_repeated_events_and_deduplicates_overlap`. |
+| Raw-unit arithmetic, decimals, chain/wallet/contract identity, and time/range scope | Position tests cover raw/net units and first/last timestamps; trace positions and artifact carry the requested block scope and scope status. |
+| Batch pricing is contract-keyed; stale/unpriced/failed values do not become USD zero | Contract-keyed batch/cache test and `test_expired_price_cache_is_reported_as_stale_and_not_used_for_valuation`. |
+| Candidate-only balance queries use rate limiter, allowlist, cache, and daily/per-trace budgets | Candidate/cache, 3 calls/second limiter, unsupported-chain, and daily-budget tests. |
+| All transfer rows stay separate from the candidate view, with reasons/counterparties | Artifact test verifies both event rows and candidate subset; non-candidates receive `no_candidate_trigger`; positions retain sender/recipient counterparties. |
+| API/dashboard distinguish unavailable from empty; legacy graph fields remain | API artifact/missing-artifact tests, frontend normalization tests, and production build. |
+
+No live token-triage run was performed, so live provider responses, actual
+Etherscan `tokentx` coverage, and runtime budget behavior remain unverified.
+The feature daily budget applies only to this feature's tokenbalance reads and
+does not prove the account-wide Etherscan daily quota. `tokenbalance` uses the
+`latest` tag and is not pinned to the trace end block; therefore it is a
+sampled current state, not a same-block reconciliation. Current-price
+valuations are estimates, not historical prices. Candidate selection includes
+material priced gross flow or net estimate plus review reasons; suspicious
+metadata and notable counterparties do not by themselves trigger tokenbalance
+calls. Deeper tracing expansion is restricted to material price-qualified
+contracts.
+
+The criteria for externally verified provider completeness and live end-to-end
+behavior are not satisfied by offline tests. Do not interpret fetched-range
+net units as authoritative holdings. Preserve these limitations in analyst
+reports.
