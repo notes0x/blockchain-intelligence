@@ -8,6 +8,14 @@ runs, which ended at different blocks. The investigation remained `partial`.
 This does not establish Etherscan history completeness, broader-wallet
 reliability, or deployed production parity.
 
+Two further saved flagged wallets were exercised on October 11 through the
+text-report and JSON-summary pipeline with a 100-normal-row cap. Both had
+available historical opening and end-block balances, hit the normal-history
+cap, and remained `partial` with residual unavailable. Text and JSON amounts
+matched. This broadens fail-closed operational evidence to three wallets but
+does not establish provider completeness or dashboard parity for the two new
+wallets. See the additional checks in the balance-sheet audit.
+
 ERC-20 triage retains fetched events by event identity, computes exact
 chain/wallet/contract positions, batch-prices by contract, ranks material
 flow/net candidates before querying `tokenbalance`, and writes separate

@@ -311,6 +311,35 @@ Python source, transfer, and summary suites passed (62 tests); the full suites
 were not rerun for these spot-checks. A production deployment was not
 exercised. The roadmap blocker therefore remains open.
 
+**Additional bounded wallet checks (October 11, 2026):** two addresses from
+the saved April 1 flagged-wallet data were checked over blocks
+24,783,700–26,169,557/26,169,561 using the Python investigation pipeline's
+text report and structured JSON summary. Normal history was deliberately
+capped at 100 rows; this cap was reached for both wallets, so neither result
+claims a complete ledger or computes a reconciliation residual.
+
+| Wallet | Normal / internal history | Opening balance at block 24,783,700 | Received | Outflows | Fees | Closing balance | Result |
+|---|---|---:|---:|---:|---:|---:|---|
+| `0x8e5a…f743` | 100 / 0; normal partial, internal empty | 13,072,087,843,444 wei | 188,774,571,228,090,763,009 wei | 188,774,304,066,166,546,609 wei | 257,104,015,508,144 wei | 43,543,159,405,440 wei | `partial`; residual unavailable |
+| `0xa9ac…4573` | 100 / 79; normal partial, internal available | 64,790,063,343,094,839,403,887 wei | 314,606,756,646,320,258,734 wei | 339,878,946,800,000,000,000 wei | 2,331,740,734,509,478 wei | 38,555,212,281,747,133,655,337 wei | `partial`; residual unavailable |
+
+The opening historical RPC reads succeeded at the requested start block; both
+end snapshots were pinned to their respective recorded end blocks. For both
+runs the text report and generated `investigation_summary.json` agree on the
+amounts, blocks, and `partial` status. The prior saved flagged-wallet CSV
+contains scan-window `total_eth_observed` values (5.960903 ETH and
+404.808751 ETH respectively), not prior balance-sheet summaries; no comparable
+before CLI/JSON balance-sheet snapshot exists for these two wallets.
+
+For bounded execution, ENS resolution was disabled on the label enricher;
+the local static/supplement labels remained available. No dashboard request or
+production deployment was exercised for these two wallets. The legacy ERC-20
+history call also reported 1,000 rows despite a requested 100-row cap; this
+does not affect the native-ETH balance-sheet rows above and is not fixed by
+this audit. Provider-side Etherscan completeness remains unverified for every
+endpoint. These checks broaden operational evidence to three wallets, but do
+not close the roadmap blocker.
+
 ### Follow-up — manual recipient labels (October 10, 2026)
 
 Review of the saved investigation CSVs and summary found three unique native

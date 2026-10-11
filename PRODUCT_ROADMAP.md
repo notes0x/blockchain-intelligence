@@ -1176,6 +1176,15 @@ must remain `partial`; no wider wallet set or production deployment was
 validated. See [CURRENT_STATE.md](./CURRENT_STATE.md) and the
 [balance-sheet audit](./docs/balance_sheet_audit_2026-10-08.md).
 
+**Additional bounded checks (October 11, 2026):** two more saved flagged
+wallets were exercised through the text-report/JSON pipeline with a 100-row
+normal-history cap. Both produced matching output values, used successful
+opening and end-block RPC snapshots, and correctly remained `partial` with
+unavailable residuals because normal history hit the cap. This demonstrates
+the fail-closed state on more than one wallet, not provider completeness,
+full-ledger reconciliation, dashboard parity, or production behavior. Exact
+figures and the saved-before-data limitation are in the balance-sheet audit.
+
 ### ERC-20 token triage — implemented; validation remains partial
 
 Candidate-first token triage is implemented and merged into local `main` as
