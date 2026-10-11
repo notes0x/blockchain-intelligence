@@ -12,6 +12,9 @@ The signal-engine/API command
 `python -m pytest tests/test_signal_engine.py tests/test_api_endpoints.py -q`
 also passed: **279 tests passed** (one existing `websockets.legacy`
 deprecation warning).
+The latest complete Python run, including the new trace price-provider failure
+regression, passed **752 tests** (one existing `websockets.legacy`
+deprecation warning).
 
 The native-ETH balance sheet now has operational evidence from four Ethereum
 wallets. For the original wallet, CLI and local-dashboard runs matched their
@@ -76,7 +79,7 @@ valuation. The latest token-balance query uses Etherscan's `latest` tag and is
 not block-pinned to history; USD is an estimate at current price.
 
 **Validation actually run in this worktree:** the complete Python suite passed
-(751), the focused triage/trace/API/contract suites passed (338, including
+(752), the focused triage/trace/API/contract suites passed (338, including
 233 API endpoint tests), frontend tests passed (154), modified Python modules
 compiled, and the Vite production build succeeded with the pre-existing
 large-chunk advisory. A bounded live token-provider trace has now been run;

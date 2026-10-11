@@ -948,10 +948,9 @@ the token-metadata warning explicitly disclaims token authenticity, victim
 impact, and sender intent. A further end-to-end case makes the ETH price
 provider fail under a USD filter and verifies the qualifying native-ETH edge
 remains present with an unknown USD value. The targeted multi-hop suite passes
-**68 tests**; the full Python suite's last recorded result is **751 tests**
-before this test-only increment. Phase 3 remains partial pending broader
-analyst-reviewed routing cases, other provider-failure coverage, and empirical
-validation.
+**68 tests** and the full Python suite now passes **752 tests**. Phase 3 remains
+partial pending broader analyst-reviewed routing cases, other provider-failure
+coverage, and empirical validation.
 
 **Signals visual check (October 6, 2026):** the user inspected the built
 feature-worktree page and confirmed the saved-factor explanation, positive /
@@ -1180,7 +1179,7 @@ Offline coverage verifies event-preserving normalization/pagination,
 contract-keyed raw-unit positions and current-price estimates, candidate-only
 balance-query selection and budgets, separately retained all-event and
 candidate outputs, unavailable-versus-empty API behavior, and the dashboard
-view model. The full Python suite passes (751); the focused token/trace/API/
+view model. The full Python suite passes (752); the focused token/trace/API/
 contract suites pass (338, including 233 API endpoint tests); 154 frontend
 tests pass; and the production build
 succeeds with the existing large-bundle advisory. Two bounded live
