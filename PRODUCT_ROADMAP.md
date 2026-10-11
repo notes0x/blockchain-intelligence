@@ -1176,7 +1176,7 @@ must remain `partial`; no wider wallet set or production deployment was
 validated. See [CURRENT_STATE.md](./CURRENT_STATE.md) and the
 [balance-sheet audit](./docs/balance_sheet_audit_2026-10-08.md).
 
-### Next accuracy priority — ERC-20 token triage
+### ERC-20 token triage — implemented; validation remains partial
 
 Candidate-first token triage is implemented and merged into local `main` as
 `05485a4` (not pushed).
@@ -1187,8 +1187,10 @@ candidate outputs, unavailable-versus-empty API behavior, and the dashboard
 view model. The full Python suite passes (748); the focused token/trace/API/
 contract suites pass (338, including 233 API endpoint tests); 154 frontend
 tests pass; and the production build
-succeeds with the existing large-bundle advisory. No live token-provider run
-has been performed. Etherscan history completeness, runtime provider behavior,
+succeeds with the existing large-bundle advisory. A bounded live Ethereum
+smoke test fetched 100 ERC-20 events for the saved wallet and successfully
+queried two candidate balances, but hit the local record cap; complete
+Etherscan history, same-block balance behavior, runtime budget across runs,
 and the overall account daily quota remain unverified. Details and remaining
 limits are in the
 [ERC-20 triage audit](./docs/erc20_token_triage_audit_2026-10-09.md).
@@ -1213,8 +1215,9 @@ behavior remain unverified.
 have substantial evidence and chain-aware identity foundations. The native-ETH
 balance sheet is implemented; one live dashboard/CLI validation showed parity,
 but provider completeness remains unverified and the result remains `partial`.
-ERC-20 triage is implemented and merged locally; offline tests pass, but no
-live token-provider validation has been run.
+ERC-20 triage is implemented and merged locally; offline tests pass and a
+bounded live smoke test succeeded, but its explicit local record cap leaves
+provider completeness unverified.
 Phase 3 remains incomplete. Phase 4's
 analyst-feedback workflow is implemented, while retrospective calibration is
 unverified. Phase 5 has a working bounded on-demand release; Phases 6–7 retain
@@ -1352,8 +1355,9 @@ the user reopens the feature.
    establishes it; do not promote a `partial` result to complete based only on
    arithmetic reconciliation.
 2. Validate ERC-20 triage with a rate-limited live wallet and inspect the
-   outputs end to end. Etherscan event completeness and account-wide daily
-   budget remain unverified; see the token-triage audit.
+   outputs end to end beyond the bounded 100-event smoke test. Etherscan
+   event completeness and account-wide daily budget remain unverified; see
+   the token-triage audit.
 3. Close the partial/unverified Phase 1–4 acceptance gaps identified in the
    Phase 1–4 review; do not treat code presence as acceptance.
 4. Continue Phase 3 accuracy work with path-level false-positive fixtures for
@@ -1362,7 +1366,9 @@ the user reopens the feature.
    contract.
 5. For Phase 4, use the persisted analyst feedback to evaluate signal quality
    before claiming score calibration is complete. Keep this distinct from the
-   already implemented feedback-collection workflow.
+   already implemented feedback-collection workflow. The configured database
+   has only two review events covering one distinct signal; the user chose to
+   leave calibration explicitly unverified rather than supply more labels.
 6. Continue Phase 6 reporting, export, and chain-of-custody work after the
    higher-priority accuracy gaps are bounded. Phase 7 remains future work.
 

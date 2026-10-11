@@ -22,14 +22,20 @@ not block-pinned to history; USD is an estimate at current price.
 **Validation after merge to local `main` (`7b92654`):** the complete Python
 suite passed (748), the focused triage/trace/API/contract suites passed (338,
 including 233 API endpoint tests), frontend tests passed (154), and the Vite
-production build succeeded with the pre-existing large-chunk advisory. No live
-token-provider trace has been run. Etherscan transfer completeness and total
-account-wide API quota remain unverified. The token-specific daily limit
-meters only this feature's balance queries.
+production build succeeded with the pre-existing large-chunk advisory. A
+bounded live token-provider trace also succeeded, but its 100-event local cap
+means Etherscan transfer completeness and total account-wide API quota remain
+unverified. The token-specific daily limit meters only this feature's balance
+queries.
 
 See [the token-triage audit](./docs/erc20_token_triage_audit_2026-10-09.md)
-for acceptance coverage and limitations. The implementation was committed as
-`05485a4` and merged into local `main`; it has not been pushed.
+for acceptance coverage and limitations. A bounded live run on the saved
+Ethereum wallet fetched 100 ERC-20 transfer events and hit the configured
+100-record local cap; two candidate balance queries succeeded at `latest`.
+This verifies runtime plumbing on one sample, not complete history or
+same-block balances. Full findings are recorded in the token-triage audit.
+The implementation was committed as `05485a4` and merged into local `main`;
+it has not been pushed.
 
 ## Historical handoff — October 10, 2026: balance-sheet merge and label coverage
 

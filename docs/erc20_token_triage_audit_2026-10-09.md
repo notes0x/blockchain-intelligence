@@ -255,19 +255,32 @@ existing large-chunk advisory.
 | All transfer rows stay separate from the candidate view, with reasons/counterparties | Artifact test verifies both event rows and candidate subset; non-candidates receive `no_candidate_trigger`; positions retain sender/recipient counterparties. |
 | API/dashboard distinguish unavailable from empty; legacy graph fields remain | API artifact/missing-artifact tests, frontend normalization tests, and production build. |
 
-No live token-triage run was performed, so live provider responses, actual
-Etherscan `tokentx` coverage, and runtime budget behavior remain unverified.
-The feature daily budget applies only to this feature's tokenbalance reads and
-does not prove the account-wide Etherscan daily quota. `tokenbalance` uses the
-`latest` tag and is not pinned to the trace end block; therefore it is a
-sampled current state, not a same-block reconciliation. Current-price
-valuations are estimates, not historical prices. Candidate selection includes
-material priced gross flow or net estimate plus review reasons; suspicious
-metadata and notable counterparties do not by themselves trigger tokenbalance
-calls. Deeper tracing expansion is restricted to material price-qualified
-contracts.
+**Bounded live smoke test — October 11, 2026:** a rate-limited Ethereum trace
+for `0xe8b6e5c8433dddf68a2ee968393e25e40f1c169e` requested history from block
+0 through the tracer's default end-block sentinel (`99,999,999`); Etherscan
+reported head block `26,169,378`. The seed returned 73 normal transactions,
+zero internal transfers, and 100 ERC-20 events. The explicit 100-event local
+cap was reached, so coverage is `local_cap_reached` and the history is
+incomplete. The result retained all 100 event rows, produced 11
+chain/wallet/contract positions, and flagged suspicious non-ASCII token
+metadata for review. It identified USDT and USDC as priced value candidates,
+queried two candidate balances at `latest`, and left the other nine positions
+unqueried; both balance calls returned. The corresponding CSV/JSON artifacts
+were written to the wallet's local output directory.
 
-The criteria for externally verified provider completeness and live end-to-end
-behavior are not satisfied by offline tests. Do not interpret fetched-range
-net units as authoritative holdings. Preserve these limitations in analyst
-reports.
+This confirms the live collection-to-artifact path and candidate-only balance
+queries for one bounded sample. It does not establish full `tokentx` provider
+coverage, daily account quota, completeness beyond the local cap, or
+same-block balance reconciliation: the run was not pinned to the observed
+head, and `tokenbalance` used `latest`. The feature daily budget applies only
+to this feature's tokenbalance reads and does not prove the account-wide
+Etherscan daily quota. Current-price valuations are estimates, not historical
+prices. Candidate selection includes material priced gross flow or net
+estimate plus review reasons; suspicious metadata and notable counterparties
+do not by themselves trigger tokenbalance calls. Deeper tracing expansion is
+restricted to material price-qualified contracts.
+
+The bounded live smoke test establishes selected runtime behavior, not
+externally verified provider completeness or end-to-end behavior over the
+wallet's full history. Do not interpret fetched-range net units as
+authoritative holdings. Preserve these limitations in analyst reports.
