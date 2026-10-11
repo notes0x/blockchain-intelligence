@@ -925,7 +925,7 @@ means the repository does not establish the operational result.
 | 2 | Identity claims show evidence and confidence | Partial | Entity/address records carry confidence, labels retain source/confidence and optional source URL, and the dashboard surfaces identity metadata. There is no demonstrated evidence link and confidence rationale for every static, imported, inferred, and analyst identity claim. |
 | 2 | Contradictory labels are visible | Partial | Multiple label rows and aliases can be surfaced; web evidence also has a separately scoped possible-contradiction review. No complete cross-source identity conflict view or resolution workflow has been verified across all label sources. |
 | 2 | Analyst decisions are durable and auditable | Partial | Address labels, evidence reviews, contradiction reviews, and signal reviews retain append-only records; entity assignment/confirmation is supported. End-to-end auditability of every identity confirmation/rejection and its supporting evidence has not been verified. |
-| 3 | Fixtures cover common trace false positives | Partial | Tests cover infrastructure halt ordering, unknown contracts, failed/successful volume probes, transaction-backed routes and hop cutoff, chronology, peel-chain caveats, and native/token amount separation. New synthetic tests cover cumulative sub-threshold ETH transfers, the inclusive ETH threshold boundary, a temporally plausible router path, and a router path with contradictory timestamps. Broader analyst-reviewed routing-noise and dust scenarios remain. |
+| 3 | Fixtures cover common trace false positives | Partial | Tests cover infrastructure halt ordering, unknown contracts, failed/successful volume probes, transaction-backed routes and hop cutoff, chronology, peel-chain caveats, native/token amount separation, known-router route noise, and repeated sub-threshold dust transfers. Broader analyst-reviewed routes and other false-positive classes remain. |
 | 3 | Trace results separate observed facts from inference | Partial | Route output carries observed edge transaction evidence, chronology status, and explicit fund-continuity caveats; peel chains are identified as topology candidates. A general path-confidence model and a consistent fact-versus-inference contract for all trace findings are not established. |
 | 3 | Output remains useful when enrichment providers fail | Partial | Selected price and volume-probe failures have tested fallbacks; failed classification probes do not falsely halt a wallet. End-to-end partial-result behavior for all enrichment and trace data providers remains unverified. |
 | 4 | Signal quality can be measured/calibrated | Partial | Persistent useful/noisy reviews provide feedback labels, but the configured database currently has only two review events covering one distinct signal (latest disposition: noisy) across 396 signals. This is insufficient for retrospective precision/recall analysis or threshold recalibration. |
@@ -959,6 +959,16 @@ limiting their standalone provenance value.
 All 55 multi-hop tests and the full 648-test Python suite pass. Further work
 should use additional analyst-reviewed traces before changing thresholds or
 asserting a generalized detector.
+
+**Phase 3 fixture increment (October 11, 2026):** two deterministic trace
+fixtures now verify that a known router's unrelated outflow cannot produce a
+false exchange route and that multiple individually sub-threshold transfers
+do not accumulate into a dust edge. An additional trace regression verifies
+the token-metadata warning explicitly disclaims token authenticity, victim
+impact, and sender intent. The targeted multi-hop suite passes **67 tests**;
+the full Python suite passes **751 tests**. Phase 3 remains partial pending
+broader analyst-reviewed routing cases, provider-failure coverage, and
+empirical validation.
 
 **Signals visual check (October 6, 2026):** the user inspected the built
 feature-worktree page and confirmed the saved-factor explanation, positive /
@@ -1168,11 +1178,15 @@ structured summary, PDF, and dashboard output contracts are documented in
 [CANONICAL_CONTRACTS.md](./CANONICAL_CONTRACTS.md).
 
 **Resolution status: implementation complete; blocker remains open pending
-broader operational validation.** One live wallet was checked through the
-CLI and local dashboard in separate runs ending at different blocks. Their
-balance-sheet values and statuses agreed with each run's structured data.
-Provider-side history completeness remains unverified, and the overall result
-must remain `partial`; no wider wallet set or production deployment was
+broader operational validation.** Four Ethereum wallets have now been
+exercised: the original live wallet through CLI and local dashboard in
+separate runs, two additional flagged wallets through text/JSON with a
+100-normal-row cap, and one low-activity wallet with 32 normal and one
+internal record. The additional text and JSON outputs matched; capped
+histories remained `partial` with residual unavailable. The low-activity
+fetched ledger had a zero-wei residual, but its investigation remained
+`partial` because provider completeness was unverified. No dashboard checks
+were run for the additional wallets, and no production deployment was
 validated. See [CURRENT_STATE.md](./CURRENT_STATE.md) and the
 [balance-sheet audit](./docs/balance_sheet_audit_2026-10-08.md).
 
@@ -1199,16 +1213,25 @@ Offline coverage verifies event-preserving normalization/pagination,
 contract-keyed raw-unit positions and current-price estimates, candidate-only
 balance-query selection and budgets, separately retained all-event and
 candidate outputs, unavailable-versus-empty API behavior, and the dashboard
-view model. The full Python suite passes (748); the focused token/trace/API/
+view model. The full Python suite passes (751); the focused token/trace/API/
 contract suites pass (338, including 233 API endpoint tests); 154 frontend
 tests pass; and the production build
-succeeds with the existing large-bundle advisory. A bounded live Ethereum
-smoke test fetched 100 ERC-20 events for the saved wallet and successfully
-queried two candidate balances, but hit the local record cap; complete
-Etherscan history, same-block balance behavior, runtime budget across runs,
-and the overall account daily quota remain unverified. Details and remaining
-limits are in the
+succeeds with the existing large-bundle advisory. Two bounded live
+token-provider checks have run: an earlier 100-event run reached its local
+cap, and an October 11 bounded-range run returned 135 events and 29 contract
+positions with two latest-balance reads succeeding. See the triage audit for
+scope and retrieval times. Etherscan history completeness, broader runtime
+behavior, and the overall account daily quota remain unverified. Details and
+remaining limits are in the
 [ERC-20 triage audit](./docs/erc20_token_triage_audit_2026-10-09.md).
+
+**Token-metadata wording finding (October 11, 2026):** trace output now appends
+an explicit caveat that metadata flags do not establish authenticity, victim
+impact, or intent; a regression test protects that warning. The legacy summary
+label `Spoof tokens at` and `spoof_token_addresses` field remain for
+compatibility, so treat these as metadata-review leads rather than confirmed
+spoof attribution. The separate chain-monitor spoof-alert wording has not
+been validated as part of this trace change.
 
 **Recipient-label follow-up (October 10, 2026):** Etherscan page checks for the
 three saved top recipients identified two Binance Deposit addresses and one
@@ -1228,11 +1251,11 @@ behavior remain unverified.
 
 **Current status snapshot (October 11, 2026):** Phase 0 is complete. Phases 1–2
 have substantial evidence and chain-aware identity foundations. The native-ETH
-balance sheet is implemented; one live dashboard/CLI validation showed parity,
-but provider completeness remains unverified and the result remains `partial`.
-ERC-20 triage is implemented and merged locally; offline tests pass and a
-bounded live smoke test succeeded, but its explicit local record cap leaves
-provider completeness unverified.
+balance sheet is implemented and has been exercised on four wallets; arithmetic
+agreement does not prove provider completeness, and results remain `partial`
+where required. ERC-20 triage is implemented and merged locally; offline
+tests pass and two bounded live checks succeeded, but provider completeness
+and the account-wide quota remain unverified.
 Phase 3 remains incomplete. Phase 4's
 analyst-feedback workflow is implemented, while retrospective calibration is
 unverified. Phase 5 has a working bounded on-demand release; Phases 6–7 retain
@@ -1243,6 +1266,22 @@ validation. See the
 [token-triage](./docs/erc20_token_triage_audit_2026-10-09.md) audits and the
 current handoff at the end of this section for remaining validation and
 accuracy work.
+
+**Latest verification (October 11, 2026):** in the current
+`agents/wallet-balance-sheet-fix-implementation` worktree,
+`python -m pytest tests/test_token_triage.py tests/test_balance_sheet_transfers.py -q`
+passed (**38 tests**). This was a focused offline regression run, not a rerun
+of the full Python/API/frontend suites or the frontend production build. A
+separate
+`python -m pytest tests/test_signal_engine.py tests/test_api_endpoints.py -q`
+run passed (**279 tests**, one existing `websockets.legacy` deprecation
+warning). A
+bounded live token-triage run over blocks 0–26,163,294 returned 135 transfer
+events and 29 contract positions; two candidate balance reads succeeded
+using Etherscan's `latest` tag. The trace was capped at 250 seed records and
+reported `bounded_range_provider_unverified`. This demonstrates one runtime
+path only; provider-side completeness and the account-wide API quota remain
+unverified.
 
 Phase 0 scope audit is complete; findings and limitations are recorded in
 [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Canonical contracts are implemented
@@ -1339,7 +1378,7 @@ status.
 review of Phases 1–4 is recorded in the table under Phase 4. The Layer 1
 chain-label implementation was subsequently merged into local `main` in
 `05485a4`; automated regression tests pass, but multi-chain live-provider
-behavior remains unverified.
+behavior and remote publication/deployment remain unverified.
 The review identifies partial or unverified criteria in each of Phases 1–4;
 do not infer full phase completion solely from feature presence or passing
 tests.
@@ -1365,32 +1404,37 @@ the user reopens the feature.
 
 **Current remaining work and recommended order (October 11, 2026):**
 
-1. Continue native-ETH operational validation across representative wallets.
-   Keep provider completeness explicitly unverified unless independent evidence
-   establishes it; do not promote a `partial` result to complete based only on
-   arithmetic reconciliation.
-2. Validate ERC-20 triage with a rate-limited live wallet and inspect the
-   outputs end to end beyond the bounded 100-event smoke test. Etherscan
-   event completeness and account-wide daily budget remain unverified; see
-   the token-triage audit.
-3. Close the partial/unverified Phase 1–4 acceptance gaps identified in the
+1. Continue native-ETH operational validation only where it adds evidence.
+   Four wallets have been exercised, but Etherscan provider completeness and
+   production parity remain unverified. Keep results `partial` where required;
+   arithmetic agreement alone cannot close the blocker.
+2. ERC-20 triage has two bounded live checks: one 100-event run hit its local
+   cap, while a separate block-bounded run returned 135 events and 29 contract
+   positions with two successful latest-balance reads. Provider-side event
+   completeness and the account-wide daily quota remain unverified.
+3. Review migration of the legacy `Spoof tokens at` summary label and
+   `spoof_token_addresses` field to neutral metadata-review terminology while
+   preserving compatibility; the current CLI caveat and regression test
+   qualify the heuristic but do not establish proof.
+4. Close the partial/unverified Phase 1–4 acceptance gaps identified in the
    Phase 1–4 review; do not treat code presence as acceptance.
-4. Continue Phase 3 accuracy work with path-level false-positive fixtures for
-   routing noise, dust, and other meaningful-path risks, using
+5. Expand Phase 3 path-quality validation beyond the new synthetic router-noise
+   and dust fixtures, with additional analyst-reviewed cases and provider-
+   failure scenarios, using
    [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md) as the output
    contract.
-5. For Phase 4, use the persisted analyst feedback to evaluate signal quality
-   before claiming score calibration is complete. Keep this distinct from the
-   already implemented feedback-collection workflow. The configured database
-   has only two review events covering one distinct signal; the user chose to
-   leave calibration explicitly unverified rather than supply more labels.
-6. Continue Phase 6 reporting, export, and chain-of-custody work after the
+6. For Phase 4, the read-only feedback aggregate contains two
+   disposition rows for one distinct signal (latest: `noisy`). This is too
+   small for a useful retrospective evaluation. Collect broader analyst
+   dispositions across patterns and score ranges before claiming calibration;
+   no thresholds were changed.
+7. Continue Phase 6 reporting, export, and chain-of-custody work after the
    higher-priority accuracy gaps are bounded. Phase 7 remains future work.
 
-The Layer 1 chain-label implementation described under Phase 2 is integrated
-into local `main` in `05485a4`. Keep the remaining multi-chain identity gap
-open until live-provider behavior and non-Ethereum label isolation are
-verified beyond the existing regression tests.
+The Layer 1 chain-label implementation described under Phase 2 is verified in
+local `main`; this worktree's feature commit is an ancestor of that local
+branch. Remote publication/deployment is not verified, and this does not by
+itself close the broader multi-chain identity acceptance criteria.
 
 Phase 5's on-demand web-evidence workflow is a working initial release with
 bounded search, citations, persistence, analyst dispositions, and visible

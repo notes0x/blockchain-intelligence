@@ -1214,7 +1214,7 @@ class TestPeelChainEvidence:
             "direction": "forward",
             "hops": pd.DataFrame(columns=["depth", "cluster_id", "sanctioned_hit"]),
             "graph": graph,
-            "summary": {},
+            "summary": {"spoof_token_addresses": ["source-address"]},
             "peel_chain_evidence": [assessment],
             "fetch_completeness": {
                 "fetches": 1,
@@ -1243,6 +1243,7 @@ class TestPeelChainEvidence:
         assert "not proof of peel intent" in output
         assert "above_threshold" in output
         assert "2.0 ETH" in output
+        assert "do not establish token authenticity, victim impact, or sender intent" in output
         assert "0xfirst" in output
         assert "1 local limit(s) reached" in output
         assert "Possible truncation" in output
@@ -1361,3 +1362,208 @@ class TestBuildSummaryTotalEthTraced:
         tracer = self._bare_tracer()
         summary = tracer._build_summary("0xa", self._minimal_hops_df(), G, token_df=None)
         assert summary["total_eth_traced"] == G.size(weight="weight") == 2.0
+
+
+class TestTraceRoutingNoiseAndDust:
+    """Exercise false-positive guards through the multi-hop trace pipeline."""
+
+    @staticmethod
+    def _bare_tracer(normal_transactions, classifications):
+        class FakeClassifier:
+            unknown_high_volume = []
+
+            def classify(self, address):
+                return classifications.get(address, {
+                    "classification": "wallet",
+                    "label": None,
+                    "reason": "normal wallet",
+                    "should_expand": True,
+                })
+
+        class FakeEtherscan:
+            def __init__(self):
+                self.fetched_addresses = []
+
+            def get_normal_transactions_paged(self, address, **kwargs):
+                self.fetched_addresses.append(address)
+                return normal_transactions.get(address, [])
+
+            def get_internal_transactions_paged(self, address, **kwargs):
+                return []
+
+        class FakeNormalizer:
+            @staticmethod
+            def normal_txs(records, address):
+                return pd.DataFrame(records)
+
+        class FakeBridgeDetector:
+            @staticmethod
+            def detect(*args, **kwargs):
+                return pd.DataFrame()
+
+        class FakeSanctionsChecker:
+            @staticmethod
+            def check_df(frame, column):
+                result = frame.copy()
+                result["sanctioned_hit"] = False
+                return result
+
+            @staticmethod
+            def degrees_from_sanctioned(graph, address):
+                return -1
+
+        tracer = MultiHopTracer.__new__(MultiHopTracer)
+        tracer.chain = "ethereum"
+        tracer.chain_cfg = {"native_token": "ETH"}
+        tracer.classifier = FakeClassifier()
+        tracer.etherscan = FakeEtherscan()
+        tracer.normalizer = FakeNormalizer()
+        tracer.bridge_detector = FakeBridgeDetector()
+        tracer.enricher = type("FakeEnricher", (), {"_cache": {}})()
+        tracer.sanctions_checker = FakeSanctionsChecker()
+        tracer._build_summary = lambda *args, **kwargs: {}
+        tracer._assess_trace_peel_chains = lambda graph, hops: {
+            "assessments": [],
+            "cycles_excluded": 0,
+        }
+        return tracer
+
+    @staticmethod
+    def _normal_tx(tx_hash, source, destination, amount, timestamp):
+        return {
+            "hash": tx_hash,
+            "blockNumber": "1",
+            "timeStamp": pd.Timestamp(timestamp, tz="UTC"),
+            "value_eth": amount,
+            "from": source,
+            "to": destination,
+            "direction": "out",
+            "isError": 0,
+        }
+
+    def _trace(self, tracer, monkeypatch, *, trace_tokens=False):
+        monkeypatch.setattr(
+            multi_hop_tracer,
+            "get_known_label",
+            lambda address, chain=None: (
+                {"label": "Known Exchange", "category": "cex"}
+                if address == "exchange" else {}
+            ),
+        )
+        return tracer.trace(
+            "seed",
+            max_depth=3,
+            min_eth=0.001,
+            max_nodes=10,
+            sleep_between=0,
+            trace_tokens=trace_tokens,
+        )
+
+    def test_known_router_history_does_not_create_a_false_exchange_route(self, monkeypatch):
+        tracer = self._bare_tracer(
+            {
+                "seed": [self._normal_tx(
+                    "0xseed-router", "seed", "router", 8.0, "2026-01-01"
+                )],
+                # This historical router outflow would look like a route if
+                # trace expanded through the known infrastructure contract.
+                "router": [self._normal_tx(
+                    "0xrouter-exchange", "router", "exchange", 7.5, "2026-01-02"
+                )],
+            },
+            {
+                "router": {
+                    "classification": "defi",
+                    "label": "Known Router",
+                    "reason": "Known Router — defi",
+                    "should_expand": False,
+                },
+                "exchange": {
+                    "classification": "cex",
+                    "label": "Known Exchange",
+                    "reason": "Known Exchange — cex",
+                    "should_expand": False,
+                },
+            },
+        )
+
+        result = self._trace(tracer, monkeypatch)
+
+        assert tracer.etherscan.fetched_addresses == ["seed"]
+        assert result["hops"].set_index("address").loc["router", "expansion_halted"]
+        assert result["exchange_paths"] == []
+        assert "exchange" not in result["graph"]
+        assert result["two_edge_amount_candidates"]["candidate_paths_found"] == 0
+
+    def test_individually_subthreshold_transfers_cannot_form_a_dust_route(self, monkeypatch):
+        dust_transfers = [
+            self._normal_tx(
+                f"0xdust-{index}", "seed", "dust-wallet", 0.0004, "2026-01-01"
+            )
+            for index in range(3)
+        ]
+        tracer = self._bare_tracer(
+            {
+                "seed": dust_transfers,
+                # Must not be fetched merely because several dust transfers
+                # share a recipient; each transaction is below min_eth.
+                "dust-wallet": [self._normal_tx(
+                    "0xdust-exchange", "dust-wallet", "exchange", 1.0, "2026-01-02"
+                )],
+            },
+            {},
+        )
+
+        result = self._trace(tracer, monkeypatch)
+
+        assert tracer.etherscan.fetched_addresses == ["seed"]
+        assert result["graph"].number_of_edges() == 0
+        assert result["exchange_paths"] == []
+        assert result["two_edge_amount_candidates"]["candidate_paths_found"] == 0
+
+    def test_suspicious_token_metadata_is_reported_as_unverified_review(self, monkeypatch):
+        tracer = self._bare_tracer(
+            {
+                "seed": [self._normal_tx(
+                    "0xseed-call", "seed", "token-contract", 0.0, "2026-01-01"
+                )],
+            },
+            {},
+        )
+        token_rows = [{
+            "hash": "0xtoken-transfer",
+            "timeStamp": "1767225600",
+            "from": "sender",
+            "to": "seed",
+            "value_norm": 0.000000000000000001,
+            "value_raw": "1",
+            "value_raw_status": "valid",
+            "tokenSymbol": "ĖTḨ",
+            "tokenName": "ETH",
+            "tokenDecimal": 18,
+            "tokenDecimal_status": "valid",
+            "contractAddress": "0x" + "a" * 40,
+            "direction": "in",
+            "event_id": "0xtoken-transfer:0",
+        }]
+        tracer.etherscan.get_erc20_transfers_paged = (
+            lambda address, **kwargs: token_rows if address == "seed" else []
+        )
+        tracer.normalizer.erc20_transfers = lambda records, address: pd.DataFrame(records)
+
+        class NoPriceOracle:
+            def get_prices(self, chain, contracts):
+                return {}
+
+        monkeypatch.setattr(multi_hop_tracer, "BatchTokenPriceOracle", NoPriceOracle)
+        result = self._trace(tracer, monkeypatch, trace_tokens=True)
+        flags = result["hops"].iloc[0]["spoof_tokens"]
+
+        assert len(flags) == 1
+        role = flags[0]["role"].lower()
+        assert "outbound transfers observed" not in role
+        assert "inbound transfers observed" in role
+        assert "token intent" in role
+        assert "recipient impact are unverified" in role
+        assert "fake" not in role
+        assert "victim" not in role

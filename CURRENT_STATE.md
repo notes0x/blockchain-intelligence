@@ -1,5 +1,51 @@
 # Current State — October 11, 2026
 
+## Latest verification — October 11, 2026
+
+The focused offline regression command was run on
+`agents/wallet-balance-sheet-fix-implementation`:
+`python -m pytest tests/test_token_triage.py tests/test_balance_sheet_transfers.py -q`
+passed: **38 tests passed**. This confirms the token-triage and native
+balance-sheet regression tests in that command only; it is not a rerun of the
+full Python, API, frontend, or production-build suites recorded below.
+The signal-engine/API command
+`python -m pytest tests/test_signal_engine.py tests/test_api_endpoints.py -q`
+also passed: **279 tests passed** (one existing `websockets.legacy`
+deprecation warning).
+
+The native-ETH balance sheet now has operational evidence from four Ethereum
+wallets. For the original wallet, CLI and local-dashboard runs matched their
+own structured results. Two additional flagged wallets were checked through
+text and JSON with a 100-normal-row cap; both remained `partial` with residual
+unavailable, and text/JSON agreed. A fourth, low-activity wallet returned 32
+normal and one internal record and reconciled to zero wei, while the overall
+investigation remained `partial` because provider completeness was unverified.
+These checks do not establish full provider completeness, dashboard parity for
+the additional wallets, or production deployment behavior.
+
+A bounded live ERC-20 triage run was also completed against the saved
+Ethereum wallet fixture over blocks 0–26,163,294, with the seed capped at 250
+records and at most two token-balance queries. It returned 135 transfer
+events and 29 contract positions; two latest-balance reads succeeded and 27
+positions were not eligible for a balance read. The result reported
+`bounded_range_provider_unverified`; neither provider-side event completeness
+nor the account-wide Etherscan quota was established. The balance-sheet
+implementation remains in place, but provider-side history completeness and
+broader wallet reliability remain unverified; results must continue to be
+reported as `partial` where completeness is not established.
+
+A read-only aggregate of persisted `signal_reviews` found two review rows for
+one distinct signal, with its latest disposition `noisy`. This is not a
+sufficient sample for a retrospective precision/recall evaluation or score
+calibration; no scoring thresholds were changed.
+
+The token-trace summary now appends a tested caveat that metadata flags do not
+establish token authenticity, victim impact, or sender intent. Its legacy
+`Spoof tokens at` label and `spoof_token_addresses` field remain for
+compatibility and must be interpreted as metadata-review leads. The separate
+chain-monitor spoof-alert wording was not changed or validated; see the
+token-triage audit.
+
 ## Latest handoff — ERC-20 triage implementation and balance-sheet validation
 
 The native-ETH balance-sheet fix was checked for one live wallet through CLI
@@ -33,23 +79,22 @@ Missing or malformed artifacts or a run with no ERC-20 fetch show
 valuation. The latest token-balance query uses Etherscan's `latest` tag and is
 not block-pinned to history; USD is an estimate at current price.
 
-**Validation after merge to local `main` (`7b92654`):** the complete Python
-suite passed (748), the focused triage/trace/API/contract suites passed (338,
-including 233 API endpoint tests), frontend tests passed (154), and the Vite
-production build succeeded with the pre-existing large-chunk advisory. A
-bounded live token-provider trace also succeeded, but its 100-event local cap
-means Etherscan transfer completeness and total account-wide API quota remain
-unverified. The token-specific daily limit meters only this feature's balance
-queries.
+**Validation actually run in this worktree:** the complete Python suite passed
+(751), the focused triage/trace/API/contract suites passed (338, including
+233 API endpoint tests), frontend tests passed (154), modified Python modules
+compiled, and the Vite production build succeeded with the pre-existing
+large-chunk advisory. A bounded live token-provider trace has now been run;
+the 38-test focused offline regression run also passed. Etherscan transfer
+completeness and total account-wide API quota remain unverified. The
+token-specific daily limit meters only this feature's balance queries.
 
 See [the token-triage audit](./docs/erc20_token_triage_audit_2026-10-09.md)
-for acceptance coverage and limitations. A bounded live run on the saved
-Ethereum wallet fetched 100 ERC-20 transfer events and hit the configured
-100-record local cap; two candidate balance queries succeeded at `latest`.
-This verifies runtime plumbing on one sample, not complete history or
-same-block balances. Full findings are recorded in the token-triage audit.
-The implementation was committed as `05485a4` and merged into local `main`;
-it has not been pushed.
+for acceptance coverage and limitations. Two bounded live runs were made:
+one fetched 100 ERC-20 events and reached the configured local cap; another
+fetched 135 events over a block-bounded range and successfully queried two
+candidate balances at `latest`. These verify selected runtime paths only, not
+complete history or same-block balances. No remote push was performed during
+the October 11 verification pass.
 
 ## Historical handoff — October 10, 2026: balance-sheet merge and label coverage
 
