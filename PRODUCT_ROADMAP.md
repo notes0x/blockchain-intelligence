@@ -1192,9 +1192,11 @@ remaining limits are in the
 **Token-metadata wording finding (October 11, 2026):** trace output now appends
 an explicit caveat that metadata flags do not establish authenticity, victim
 impact, or intent; a regression test protects that warning. The legacy summary
-label `Spoof tokens at` and `spoof_token_addresses` field remain for
-compatibility, so treat these as metadata-review leads rather than confirmed
-spoof attribution. The separate chain-monitor spoof-alert wording has not
+display and `spoof_token_addresses` field were legacy-compatible at the time.
+The CLI now uses the neutral label `Token metadata review at` and reads the
+canonical `token_metadata_review_addresses` field, falling back to the legacy
+field for older result objects. The legacy field remains in structured output
+for compatibility. The separate chain-monitor spoof-alert wording has not
 been validated as part of this trace change.
 
 **Recipient-label follow-up (October 10, 2026):** Etherscan page checks for the
@@ -1367,21 +1369,22 @@ the user reopens the feature.
    cap, while a separate block-bounded run returned 135 events and 29 contract
    positions with two successful latest-balance reads. Provider-side event
    completeness and the account-wide daily quota remain unverified.
-3. Review migration of the legacy `Spoof tokens at` summary label and
-   `spoof_token_addresses` field to neutral metadata-review terminology while
-   preserving compatibility; the current CLI caveat and regression test
-   prevent the heuristic from being treated as proof.
+3. Done (October 11): the trace CLI summary now uses neutral metadata-review
+   wording and prefers the canonical field while retaining legacy structured
+   output and fallback behavior. The separate chain-monitor spoof alert is
+   outside this change and remains unverified.
 4. Close the partial/unverified Phase 1–4 acceptance gaps identified in the
    Phase 1–4 review; do not treat code presence as acceptance.
 5. Continue Phase 3 accuracy work with path-level false-positive fixtures for
    routing noise, dust, and other meaningful-path risks, using
    [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md) as the output
    contract.
-6. For Phase 4, the read-only feedback aggregate contains two
-   disposition rows for one distinct signal (latest: `noisy`). This is too
-   small for a useful retrospective evaluation. Collect broader analyst
-   dispositions across patterns and score ranges before claiming calibration;
-   no thresholds were changed.
+6. For Phase 4, the read-only feedback aggregate now contains 15 review rows
+   for 14 distinct signals (latest labels: 9 useful, 5 noisy). Reviews cover
+   only two patterns and all reviewed signals are in the highest score band.
+   This supports preliminary case review, not representative precision/recall
+   or threshold calibration. Collect broader feedback across patterns and
+   score bands before changing thresholds.
 7. Continue Phase 6 reporting, export, and chain-of-custody work after the
    higher-priority accuracy gaps are bounded. Phase 7 remains future work.
 

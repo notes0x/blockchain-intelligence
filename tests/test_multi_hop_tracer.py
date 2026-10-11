@@ -1209,7 +1209,7 @@ class TestPeelChainEvidence:
             }],
         }
 
-        tracer.print_trace({
+        result = {
             "seed": "source-address",
             "direction": "forward",
             "hops": pd.DataFrame(columns=["depth", "cluster_id", "sanctioned_hit"]),
@@ -1236,7 +1236,8 @@ class TestPeelChainEvidence:
                 "unknown_paths_found": 1,
                 "candidates": [],
             },
-        })
+        }
+        tracer.print_trace(result)
 
         output = capsys.readouterr().out
         assert "PEEL-CHAIN TOPOLOGY CANDIDATES" in output
@@ -1244,12 +1245,22 @@ class TestPeelChainEvidence:
         assert "above_threshold" in output
         assert "2.0 ETH" in output
         assert "do not establish token authenticity, victim impact, or sender intent" in output
+        assert "Token metadata review at" in output
+        assert "Spoof tokens at" not in output
         assert "0xfirst" in output
         assert "1 local limit(s) reached" in output
         assert "Possible truncation" in output
         assert "missing transaction evidence" in output
         assert "No candidates observed" in output
         assert "Provider-level result completeness is not verified" in output
+
+        result["summary"]["token_metadata_review_addresses"] = [
+            "source-address",
+            "another-address",
+        ]
+        tracer.print_trace(result)
+        canonical_output = capsys.readouterr().out
+        assert "Token metadata review at: 2 address(es)" in canonical_output
 
 
 class TestNativeEdgeWeight:

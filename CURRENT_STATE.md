@@ -34,17 +34,22 @@ implementation remains in place, but provider-side history completeness and
 broader wallet reliability remain unverified; results must continue to be
 reported as `partial` where completeness is not established.
 
-A read-only aggregate of persisted `signal_reviews` found two review rows for
-one distinct signal, with its latest disposition `noisy`. This is not a
-sufficient sample for a retrospective precision/recall evaluation or score
-calibration; no scoring thresholds were changed.
+A read-only aggregate of persisted `signal_reviews` found 15 review rows for
+14 distinct signals. Latest labels are 9 useful and 5 noisy, across only two
+patterns; all reviewed signals are in the highest score band. This supports
+preliminary case review, not representative precision/recall evaluation or
+score calibration; no scoring thresholds were changed.
 
 The token-trace summary now appends a tested caveat that metadata flags do not
-establish token authenticity, victim impact, or sender intent. Its legacy
-`Spoof tokens at` label and `spoof_token_addresses` field remain for
-compatibility and must be interpreted as metadata-review leads. The separate
-chain-monitor spoof-alert wording was not changed or validated; see the
-token-triage audit.
+establish token authenticity, victim impact, or sender intent. The CLI now
+uses the neutral `Token metadata review at` label and prefers
+`token_metadata_review_addresses`, falling back to the legacy
+`spoof_token_addresses` field for older result objects. The legacy structured
+field remains for compatibility. The separate chain-monitor spoof-alert
+wording was not changed or validated; see the token-triage audit.
+
+**Trace summary terminology (October 11, 2026):** the focused multi-hop suite
+passes (**67 tests**), including output wording and compatibility fallback.
 
 ## Latest handoff — ERC-20 triage implementation and balance-sheet validation
 

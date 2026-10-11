@@ -297,10 +297,12 @@ behavior are not satisfied by offline tests. Do not interpret fetched-range
 net units as authoritative holdings. Preserve these limitations in analyst
 reports.
 
-**Interpretation finding — partially mitigated:** the trace report appends a
-caveat that metadata flags do not establish token authenticity, victim impact,
-or sender intent; a regression test protects that qualification. The legacy
-summary label `Spoof tokens at` and `spoof_token_addresses` field remain for
-compatibility. Treat them as metadata-review leads, not confirmed attribution.
-The separate chain-monitor spoof-alert wording was not changed or validated
-here.
+**Interpretation finding — trace CLI wording updated (October 11, 2026):** the
+trace report uses `Token metadata review at`, prefers the canonical
+`token_metadata_review_addresses` summary field, and falls back to the legacy
+`spoof_token_addresses` field for older result objects. The old structured
+field remains unchanged for API compatibility. The CLI caveat states that
+metadata flags do not establish token authenticity, victim impact, or sender
+intent, and regression tests cover the neutral wording and legacy fallback.
+Treat metadata flags as review leads, not confirmed attribution. The separate
+chain-monitor spoof-alert wording was not changed or validated here.

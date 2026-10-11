@@ -491,10 +491,11 @@ The Flask `/api/trace/result` response exposes the triage state and summary;
 the React `TraceTab` shows contract-keyed positions, price/balance query states,
 candidate reasons, and budget counts. Legacy graph edges/nodes and the existing
 candidate-view CSV alias remain. Missing artifacts are explicitly unavailable.
-The CLI trace summary now appends a tested caveat that metadata flags do not
-establish token authenticity, victim impact, or sender intent; legacy
-`Spoof tokens at` wording and the `spoof_token_addresses` compatibility field
-remain. Two bounded live token traces have run: one returned 100 events and
+The CLI trace summary now uses neutral `Token metadata review at` wording,
+prefers `token_metadata_review_addresses`, and retains the
+`spoof_token_addresses` fallback/field for compatibility. It appends a tested
+caveat that metadata flags do not establish token authenticity, victim impact,
+or sender intent. Two bounded live token traces have run: one returned 100 events and
 reached its local cap; another returned 135 events and 29 contract positions
 over blocks 0–26,163,294, with two latest-balance reads succeeding. The latter
 did not persist a trace artifact. Provider completeness and account-wide quota
