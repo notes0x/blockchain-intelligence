@@ -945,10 +945,13 @@ fixtures now verify that a known router's unrelated outflow cannot produce a
 false exchange route and that multiple individually sub-threshold transfers
 do not accumulate into a dust edge. An additional trace regression verifies
 the token-metadata warning explicitly disclaims token authenticity, victim
-impact, and sender intent. The targeted multi-hop suite passes **67 tests**;
-the full Python suite passes **751 tests**. Phase 3 remains partial pending
-broader analyst-reviewed routing cases, provider-failure coverage, and
-empirical validation.
+impact, and sender intent. A further end-to-end case makes the ETH price
+provider fail under a USD filter and verifies the qualifying native-ETH edge
+remains present with an unknown USD value. The targeted multi-hop suite passes
+**68 tests**; the full Python suite's last recorded result is **751 tests**
+before this test-only increment. Phase 3 remains partial pending broader
+analyst-reviewed routing cases, other provider-failure coverage, and empirical
+validation.
 
 **Signals visual check (October 6, 2026):** the user inspected the built
 feature-worktree page and confirmed the saved-factor explanation, positive /

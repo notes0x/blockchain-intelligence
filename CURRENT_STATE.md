@@ -48,8 +48,10 @@ uses the neutral `Token metadata review at` label and prefers
 field remains for compatibility. The separate chain-monitor spoof-alert
 wording was not changed or validated; see the token-triage audit.
 
-**Trace summary terminology (October 11, 2026):** the focused multi-hop suite
-passes (**67 tests**), including output wording and compatibility fallback.
+**Trace summary and price-failure regression (October 11, 2026):** the focused
+multi-hop suite passes (**68 tests**). Coverage includes neutral output
+wording and compatibility fallback, plus preservation of a qualifying ETH
+edge with an unknown USD value when the price provider fails.
 
 ## Latest handoff — ERC-20 triage implementation and balance-sheet validation
 
