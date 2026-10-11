@@ -1235,9 +1235,8 @@ of the full frontend suite or the frontend production build. A separate
 run passed (**279 tests**, one existing `websockets.legacy` deprecation
 warning). The subsequent full Python suite passed **752 tests**, including
 the new trace price-provider failure regression; the focused multi-hop suite
-passed **68 tests**. Frontend tests and the production build were not rerun in
-that subsequent pass; previously recorded results remain 154 frontend tests
-and a successful build with the existing large-bundle advisory. A
+passed **68 tests**. The frontend suite also passed **154 tests**, and the
+production build succeeded with the existing large-bundle advisory. A
 bounded live token-triage run over blocks 0–26,163,294 returned 135 transfer
 events and 29 contract positions; two candidate balance reads succeeded
 using Etherscan's `latest` tag. The trace was capped at 250 seed records and

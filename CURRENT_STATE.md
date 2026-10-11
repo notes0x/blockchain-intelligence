@@ -14,7 +14,8 @@ also passed: **279 tests passed** (one existing `websockets.legacy`
 deprecation warning).
 The latest complete Python run, including the new trace price-provider failure
 regression, passed **752 tests** (one existing `websockets.legacy`
-deprecation warning).
+deprecation warning). The frontend suite passed **154 tests**, and the Vite
+production build succeeded with its existing large-chunk advisory.
 
 The native-ETH balance sheet now has operational evidence from four Ethereum
 wallets. For the original wallet, CLI and local-dashboard runs matched their
