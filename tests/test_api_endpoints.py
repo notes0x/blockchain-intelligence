@@ -825,6 +825,33 @@ class TestErrorsAreJsonNotHtml:
             f"{address},0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,1.5,0xtx,123\n",
             encoding="utf-8",
         )
+        (out_dir / f"token_triage_{short}_forward.json").write_text(
+            json.dumps({
+                "status": "available",
+                "coverage_status": "bounded_range_provider_unverified",
+                "transfer_event_count": 2,
+                "positions": [{
+                    "chain": "ethereum",
+                    "wallet_address": address,
+                    "contract_address": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "net_units": "1.25",
+                    "net_raw": "125",
+                    "price_status": "unpriced",
+                    "balance_query_status": "deferred_budget",
+                }],
+                "balance_queries": {"deferred": 1},
+                "price_states": {"unpriced": 1},
+                "fetch_scope": {"start_block": 100, "end_block": 200},
+                "fetches": [{
+                    "address": address,
+                    "transaction_type": "erc20",
+                    "records_returned": 2,
+                    "local_limit_reached": False,
+                    "status": "returned_below_local_limit_provider_completeness_unverified",
+                }],
+            }),
+            encoding="utf-8",
+        )
         monkeypatch.setattr(app_module, "PROJECT_DIR", tmp_path)
         monkeypatch.setitem(app_module.jobs, job_id, {
             "address": address,
@@ -835,7 +862,7 @@ class TestErrorsAreJsonNotHtml:
             "start_block": 100,
             "end_block": 200,
             "seed_record_cap": 5000,
-            "trace_tokens": False,
+            "trace_tokens": True,
         })
 
         resp = client.get(f"/api/trace/result/{job_id}")
@@ -850,9 +877,41 @@ class TestErrorsAreJsonNotHtml:
         assert data["request"]["start_block"] == 100
         assert data["request"]["end_block"] == 200
         assert data["request"]["seed_record_cap_per_type"] == 5000
-        assert data["request"]["trace_tokens"] is False
+        assert data["request"]["trace_tokens"] is True
         assert len(data["edges"]) == 1
         assert len(data["nodes"]) == 2
+        assert data["token_triage"]["status"] == "available"
+        assert data["token_triage"]["coverage_status"] == "bounded_range_provider_unverified"
+        assert data["token_triage"]["transfer_event_count"] == 2
+        assert data["token_triage"]["positions"][0]["net_raw"] == "125"
+        assert data["summary"]["token_transfer_event_count"] == 2
+        assert data["summary"]["token_position_count"] == 1
+
+    def test_trace_result_missing_token_artifact_is_not_empty_result(
+        self, client, monkeypatch, tmp_path
+    ):
+        job_id = "trace-token-artifact-missing"
+        address = "0xfeaeb8ddf11adf7c5209ae09cd42dff290cd8911"
+        short = f"{address[:8]}...{address[-4:]}"
+        (tmp_path / short).mkdir()
+        monkeypatch.setattr(app_module, "PROJECT_DIR", tmp_path)
+        monkeypatch.setitem(app_module.jobs, job_id, {
+            "address": address,
+            "direction": "forward",
+            "status": "done",
+            "chain": "ethereum",
+            "trace_tokens": True,
+        })
+
+        response = client.get(f"/api/trace/result/{job_id}")
+
+        assert response.status_code == 200
+        data = response.get_json()
+        assert data["token_triage"]["status"] == "unavailable"
+        assert data["token_triage"]["reason"] == "artifact_not_found"
+        assert data["summary"]["token_transfer_event_count"] is None
+        assert data["summary"]["token_position_count"] is None
+        assert any("absence of rows is not evidence" in warning for warning in data["warnings"])
 
     def test_unknown_trace_job_404_json(self, client):
         resp = client.get("/api/trace/result/no-such-job")

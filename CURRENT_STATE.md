@@ -1,4 +1,35 @@
-# Current State — October 6, 2026
+# Current State — October 11, 2026
+
+## Latest handoff — ERC-20 triage implementation and balance-sheet validation
+
+The active branch now contains candidate-first ERC-20 triage in addition to
+the native-ETH balance-sheet fix. The balance-sheet fix was operationally
+checked for one live wallet through CLI and dashboard surfaces; the rendered
+numbers and status agreed for that run. This does not establish Etherscan
+history completeness, broader-wallet reliability, or deployed production
+parity. Keep the investigation status `partial`.
+
+ERC-20 triage retains fetched events by event identity, computes exact
+chain/wallet/contract positions, batch-prices by contract, ranks material
+flow/net candidates before querying `tokenbalance`, and writes separate
+all-event and candidate outputs. The API and `TraceTab` expose event counts,
+raw/net units, gross-flow estimates, counterparties, explicit fetch coverage,
+candidate/exclusion reasons, price and balance states, and request budgets.
+Missing or malformed artifacts or a run with no ERC-20 fetch show
+`unavailable`, not an empty result. Stale prices are not used for USD
+valuation. The latest token-balance query uses Etherscan's `latest` tag and is
+not block-pinned to history; USD is an estimate at current price.
+
+**Validation actually run in this worktree:** the complete Python suite passed
+(748), the focused triage/trace/API/contract suites passed (338, including
+233 API endpoint tests), frontend tests passed (154), modified Python modules
+compiled, and the Vite production build succeeded with the pre-existing
+large-chunk advisory. No live token-provider trace has been run. Etherscan
+transfer completeness and total account-wide API quota remain unverified. The
+token-specific daily limit meters only this feature's balance queries.
+
+See [the token-triage audit](./docs/erc20_token_triage_audit_2026-10-09.md)
+for acceptance coverage and limitations. No push or merge has been performed.
 
 ## Latest handoff — October 6, 2026
 

@@ -5,6 +5,7 @@ multi_hop_tracer.py. The pure helper functions are tested directly (no
 Web3/Etherscan mocking needed); MultiHopTracer.__init__ requires a live
 RPC connection so it is never instantiated here.
 """
+import json
 from unittest.mock import Mock
 
 from multi_hop_tracer import (
@@ -12,6 +13,8 @@ from multi_hop_tracer import (
     _passes_usd_filter,
     _token_usd_value,
     _passes_token_usd_filter,
+    _token_triage_coverage,
+    write_token_triage_artifacts,
 )
 
 STABLECOINS = {"usdt", "usdc", "dai"}
@@ -43,11 +46,11 @@ class TestPassesUsdFilter:
 
 
 class TestTokenUsdValue:
-    def test_stablecoin_is_one_to_one_usd(self):
-        assert _token_usd_value("USDT", 250.0, price=None, stablecoins=STABLECOINS) == 250.0
+    def test_stablecoin_symbol_does_not_imply_usd_price(self):
+        assert _token_usd_value("USDT", 250.0, price=None, stablecoins=STABLECOINS) is None
 
-    def test_stablecoin_case_insensitive(self):
-        assert _token_usd_value("usdc", 100.0, price=None, stablecoins=STABLECOINS) == 100.0
+    def test_stablecoin_ticker_with_real_price_uses_contract_price(self):
+        assert _token_usd_value("usdc", 100.0, price=0.99, stablecoins=STABLECOINS) == 99.0
 
     def test_non_stablecoin_uses_price_when_available(self):
         assert _token_usd_value("LINK", 10.0, price=15.0, stablecoins=STABLECOINS) == 150.0
@@ -56,7 +59,7 @@ class TestTokenUsdValue:
         assert _token_usd_value("LINK", 10.0, price=None, stablecoins=STABLECOINS) is None
 
     def test_non_string_symbol_returns_none(self):
-        assert _token_usd_value(None, 10.0, price=15.0, stablecoins=STABLECOINS) is None
+        assert _token_usd_value(None, 10.0, price=15.0, stablecoins=STABLECOINS) == 150.0
 
 
 class TestPassesTokenUsdFilter:
@@ -64,8 +67,8 @@ class TestPassesTokenUsdFilter:
         assert _passes_token_usd_filter(1000.0, 40.0, min_token_usd=100.0, min_usd=50.0) is False
         assert _passes_token_usd_filter(1000.0, 60.0, min_token_usd=100.0, min_usd=50.0) is True
 
-    def test_usd_value_missing_falls_back_to_min_token_usd(self):
-        assert _passes_token_usd_filter(150.0, None, min_token_usd=100.0, min_usd=50.0) is True
+    def test_usd_value_missing_does_not_fall_back_to_token_units(self):
+        assert _passes_token_usd_filter(150.0, None, min_token_usd=100.0, min_usd=50.0) is False
         assert _passes_token_usd_filter(50.0, None, min_token_usd=100.0, min_usd=50.0) is False
 
 
@@ -78,6 +81,105 @@ from multi_hop_tracer import (
     NodeClassifier,
 )
 import multi_hop_tracer
+
+
+def test_token_triage_coverage_never_calls_an_unfetched_result_empty():
+    unavailable = _token_triage_coverage(
+        True, [], 0, multi_hop_tracer.EtherscanClient.TRACE_MAX_BLOCK
+    )
+    disabled = _token_triage_coverage(
+        False, [], 0, multi_hop_tracer.EtherscanClient.TRACE_MAX_BLOCK
+    )
+    empty_fetch = _token_triage_coverage(
+        True,
+        [{
+            "transaction_type": "erc20",
+            "records_returned": 0,
+            "local_limit_reached": False,
+        }],
+        0,
+        multi_hop_tracer.EtherscanClient.TRACE_MAX_BLOCK,
+    )
+    limited = _token_triage_coverage(
+        True,
+        [{
+            "transaction_type": "erc20",
+            "local_limit_reached": True,
+        }],
+        0,
+        multi_hop_tracer.EtherscanClient.TRACE_MAX_BLOCK,
+    )
+    bounded = _token_triage_coverage(
+        True,
+        [{
+            "transaction_type": "erc20",
+            "local_limit_reached": False,
+        }],
+        100,
+        200,
+    )
+
+    assert unavailable["status"] == "unavailable"
+    assert unavailable["coverage_status"] == "not_fetched"
+    assert disabled["status"] == "disabled"
+    assert empty_fetch["status"] == "available"
+    assert empty_fetch["coverage_status"] == "pagination_exhausted_provider_unverified"
+    assert limited["coverage_status"] == "local_cap_reached"
+    assert bounded["coverage_status"] == "bounded_range_provider_unverified"
+
+
+def test_token_triage_artifacts_keep_all_rows_separate_from_candidates(tmp_path):
+    token_flows = pd.DataFrame([
+        {"event_id": "event-material", "is_candidate": True, "value_raw": "100",
+         "candidate_reasons": "material_flow_value"},
+        {"event_id": "event-dust", "is_candidate": False, "value_raw": "1",
+         "candidate_reasons": "no_candidate_trigger"},
+    ])
+    result = {
+        "token_flows": token_flows,
+        "token_positions": [{
+            "chain": "ethereum",
+            "contract_address": "0x" + "a" * 40,
+            "net_raw": "99",
+            "balance_query_status": "not_eligible",
+        }],
+        "token_triage_status": "available",
+        "token_triage_coverage": {
+            "status": "available",
+            "reason": None,
+            "coverage_status": "bounded_range_provider_unverified",
+            "fetches": [{
+                "address": "0x1111111111111111111111111111111111111111",
+                "transaction_type": "erc20",
+                "records_returned": 2,
+                "local_limit_reached": False,
+            }],
+        },
+        "token_balance_queries": {"skipped": 1},
+        "token_price_states": {"unpriced": 1},
+        "fetch_scope": {"start_block": 100, "end_block": 200},
+    }
+
+    write_token_triage_artifacts(result, tmp_path, "0xseed...beef", "forward")
+
+    all_rows = pd.read_csv(tmp_path / "token_flows_0xseed...beef_forward.csv")
+    candidates = pd.read_csv(
+        tmp_path / "token_flows_0xseed...beef_forward_candidates.csv"
+    )
+    triage = json.loads(
+        (tmp_path / "token_triage_0xseed...beef_forward.json").read_text()
+    )
+    assert set(all_rows["event_id"]) == {"event-material", "event-dust"}
+    dust_reason = all_rows.loc[
+        all_rows["event_id"] == "event-dust", "candidate_reasons"
+    ].item()
+    assert dust_reason == "no_candidate_trigger"
+    assert candidates["event_id"].tolist() == ["event-material"]
+    assert triage["transfer_event_count"] == 2
+    assert triage["positions"][0]["net_raw"] == "99"
+    assert triage["fetch_scope"] == {"start_block": 100, "end_block": 200}
+    assert triage["coverage_status"] == "bounded_range_provider_unverified"
+    assert triage["fetches"][0]["transaction_type"] == "erc20"
 
 
 @pytest.fixture
@@ -184,25 +286,22 @@ def _token_df():
 
 
 class TestFilterTokenEdges:
-    def test_stablecoin_passes_on_face_value(self):
+    def test_stablecoin_symbol_without_price_is_not_usd_evidence(self):
         out = filter_token_edges(_token_df(), min_usd=100.0, min_token_usd=100.0,
                                   stablecoins={"usdt"}, price_fn=lambda c, ts: None)
-        hashes = list(out["hash"])
-        assert "0x1" in hashes  # 500 USDT >= 100
+        assert out.empty
 
-    def test_non_stablecoin_uses_price_fn(self):
+    def test_price_fn_qualifies_by_contract_price(self):
         out = filter_token_edges(_token_df(), min_usd=100.0, min_token_usd=100.0,
                                   stablecoins={"usdt"}, price_fn=lambda c, ts: 20.0)
         # LINK: 10 * 20 = 200 USD >= 100
         hashes = list(out["hash"])
         assert "0x2" in hashes
 
-    def test_non_stablecoin_no_price_falls_back_to_min_token_usd(self):
+    def test_unpriced_units_do_not_fall_back_to_usd_threshold(self):
         out = filter_token_edges(_token_df(), min_usd=100.0, min_token_usd=5.0,
                                   stablecoins={"usdt"}, price_fn=lambda c, ts: None)
-        # LINK price unavailable -> falls back to value_norm(10) >= min_token_usd(5)
-        hashes = list(out["hash"])
-        assert "0x2" in hashes
+        assert out.empty
 
     def test_empty_df_returns_empty_with_usd_column(self):
         out = filter_token_edges(pd.DataFrame(), min_usd=100.0, min_token_usd=100.0,

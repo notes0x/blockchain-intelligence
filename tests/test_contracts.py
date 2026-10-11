@@ -61,9 +61,14 @@ def test_trace_envelope_has_explicit_sections_and_json_output():
         {"chain": "ethereum", "direction": "forward"},
         nodes=[{"address": "0xabc", "expansion_status": "halted"}],
         summary={"halted_nodes": 1},
+        token_triage={
+            "status": "available",
+            "positions": [{"chain": "ethereum", "contract_address": "0xtoken"}],
+        },
     )
     result = json.loads(envelope.to_json())
     assert result["result_type"] == "multi_hop_trace"
     assert result["nodes"][0]["expansion_status"] == "halted"
     assert result["edges"] == []
     assert result["summary"]["halted_nodes"] == 1
+    assert result["token_triage"]["status"] == "available"

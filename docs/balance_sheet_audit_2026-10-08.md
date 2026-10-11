@@ -1,7 +1,7 @@
 # Wallet Investigation Balance-Sheet Audit
 
-**Date:** October 8, 2026  
-**Status:** Critical accuracy blocker; audit only, no implementation changes made  
+**Date:** October 8, 2026
+**Status:** Critical accuracy blocker; audit only, no implementation changes made
 **Scope:** Native ETH balance-sheet calculations, ETH direction handling, recipient
 classification, counterparty totals, and dashboard display
 
@@ -118,8 +118,8 @@ treated as ETH flows.
 **Required:** Report the actual native-ETH movement endpoints available from
 normal transactions and successful internal traces. Keep “transaction call
 target” distinct from “ETH value recipient” where they differ. Classify only
-using evidenced labels and preserve an explicit unknown category. Do not
-imply that token-only DeFi, bridge, or mixer calls represent an ETH transfer.
+using evidenced labels and preserve an explicit unknown category. Do not imply
+that token-only DeFi, bridge, or mixer calls represent an ETH transfer.
 
 ### High — counterparties are normal-transaction-only and include failures
 
@@ -271,10 +271,45 @@ Final offline validation:
 Acceptance tests are deterministic and do not require live API calls.
 
 **Still unverified:** live-wallet behavior, provider-side history
-completeness, availability of historical RPC state at the requested start
-block, and production deployment parity. Etherscan free-tier access was not
-used for this implementation. Keep the roadmap blocker open until operational
-validation confirms these provider-dependent conditions.
+completeness across wallets, historical RPC support beyond the one spot-checked
+start block, and production deployment parity. Etherscan free-tier access was
+not used for implementation; one rate-limited free-tier operational spot-check
+is recorded below. Keep the roadmap blocker open until operational validation
+confirms these provider-dependent conditions.
+
+**Operational spot-check (October 10, 2026):** A live Ethereum investigation
+of `0xe8b6e5c8433dddf68a2ee968393e25e40f1c169e` fetched normal history from
+block 0 through block 26,163,223 (69 records) and an empty internal-history
+response over the same range. The configured RPC returned an available zero
+opening balance at block 0 and the closing balance at block 26,163,223.
+Received value was `185905010212774168042` wei, outflows were
+`140847469666344536917` wei, sender fees were `225230094067337` wei, and the
+closing balance was `45057315316335563788` wei; recomputation gives exactly
+zero residual. Values and status matched the saved investigation, apart from
+the later end block. The overall investigation status was `partial`, and
+Etherscan marked pagination complete while explicitly leaving
+`provider_completeness_verified` false for both endpoints. The terminal report
+and structured summary agreed on the amounts and block scope.
+
+**Dashboard surface check (October 10, 2026):** the same wallet was submitted
+through the running local dashboard in a separate run ending at block
+26,163,294. The rendered balance sheet showed received
+`185.905010212774168042 ETH`, outflows `140.847469666344536917 ETH`, fees
+`0.000225230094067337 ETH`, closing balance `45.057315316335563788 ETH`, and
+zero residual. The dashboard showed 69 normal transactions, empty internal
+history, and local recipient-label coverage `0 / 15`. The CLI operational run
+ended at block 26,163,223, so these were separate live snapshots; both
+surfaces' displayed amounts and statuses agreed with their respective
+structured run data. The investigation remained `partial` because provider
+completeness was unverified.
+
+This establishes a successful spot-check for one wallet and two runs only; it
+does not establish Etherscan provider-side completeness or broader-wallet
+behavior. Dashboard formatter regression tests passed (7 tests), the
+production frontend build passed with its existing large-chunk advisory, and
+the targeted Python source, transfer, and summary suites passed (62 tests);
+the full suites were not rerun for this spot-check. A production deployment
+was not exercised. The roadmap blocker therefore remains open.
 
 ### Follow-up — manual recipient labels (October 10, 2026)
 
@@ -294,4 +329,5 @@ destination share, and separates high-risk-labeled ETH outflows from truly
 uncategorized outflows. This additive follow-up is covered by offline
 regression tests. The manually reviewed labels are stored with their evidence
 in the tracked supplement file. The status in the roadmap remains pending
-operational validation.
+operational validation. These labels are a local, manually maintained subset;
+the tool does not automatically retrieve or mirror Etherscan's address labels.

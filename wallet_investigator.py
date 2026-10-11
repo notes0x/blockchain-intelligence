@@ -795,10 +795,11 @@ class EtherscanClient:
 
         os.makedirs(_CHECKPOINT_DIR, exist_ok=True)
 
-    def _wait(self):
+    def _wait(self, min_interval: float | None = None):
         elapsed = time.time() - self._last_req
-        if elapsed < self.rate_limit:
-            time.sleep(self.rate_limit - elapsed)
+        interval = max(self.rate_limit, min_interval or 0.0)
+        if elapsed < interval:
+            time.sleep(interval - elapsed)
         self._last_req = time.time()
 
     # NEW: BalanceSheetFetchCompleteness
@@ -1057,7 +1058,7 @@ class EtherscanClient:
 
                     # ── Hard API error — raise immediately ────────
                     if result not in ([], "", None):
-                        raise Exception(f"API error: {data.get('message')} — {result}")
+                        raise RuntimeError(f"API error: {data.get('message')} — {result}")
 
                 return data
 
@@ -1071,6 +1072,67 @@ class EtherscanClient:
                 raise ConnectionError(f"Request failed: {e}")
 
         raise ConnectionError(f"Request failed after {retries} retries")
+
+    def get_token_balance_with_state(
+        self,
+        address: str,
+        contract_address: str,
+        tag: str = "latest",
+    ) -> dict:
+        """Fetch one ERC-20 raw balance; failures never become a zero balance."""
+        retrieved_at = datetime.now(timezone.utc).isoformat()
+        try:
+            self._wait(
+                min_interval=max(
+                    self.rate_limit,
+                    getattr(self, "TRACE_MIN_REQUEST_INTERVAL", 1 / 3),
+                )
+            )
+            response = self._get({
+                "module": "account",
+                "action": "tokenbalance",
+                "address": address.lower(),
+                "contractaddress": contract_address.lower(),
+                "tag": tag,
+            })
+        except (ConnectionError, RuntimeError, requests.RequestException) as exc:
+            return {
+                "status": "failed",
+                "balance_raw": None,
+                "error": str(exc),
+                "source": "etherscan:account/tokenbalance",
+                "retrieved_at": retrieved_at,
+                "tag": tag,
+            }
+
+        result = response.get("result") if isinstance(response, dict) else None
+        if (
+            isinstance(response, dict)
+            and str(response.get("status")) == "1"
+            and isinstance(result, str)
+            and result.isdigit()
+        ):
+            return {
+                "status": "available",
+                "balance_raw": str(int(result)),
+                "error": None,
+                "source": "etherscan:account/tokenbalance",
+                "retrieved_at": retrieved_at,
+                "tag": tag,
+            }
+        return {
+            "status": "failed",
+            "balance_raw": None,
+            "error": (
+                str(response.get("result") or response.get("message") or
+                    "Malformed tokenbalance response.")
+                if isinstance(response, dict)
+                else "Malformed tokenbalance response."
+            ),
+            "source": "etherscan:account/tokenbalance",
+            "retrieved_at": retrieved_at,
+            "tag": tag,
+        }
 
     def _paginate(self, base_params: dict, max_records: int = 0) -> list[dict]:
         """
@@ -1192,15 +1254,43 @@ class EtherscanClient:
                 )
 
             added = 0
+            fallback_event_occurrences = {}
             for record in batch:
                 if not isinstance(record, dict):
                     raise RuntimeError(
                         f"Unexpected Etherscan record type on page {page}: "
                         f"{type(record).__name__}"
                     )
-                fingerprint = json.dumps(
-                    record, sort_keys=True, separators=(",", ":"), default=str
-                )
+                if base_params.get("action") == "tokentx":
+                    tx_hash = str(record.get("hash") or "").lower()
+                    log_index = record.get("logIndex")
+                    if log_index not in (None, ""):
+                        fingerprint = (
+                            f"tokentx:{tx_hash}:{str(log_index).lower()}"
+                        )
+                    else:
+                        identity = {
+                            key: str(record.get(key) or "").lower()
+                            for key in (
+                                "blockNumber", "transactionIndex", "hash",
+                                "contractAddress", "from", "to", "value",
+                                "tokenDecimal",
+                            )
+                        }
+                        base_fingerprint = json.dumps(
+                            identity, sort_keys=True, separators=(",", ":")
+                        )
+                        ordinal = fallback_event_occurrences.get(
+                            base_fingerprint, 0
+                        )
+                        fallback_event_occurrences[base_fingerprint] = ordinal + 1
+                        fingerprint = (
+                            f"tokentx:fallback:{base_fingerprint}:{ordinal}"
+                        )
+                else:
+                    fingerprint = json.dumps(
+                        record, sort_keys=True, separators=(",", ":"), default=str
+                    )
                 if fingerprint in seen_records:
                     continue
                 seen_records.add(fingerprint)
@@ -1618,16 +1708,77 @@ class DataNormalizer:
         df["timeStamp"]    = pd.to_datetime(df["timeStamp"].astype(int), unit="s", utc=True)
         df["from"]         = df["from"].str.lower()
         df["to"]           = df["to"].str.lower()
-        df["tokenDecimal"] = df["tokenDecimal"].astype(int)
-        df["value_norm"]   = df.apply(
-            lambda r: float(r["value"]) / (10 ** r["tokenDecimal"]), axis=1
-        )
+        df["contractAddress"] = df["contractAddress"].str.lower()
+        raw_values = []
+        raw_value_status = []
+        for value in df["value"]:
+            raw = str(value)
+            valid = raw.isdigit()
+            raw_values.append(raw)
+            raw_value_status.append("valid" if valid else "invalid")
+        df["value_raw"] = raw_values
+        df["value_raw_status"] = raw_value_status
+        decimal_values = []
+        decimal_status = []
+        for value in df["tokenDecimal"]:
+            try:
+                if not str(value).isdigit():
+                    raise ValueError("tokenDecimal must be an integer")
+                decimals = int(value)
+                valid = 0 <= decimals <= 255
+            except (TypeError, ValueError, OverflowError):
+                decimals = None
+                valid = False
+            decimal_values.append(decimals if valid else None)
+            decimal_status.append("valid" if valid else "invalid")
+        df["tokenDecimal"] = decimal_values
+        df["tokenDecimal_status"] = decimal_status
+        df["value_norm"] = [
+            (
+                float(Decimal(value) / (Decimal(10) ** decimals))
+                if decimals is not None and raw_status == "valid" else None
+            )
+            for value, decimals, raw_status in zip(
+                df["value_raw"], decimal_values, raw_value_status
+            )
+        ]
         df["direction"] = np.where(df["from"] == addr, "out", "in")
 
-        cols = ["hash", "timeStamp", "from", "to", "value_norm",
-                "tokenSymbol", "tokenName", "contractAddress", "direction"]
+        event_ids = []
+        occurrence_counts = {}
+        for row in df.to_dict("records"):
+            tx_hash = str(row.get("hash") or "").lower()
+            contract = str(row.get("contractAddress") or "").lower()
+            log_index = row.get("logIndex")
+            if log_index not in (None, ""):
+                event_id = f"{tx_hash}:{str(log_index).lower()}"
+            else:
+                identity = {
+                    "hash": tx_hash,
+                    "blockNumber": str(row.get("blockNumber") or ""),
+                    "transactionIndex": str(row.get("transactionIndex") or ""),
+                    "contractAddress": contract,
+                    "from": str(row.get("from") or "").lower(),
+                    "to": str(row.get("to") or "").lower(),
+                    "value": str(row.get("value_raw") or ""),
+                    "tokenDecimal": row.get("tokenDecimal"),
+                }
+                base_id = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+                ordinal = occurrence_counts.get(base_id, 0)
+                occurrence_counts[base_id] = ordinal + 1
+                event_id = f"{tx_hash}:fallback:{base_id}:{ordinal}"
+            event_ids.append(event_id)
+        df["event_id"] = event_ids
+
+        cols = [
+            "event_id", "hash", "blockNumber", "transactionIndex", "logIndex",
+            "timeStamp", "from", "to", "value_raw", "value_raw_status",
+            "value_norm",
+            "tokenDecimal", "tokenDecimal_status", "tokenSymbol", "tokenName",
+            "contractAddress", "direction",
+        ]
         existing = [c for c in cols if c in df.columns]
-        return df[existing].drop_duplicates(subset="hash").reset_index(drop=True)
+        return df[existing].drop_duplicates(subset="event_id").reset_index(drop=True)
 
     @staticmethod
     def internal_txs(raw: list[dict], source_address: str) -> pd.DataFrame:

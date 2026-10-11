@@ -462,6 +462,22 @@ Halt reasons:
 
 A halt is not a missing result. It is part of the result.
 
+### ERC-20 token triage
+
+When token tracing is enabled, preserve every returned `account/tokentx` event
+in the all-transfer evidence CSV, including dust and suspicious metadata. Keep
+the candidate-transfer view separate. The structured trace result and
+dashboard expose triage status, event count, chain/wallet/contract-scoped
+positions, transfer counts, raw and decimal-adjusted net/gross units,
+counterparties, current contract-keyed price state, candidate and exclusion
+reasons, latest token-balance value/tag/source/retrieval time, and query-budget
+counts. A missing artifact is `unavailable`, not an empty token result.
+Transfer-derived net units cover only the fetched range and are not an
+authoritative balance; current-price USD estimates are not historical
+valuations. `tokenbalance` reads use the latest tag and are not pinned to the
+trace end block. Stale cached prices are shown as stale but are excluded from
+USD valuation and candidate thresholds.
+
 ---
 
 ## 5. Combined investigation and multi-hop assessment

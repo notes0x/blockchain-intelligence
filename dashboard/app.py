@@ -765,6 +765,66 @@ def api_trace_result(job_id: str):
         for addr in node_ids
     ]
 
+    token_triage_path = out_dir / f"token_triage_{short}_{direction}.json"
+    token_triage = {
+        "status": "disabled" if not job.get("trace_tokens", True) else "unavailable",
+        "reason": (
+            "disabled_by_request"
+            if not job.get("trace_tokens", True)
+            else "artifact_not_found"
+        ),
+        "coverage_status": (
+            "disabled"
+            if not job.get("trace_tokens", True)
+            else "not_fetched"
+        ),
+        "transfer_event_count": None,
+        "positions": [],
+        "balance_queries": {},
+        "price_states": {},
+        "fetch_scope": {},
+        "fetches": [],
+    }
+    warnings = []
+    if token_triage_path.exists():
+        try:
+            loaded_triage = json.loads(token_triage_path.read_text(encoding="utf-8"))
+            if not isinstance(loaded_triage, dict) or not isinstance(
+                loaded_triage.get("positions"), list
+            ):
+                raise ValueError("malformed token triage artifact")
+            if loaded_triage.get("status") not in {
+                "available", "disabled", "unavailable"
+            }:
+                raise ValueError("invalid token triage status")
+            if loaded_triage["status"] == "available" and (
+                isinstance(loaded_triage.get("transfer_event_count"), bool)
+                or not isinstance(loaded_triage.get("transfer_event_count"), int)
+                or loaded_triage["transfer_event_count"] < 0
+                or not all(isinstance(row, dict) for row in loaded_triage["positions"])
+                or not isinstance(loaded_triage.get("fetches"), list)
+                or not loaded_triage["fetches"]
+                or not all(
+                    isinstance(row, dict)
+                    and row.get("transaction_type") == "erc20"
+                    for row in loaded_triage["fetches"]
+                )
+            ):
+                raise ValueError("incomplete available token triage artifact")
+            token_triage = loaded_triage
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            app.logger.warning(
+                f"[trace/result] failed to read token triage artifact "
+                f"{token_triage_path}: {exc}"
+            )
+            token_triage["status"] = "unavailable"
+            token_triage["reason"] = "artifact_read_failed"
+    if token_triage["status"] == "unavailable":
+        warnings.append(
+            "ERC-20 triage artifact unavailable; absence of rows is not evidence "
+            "that the wallet has no token activity or holdings."
+        )
+
     trace_status = job["status"]
     if trace_status == "done":
         trace_status = "completed"
@@ -794,8 +854,15 @@ def api_trace_result(job_id: str):
             "node_count": len(graph_nodes),
             "edge_count": len(edges),
             "direction": direction,
+            "token_transfer_event_count": token_triage.get("transfer_event_count"),
+            "token_position_count": (
+                len(token_triage["positions"])
+                if token_triage.get("status") == "available"
+                else None
+            ),
         },
-        "warnings": [],
+        "token_triage": token_triage,
+        "warnings": warnings,
         "errors": [],
         "address": address,
     })

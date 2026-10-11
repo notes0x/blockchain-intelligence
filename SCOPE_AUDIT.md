@@ -473,4 +473,18 @@ fields remain available. Manually checked Etherscan labels and their source
 metadata are in `known_labels_supplement.json`. The deterministic coverage is recorded in
 `docs/balance_sheet_audit_2026-10-08.md`. Live-provider completeness and
 historical RPC support remain operational validation items; this update does
-not represent those as verified.
+not represent those as verified. A live dashboard run and a separate CLI
+operational run on the same wallet displayed matching balance-sheet numbers
+and status; they ended at different recorded blocks and do not establish
+provider completeness or broader-wallet behavior.
+
+## ERC-20 token-triage surface update (October 11, 2026)
+
+Multi-hop trace results now preserve normalized transfer-event evidence and
+write separate all-event and candidate CSVs plus a structured triage artifact.
+The Flask `/api/trace/result` response exposes the triage state and summary;
+the React `TraceTab` shows contract-keyed positions, price/balance query states,
+candidate reasons, and budget counts. Legacy graph edges/nodes and the existing
+candidate-view CSV alias remain. Missing artifacts are explicitly unavailable.
+Offline API/frontend tests and a production build pass. No live token-provider
+trace or provider-completeness check has been performed.

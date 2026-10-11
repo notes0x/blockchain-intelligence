@@ -1147,11 +1147,28 @@ structured summary, PDF, and dashboard output contracts are documented in
 [CANONICAL_CONTRACTS.md](./CANONICAL_CONTRACTS.md).
 
 **Resolution status: implementation complete; blocker remains open pending
-operational validation.** Offline acceptance tests pass, but live-wallet
-behavior, RPC historical-state support, actual provider-side completeness,
-and observed production surface parity have not been verified. Do not mark the
-blocker complete until those checks are performed. No ERC-20 token-triage work
-is included.
+broader operational validation.** One live wallet was checked through the
+dashboard and CLI: their balance-sheet numbers and status agreed for the
+recorded run. Provider-side history completeness remains unverified, and the
+overall result must remain `partial`; no wider wallet set or production
+deployment was validated. See [CURRENT_STATE.md](./CURRENT_STATE.md) and the
+[balance-sheet audit](./docs/balance_sheet_audit_2026-10-08.md).
+
+### Next accuracy priority — ERC-20 token triage
+
+Candidate-first token triage is implemented in the current feature worktree.
+Offline coverage verifies event-preserving normalization/pagination,
+contract-keyed raw-unit positions and current-price estimates, candidate-only
+balance-query selection and budgets, separately retained all-event and
+candidate outputs, unavailable-versus-empty API behavior, and the dashboard
+view model. The full Python suite passes (748); the focused token/trace/API/
+contract suites pass (338, including 233 API endpoint tests); 154 frontend
+tests pass; and the production build
+succeeds with the existing large-bundle advisory. No live token-provider run
+has been performed. Etherscan history completeness, runtime provider behavior,
+and the overall account daily quota remain unverified. Details and remaining
+limits are in the
+[ERC-20 triage audit](./docs/erc20_token_triage_audit_2026-10-09.md).
 
 **Recipient-label follow-up (October 10, 2026):** Etherscan page checks for the
 three saved top recipients identified two Binance Deposit addresses and one
@@ -1165,9 +1182,12 @@ addresses, **5,908.2168 ETH** to the Etherscan high-risk-labeled address, and
 **34.96%** known-destination share. Provider completeness and live wallet
 behavior remain unverified.
 
-**Current status snapshot (October 6, 2026):** Phase 0 is complete. Phases 1–2
-have substantial evidence and chain-aware identity foundations; the Layer 1
-static-label change is committed on the feature branch but pending merge.
+**Current status snapshot (October 11, 2026):** Phase 0 is complete. Phases 1–2
+have substantial evidence and chain-aware identity foundations. The native-ETH
+balance sheet is implemented; one live dashboard/CLI validation showed parity,
+but provider completeness remains unverified and the result remains `partial`.
+ERC-20 triage implementation and offline UI/API tests are present in this
+feature worktree; no live token-provider validation has been run.
 Phase 3 remains incomplete. Phase 4's
 analyst-feedback workflow is implemented, while retrospective calibration is
 unverified. Phase 5 has a working bounded on-demand release; Phases 6–7 retain
@@ -1292,10 +1312,11 @@ The user considers AI comparison complete and wants to move on; retain these
 outcomes as limitations and do not schedule further comparison work unless
 the user reopens the feature.
 
-**Current remaining work and recommended order (October 6, 2026):**
+**Current remaining work and recommended order (October 11, 2026):**
 
-1. Close the partial/unverified Phase 1–4 gaps identified in the October 6
-   acceptance review; do not treat code presence as acceptance.
+1. Validate token triage against a live but rate-limited representative wallet
+   and inspect its output end to end. Provider-side event completeness and
+   account-wide daily budget still require evidence.
 2. Continue Phase 3 accuracy work with path-level false-positive fixtures for
    routing noise, dust, and other meaningful-path risks, using
    [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md) as the output

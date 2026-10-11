@@ -175,6 +175,7 @@ def trace_envelope(
     clusters: Optional[list] = None,
     exposures: Optional[list] = None,
     summary: Optional[dict] = None,
+    token_triage: Optional[dict] = None,
     warnings: Optional[list] = None,
     errors: Optional[list] = None,
 ) -> ResultEnvelope:
@@ -191,6 +192,7 @@ def trace_envelope(
             "clusters": clusters or [],
             "exposures": exposures or [],
             "summary": summary or {},
+            "token_triage": token_triage,
         },
         warnings=warnings or [],
         errors=errors or [],
