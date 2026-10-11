@@ -1172,7 +1172,7 @@ were run for the additional wallets, and no production deployment was
 validated. See [CURRENT_STATE.md](./CURRENT_STATE.md) and the
 [balance-sheet audit](./docs/balance_sheet_audit_2026-10-08.md).
 
-### Next accuracy priority — ERC-20 token triage
+### ERC-20 triage — implemented; provider validation remains bounded
 
 Candidate-first token triage is implemented in the current feature worktree.
 Offline coverage verifies event-preserving normalization/pagination,
@@ -1230,11 +1230,14 @@ current handoff at the end of this section for the recommended order.
 `agents/wallet-balance-sheet-fix-implementation` worktree,
 `python -m pytest tests/test_token_triage.py tests/test_balance_sheet_transfers.py -q`
 passed (**38 tests**). This was a focused offline regression run, not a rerun
-of the full Python/API/frontend suites or the frontend production build. A
-separate
+of the full frontend suite or the frontend production build. A separate
 `python -m pytest tests/test_signal_engine.py tests/test_api_endpoints.py -q`
 run passed (**279 tests**, one existing `websockets.legacy` deprecation
-warning). A
+warning). The subsequent full Python suite passed **752 tests**, including
+the new trace price-provider failure regression; the focused multi-hop suite
+passed **68 tests**. Frontend tests and the production build were not rerun in
+that subsequent pass; previously recorded results remain 154 frontend tests
+and a successful build with the existing large-bundle advisory. A
 bounded live token-triage run over blocks 0–26,163,294 returned 135 transfer
 events and 29 contract positions; two candidate balance reads succeeded
 using Etherscan's `latest` tag. The trace was capped at 250 seed records and
