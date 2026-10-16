@@ -14,6 +14,7 @@ import ActiveCaseIndicator from "./components/ActiveCaseIndicator.jsx";
 // NEW: HomeDispatcher — landing screen + recent-activity ledger
 import HomeTab from "./components/HomeTab.jsx";
 import { recordActivity } from "./components/home/recentActivity.js";
+import { investigationIntent } from "./components/workflowNavigation.js";
 import { HomeIcon, TerminalIcon, MonitorIcon, ChecklistIcon, SignalIcon, SearchIcon, NetworkIcon, FolderIcon, CompareIcon } from "./components/Icons.jsx";
 
 const TABS = [
@@ -77,16 +78,18 @@ export default function App() {
   const [tickerSignals, setTickerSignals] = useState([]);
 
   const [prefilledAddress, setPrefilledAddress]     = useState("");
+  const [prefilledChain, setPrefilledChain]         = useState(null);
+  const [prefilledAutoRun, setPrefilledAutoRun]     = useState(true);
   const [prefilledTab, setPrefilledTab]             = useState(null);
   // NEW: InvestigateIntelPanel — direction to auto-launch on arrival, or
-  // null for the existing prefill-only behavior (e.g. Monitor/Triage/Signals
-  // "Investigate" links, or the Investigate tab's own "Trace this address").
+  // null when arriving without a trace launch intent.
   const [prefilledAutoTrace, setPrefilledAutoTrace] = useState(null);
   const [investigateJob, setInvestigateJob]         = useState(null);
   const [traceJob, setTraceJob]                     = useState(null);
   const [caseTraceJob, setCaseTraceJob]             = useState(null);
   const [investigateLines, setInvestigateLines]     = useState([]);
   const [signalAddressFilter, setSignalAddressFilter] = useState("");
+  const [signalChainFilter, setSignalChainFilter] = useState("");
 
   // NEW: ManualLabelling — address whose LabelModal is open (null = closed)
   const [labelModalAddress, setLabelModalAddress]   = useState(null);
@@ -146,15 +149,21 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
-  // NEW: InvestigateIntelPanel — optional third arg actually kicks off a
-  // trace job on arrival (see TraceTab's autoTraceDirection prop) instead of
-  // just filling the address field for the analyst to click "Run Trace".
-  const navigateTo = useCallback((tab, address = "", autoTraceDirection = null) => {
+  // Optional trace direction launches on arrival; chain and auto-run intent
+  // travel with the selected wallet to avoid guessing source identity.
+  const navigateTo = useCallback((tab, address = "", autoTraceDirection = null, chain = null, autoRun = true) => {
     setPrefilledAddress(address);
+    setPrefilledChain(chain || null);
+    setPrefilledAutoRun(autoRun);
     setPrefilledTab(tab);
     setPrefilledAutoTrace(autoTraceDirection);
     setActiveTab(tab);
   }, []);
+
+  const navigateToWallet = useCallback((address, chain) => {
+    const intent = investigationIntent(address, chain);
+    navigateTo("investigate", intent.address, null, intent.chain, intent.autoRun);
+  }, [navigateTo]);
 
   // NEW: HomeDispatcher — record job launches into the Resume lane's ledger.
   // Both tabs call onJobStart(null) first to clear, then with the payload —
@@ -171,6 +180,8 @@ export default function App() {
 
   const consumePrefill = useCallback(() => {
     setPrefilledAddress("");
+    setPrefilledChain(null);
+    setPrefilledAutoRun(true);
     setPrefilledTab(null);
     setPrefilledAutoTrace(null);
   }, []);
@@ -486,6 +497,7 @@ export default function App() {
               onNavigateToSignals={(address) => {
                 setActiveTab("signals");
                 setSignalAddressFilter(address || "");
+                setSignalChainFilter("");
               }}
               onNavigate={setActiveTab}
             />
@@ -493,7 +505,7 @@ export default function App() {
           {activeTab === "control" && <ControlTab />}
           {activeTab === "monitor" && (
             <MonitorTab
-              onInvestigate={(addr) => navigateTo("investigate", addr)}
+              onInvestigate={navigateToWallet}
               onLabelAddress={(address, chain = "ethereum") => {
                 setLabelModalAddress(address);
                 setLabelModalChain(chain);
@@ -502,10 +514,11 @@ export default function App() {
           )}
           {activeTab === "triage" && (
             <TriageTab
-              onInvestigate={(addr) => navigateTo("investigate", addr)}
-              onNavigateToSignals={(address) => {
+              onInvestigate={navigateToWallet}
+              onNavigateToSignals={(address, chain) => {
                 setActiveTab("signals");
                 setSignalAddressFilter(address);
+                setSignalChainFilter(chain || "");
               }}
               onLabelAddress={(address, chain = "ethereum") => {
                 setLabelModalAddress(address);
@@ -516,9 +529,10 @@ export default function App() {
           {activeTab === "signals" && (
             <SignalsTab
               key={labelRefreshKey}
-              onInvestigate={(addr) => navigateTo("investigate", addr)}
+              onInvestigate={navigateToWallet}
               signalAddressFilter={signalAddressFilter}
-              onClearAddressFilter={() => setSignalAddressFilter("")}
+              signalChainFilter={signalChainFilter}
+              onClearAddressFilter={() => { setSignalAddressFilter(""); setSignalChainFilter(""); }}
               onLabelAddress={(address, chain = "ethereum") => {
                 setLabelModalAddress(address);
                 setLabelModalChain(chain);
@@ -530,8 +544,10 @@ export default function App() {
               job={investigateJob}
               onJobStart={handleInvestigateJobStart}
               prefillAddress={prefilledTab === "investigate" ? prefilledAddress : ""}
+              prefillChain={prefilledTab === "investigate" ? prefilledChain : null}
+              autoRunPrefill={prefilledTab === "investigate" ? prefilledAutoRun : true}
               onConsumed={consumePrefill}
-              onTrace={(addr, dir) => navigateTo("trace", addr, dir)}
+              onTrace={(addr, dir, chain) => navigateTo("trace", addr, dir, chain)}
               lines={investigateLines}
               onLinesUpdate={setInvestigateLines}
               onLabelAddress={(address, chain = "ethereum") => {
@@ -545,9 +561,10 @@ export default function App() {
               job={traceJob}
               onJobStart={handleTraceJobStart}
               prefillAddress={prefilledTab === "trace" ? prefilledAddress : ""}
+              prefillChain={prefilledTab === "trace" ? prefilledChain : null}
               autoTraceDirection={prefilledTab === "trace" ? prefilledAutoTrace : null}
               onConsumed={consumePrefill}
-              onInvestigate={(addr) => navigateTo("investigate", addr)}
+              onInvestigate={navigateToWallet}
               caseSnapshot={caseTraceJob}
               onCaseSnapshotConsumed={() => setCaseTraceJob(null)}
             />
@@ -557,6 +574,7 @@ export default function App() {
           )}
           {activeTab === "cases" && (
             <CasesTab
+              onInvestigate={navigateToWallet}
               onReopenTrace={handleReopenTrace}
               preselectCaseId={preselectCaseId}
               onCaseIdConsumed={() => setPreselectCaseId(null)}

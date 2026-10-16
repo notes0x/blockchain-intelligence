@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import CopyAddress from "./CopyAddress.jsx";
 import ScoreBadge from "./ScoreBadge.jsx";
 import LabelButton from "./LabelButton.jsx";
+import AddToActiveCaseButton from "./AddToActiveCaseButton.jsx";
 import { ChecklistIcon, ChevronDownIcon, ChevronUpIcon, LinkIcon } from "./Icons.jsx";
 
 const PRIORITY_BANDS = ["ALL", "CRITICAL", "HIGH", "ELEVATED", "REVIEW", "LOW"];
@@ -192,7 +193,7 @@ function ExpandedPanel({ row, onInvestigate, onNavigateToSignals, onLabelAddress
               </div>
             )}
             <button
-              onClick={(e) => { e.stopPropagation(); onInvestigate?.(row.address); }}
+              onClick={(e) => { e.stopPropagation(); onInvestigate?.(row.address, row.chain); }}
               style={{
                 fontFamily:   "var(--font-mono)",
                 fontSize:     "var(--text-xs)",
@@ -211,8 +212,15 @@ function ExpandedPanel({ row, onInvestigate, onNavigateToSignals, onLabelAddress
             >
               INVESTIGATE →
             </button>
+            <div style={{ marginTop: "8px" }}>
+              <AddToActiveCaseButton
+                artifactType="triage_result"
+                refId={`${row.chain || "legacy"}:${row.address.toLowerCase()}:${row.triaged_at || ""}`}
+                payload={{ ...row, address: row.address, chain: row.chain }}
+              />
+            </div>
             <button
-              onClick={(e) => { e.stopPropagation(); onNavigateToSignals?.(row.address); }}
+              onClick={(e) => { e.stopPropagation(); onNavigateToSignals?.(row.address, row.chain); }}
               style={{
                 marginTop:    "8px",
                 padding:      "4px 8px",
@@ -616,7 +624,7 @@ export default function TriageTab({ onInvestigate, onNavigateToSignals, onLabelA
                       <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
                         <CopyAddress address={row.address}>
                           <button
-                            onClick={(e) => { e.stopPropagation(); onInvestigate?.(row.address); }}
+                            onClick={(e) => { e.stopPropagation(); onInvestigate?.(row.address, row.chain); }}
                             style={{
                               fontFamily:   "var(--font-mono)",
                               fontSize:     "var(--text-xs)",
@@ -631,6 +639,9 @@ export default function TriageTab({ onInvestigate, onNavigateToSignals, onLabelA
                             {row.address ? `${row.address.slice(0, 8)}·····${row.address.slice(-4)}` : "—"}
                           </button>
                         </CopyAddress>
+                        <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.56rem", color: "var(--text-dim)", marginTop: "2px" }}>
+                          {row.chain || "chain unavailable (legacy result)"}
+                        </div>
                         {row.known_label && row.known_label !== "Unknown" && (
                           <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--accent-amber)", marginTop: "1px" }}>
                             {row.known_label}
@@ -730,7 +741,7 @@ export default function TriageTab({ onInvestigate, onNavigateToSignals, onLabelA
                             </a>
                           )}
                           <button
-                            onClick={(e) => { e.stopPropagation(); onInvestigate?.(row.address); }}
+                            onClick={(e) => { e.stopPropagation(); onInvestigate?.(row.address, row.chain); }}
                             style={{
                               fontFamily:   "var(--font-mono)",
                               fontSize:     "0.60rem",

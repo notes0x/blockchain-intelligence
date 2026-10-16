@@ -545,3 +545,34 @@ attestation is a human control, not a machine fact-check. Existing deployments
 must apply `db/migrations/007_signal_draft_workflow.sql` before using the new
 history-backed routes. This migration was not applied to a live database for
 this update.
+
+## Phase 9 workflow update — October 2026
+
+The dashboard's existing cases and active-case selector are being used as the
+shared analyst-workflow anchor without merging the underlying tools. Monitor
+alerts, triage results, signals, and completed investigations gain case-attach
+affordances; saved monitor/triage/investigation evidence includes chain and
+address when known. New monitor and triage rows record chain provenance, and
+triage API merging keeps equal addresses on different chains separate. Legacy
+rows without chain data remain unassigned rather than being relabeled. The
+case-artifact CHECK constraint is extended by migration
+`008_workflow_case_artifacts.sql`. This is an in-progress implementation
+update, not a completed scope audit or production validation.
+
+### Cases usability follow-up — October 2026
+
+Case creation and editing now expose the metadata already supported by the
+API, including seed chain. Investigation-result artifacts can render their
+saved structured summary without fetching fresh data, with a separate action
+to run a new investigation. Address-label and seed-wallet cards distinguish
+copying from opening a wallet. Case list/detail failures are surfaced instead
+of being presented as empty or successfully saved.
+
+Cases can be archived and restored; archive preserves artifacts and timeline
+records and is not permanent deletion. Archived cases are hidden by default,
+read-only, and excluded from active-case selection. Migration
+`009_case_archive_and_seed_chain.sql` adds the archive marker and seed-chain
+field. The migration has not been applied to a live database. A shared
+server-side active-case value remains deployment-dependent for multi-user
+installations, and the case timeline still records only a last-updated marker,
+not field-by-field change history.

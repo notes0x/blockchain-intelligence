@@ -264,7 +264,7 @@ function TokenTriagePanel({ triage }) {
 // job prop = { jobId, address, chain, direction, depth, minEth, minUsd,
 //              startBlock, endBlock, seedRecordCap, traceTokens } | null — lifted from App.jsx.
 // Lazy initialisers read it once on mount; subsequent prop changes are ignored by useState.
-export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDirection = null, onConsumed, onInvestigate, caseSnapshot = null, onCaseSnapshotConsumed }) {
+export default function TraceTab({ job, onJobStart, prefillAddress, prefillChain = null, autoTraceDirection = null, onConsumed, onInvestigate, caseSnapshot = null, onCaseSnapshotConsumed }) {
   const { activeCaseId } = useActiveCase(); // NEW: ActiveCase
   const [address, setAddress] = useState(() => job?.address ?? "");
   const [chain, setChain] = useState(() => job?.chain ?? "ethereum");
@@ -649,6 +649,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
   useEffect(() => {
     if (prefillAddress) {
       setAddress(prefillAddress);
+      if (prefillChain) setChain(prefillChain);
       // NEW: InvestigateIntelPanel — actually launch the trace (not just
       // fill the address field) when the caller requested it, e.g. "Trace
       // forward/backward/both" from the embedded intel panel in the
@@ -656,15 +657,16 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
       // "Run Trace" — mirrors handleTraceFrom's fresh-launch shape.
       if (autoTraceDirection) {
         setDirection(autoTraceDirection);
-        runTrace(prefillAddress, autoTraceDirection, false);
+        runTrace(prefillAddress, autoTraceDirection, false, prefillChain || chain);
       }
       onConsumed?.();
     }
-  }, [prefillAddress, autoTraceDirection]);
+  }, [prefillAddress, prefillChain, autoTraceDirection]);
 
-  async function runTrace(addr, dir, merge = false) {
+  async function runTrace(addr, dir, merge = false, chainOverride = chain) {
     if (!addr) { setError("Enter an address."); return; }
     if (!isValidAddress(addr)) { setError("Invalid Ethereum address."); return; }
+    const selectedChain = chainOverride || chain;
 
     mergeRef.current = merge;
     // ENHANCEMENT (segment filter): record the seed of THIS run before any merge
@@ -741,7 +743,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           address: addr, direction: effectiveDir, depth,
-          min_eth: parseFloat(minEth) || 0.1, chain,
+          min_eth: parseFloat(minEth) || 0.1, chain: selectedChain,
           min_usd: Number.isFinite(minUsdNum) ? minUsdNum : undefined,
           start_block: parsedStartBlock,
           end_block: parsedEndBlock,
@@ -752,7 +754,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
       const data = await res.json();
       if (!res.ok) { setError(data.error || "Server error"); return; }
       onJobStart?.({
-        jobId: data.job_id, address: addr, chain, direction: dir, depth,
+        jobId: data.job_id, address: addr, chain: selectedChain, direction: dir, depth,
         minEth, minUsd, startBlock, endBlock, seedRecordCap, traceTokens,
       });
       setJobId(data.job_id);
@@ -868,7 +870,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
         const cr = await fetch("/api/cases", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title, seed_address: seed }),
+          body: JSON.stringify({ title, seed_address: seed, seed_chain: chain }),
         });
         const cd = await cr.json();
         if (!cr.ok) throw new Error(cd.error || "Failed to create case");
@@ -1721,7 +1723,7 @@ export default function TraceTab({ job, onJobStart, prefillAddress, autoTraceDir
                       direction={direction}
                       chain={chain}
                       depth={depth}
-                      onNodeClick={(addr) => onInvestigate?.(addr)}
+                      onNodeClick={(addr) => onInvestigate?.(addr, chain)}
                       onTrace={handleTraceFrom}
                       labels={labels}
                       setLabels={setLabels}
@@ -2214,7 +2216,7 @@ function EdgeTable({ edges, onInvestigate, traceSegments = [], activeSegmentFilt
                 <td style={{ padding: "7px 10px" }}>
                   <CopyAddress address={edge.from}>
                     <button
-                      onClick={() => onInvestigate?.(edge.from)}
+                      onClick={() => onInvestigate?.(edge.from, chain)}
                       style={{
                         fontFamily:   "var(--font-mono)",
                         fontSize:     "var(--text-xs)",
@@ -2236,7 +2238,7 @@ function EdgeTable({ edges, onInvestigate, traceSegments = [], activeSegmentFilt
                 <td style={{ padding: "7px 10px" }}>
                   <CopyAddress address={edge.to}>
                     <button
-                      onClick={() => onInvestigate?.(edge.to)}
+                      onClick={() => onInvestigate?.(edge.to, chain)}
                       style={{
                         fontFamily:   "var(--font-mono)",
                         fontSize:     "var(--text-xs)",

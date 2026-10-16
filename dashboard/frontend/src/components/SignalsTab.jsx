@@ -6,6 +6,7 @@ import CopyAddress from "./CopyAddress.jsx";
 import LabelButton from "./LabelButton.jsx";
 import { WatchButton } from "./WatchButton";
 import { claimSelectionsForDraft } from "./signalWorkflow.js";
+import AddToActiveCaseButton from "./AddToActiveCaseButton.jsx";
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -1008,7 +1009,7 @@ function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, gener
 
         {/* Investigate */}
         <button
-          onClick={() => onInvestigate?.(walletOf(signal))}
+          onClick={() => onInvestigate?.(walletOf(signal), signal.chain)}
           style={{
             display:      "flex",
             alignItems:   "center",
@@ -1030,6 +1031,11 @@ function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, gener
           <SearchIcon size={10} />
           INVEST.
         </button>
+        <AddToActiveCaseButton
+          artifactType="signal"
+          refId={String(signal.id ?? signal.tx_hash ?? "")}
+          payload={{ ...signal, address: walletOf(signal), chain: signal.chain }}
+        />
       </div>
 
       {/* Analyst notes input — shown after first Generate click */}
@@ -1713,7 +1719,7 @@ function InlineDrawer({ signal, onInvestigate, onLabelAddress, onGenerate, gener
               )}
             </button>
             <button
-              onClick={(e) => { e.stopPropagation(); onInvestigate?.(walletOf(signal)); }}
+              onClick={(e) => { e.stopPropagation(); onInvestigate?.(walletOf(signal), signal.chain); }}
               style={{
                 fontFamily:   "var(--font-mono)",
                 fontSize:     "0.60rem",
@@ -1737,7 +1743,7 @@ function InlineDrawer({ signal, onInvestigate, onLabelAddress, onGenerate, gener
 
 // ── Main component ────────────────────────────────────────────────────
 
-export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddressFilter, onClearAddressFilter }) {
+export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddressFilter, signalChainFilter, onClearAddressFilter }) {
   const [signals, setSignals]           = useState([]);
   const [totalCount, setTotalCount]     = useState(null); // NEW: SignalsPagination
   const [loading, setLoading]           = useState(true);
@@ -1877,7 +1883,7 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
   // Drop injected related-activity rows whenever the user deliberately changes filters,
   // so leftover off-filter rows do not linger in a freshly filtered view.
   useEffect(() => { setInjectedById({}); }, [filters]);
-  useEffect(() => { setSelectedSignalIds(new Set()); }, [filters, signalAddressFilter]);
+  useEffect(() => { setSelectedSignalIds(new Set()); }, [filters, signalAddressFilter, signalChainFilter]);
 
   function setFilter(key, val) {
     setFilters((prev) => ({ ...prev, [key]: val }));
@@ -2022,6 +2028,9 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
     if (signalAddressFilter) {
       result = result.filter((s) => walletOf(s).toLowerCase() === signalAddressFilter.toLowerCase());
     }
+    if (signalChainFilter) {
+      result = result.filter((s) => (s.chain || "").toLowerCase() === signalChainFilter.toLowerCase());
+    }
     // Always include related-activity navigation targets the filters would otherwise hide,
     // so clicking a related item reliably lands on a renderable row. Re-sort to match the
     // server's (score desc, created_at desc) order so injected rows land in their natural place.
@@ -2031,7 +2040,7 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
     return [...result, ...extra].sort(
       (a, b) => (b.score - a.score) || (new Date(b.created_at) - new Date(a.created_at))
     );
-  }, [signals, filters.direction, signalAddressFilter, injectedById]);
+  }, [signals, filters.direction, signalAddressFilter, signalChainFilter, injectedById]);
 
   useEffect(() => {
     const visibleIds = new Set(visibleSignals.map((signal) => signal.id));
@@ -2229,7 +2238,7 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
           flexShrink:   0,
         }}>
           <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.65rem", color: "var(--accent-amber)", letterSpacing: "0.06em" }}>
-            FILTERED TO: {signalAddressFilter.slice(0, 10)}…{signalAddressFilter.slice(-6)}
+            FILTERED TO: {signalChainFilter ? `${signalChainFilter} · ` : ""}{signalAddressFilter.slice(0, 10)}…{signalAddressFilter.slice(-6)}
           </span>
           <button
             onClick={() => onClearAddressFilter?.()}

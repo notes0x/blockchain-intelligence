@@ -1,16 +1,12 @@
-# Current State — October 16, 2026
+# Current State — October 17, 2026
 
-## Latest verification — October 16, 2026
-The Phase 6 PDF digest-manifest changes were committed as `1554762` and merged
-into local `main` as merge commit `9917719`. The full Python suite was rerun
-on merged `main`: **759 passed**, with one existing
-`websockets.legacy` deprecation warning. Local `main` is 11 commits ahead of
-`origin/main`; no push or deployment was performed.
+## Latest verification — October 17, 2026
 
-The latest complete Python run passed **820 tests** (one existing
-`websockets.legacy` deprecation warning). The dashboard API suite passed **279
-tests**. The frontend suite passed **156 tests**, and the Vite production build
-succeeded with its existing large-chunk advisory.
+The latest complete Python run passed **844 tests** (one existing
+`websockets.legacy` deprecation warning). The dashboard API suite passed **298
+tests**. The frontend suite passed **160 tests**, and the Vite production
+build succeeded with its existing large-chunk advisory. These are offline
+checks; no live database migration, deployment, or push was performed.
 
 The focused offline regression command was previously run on
 `agents/wallet-balance-sheet-fix-implementation`:
@@ -71,6 +67,20 @@ The targeted triage regression tests passed **33 tests**, and the full Python
 suite passed **820 tests**. This is a safe consolidation seam; the CLI's
 deduplicate/replace behavior and the dashboard's normalized CSV reader remain
 separate, and no Phase 8 cleanup or migration is complete.
+
+**Phase 9 initial implementation (October 2026):** the dashboard now has
+case-artifact types for monitor alerts, triage results, and investigation
+summaries, plus active-case attach controls for those records and signals.
+New monitor alerts and triage CSV rows record their chain. Existing monitor
+CSV headers are upgraded by appending an empty chain column without dropping
+old rows; legacy triage rows remain chain-unassigned. Investigation and trace
+navigation carries known chain context, and rows without chain provenance do
+not auto-run an investigation. Offline verification now passes **844 Python
+tests** and **160 frontend tests**, and the production frontend build succeeds
+with the existing large-chunk advisory. This work remains in progress: the
+database migration has not been applied to any live database, and the workflow
+has not been validated against a database-backed or browser-driven end-to-end
+session.
 
 The native-ETH balance sheet now has operational evidence from four Ethereum
 wallets. For the original wallet, CLI and local-dashboard runs matched their

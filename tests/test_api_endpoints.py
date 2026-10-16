@@ -689,6 +689,36 @@ def _write_triage_rows(path, rows):
 
 
 class TestTriageDeleteEndpoints:
+    def test_triage_keeps_same_address_separate_by_chain(
+        self, client, monkeypatch, tmp_path,
+    ):
+        triage_dir = tmp_path / "triage"
+        triage_dir.mkdir()
+        manual_path = triage_dir / "triage_log.csv"
+        auto_path = triage_dir / "auto_triage_results.csv"
+        address = "0x1234567890123456789012345678901234567890"
+        fields = ["address", "chain", "score", "completed_at", "priority", "alert_type"]
+        rows = [
+            {"address": address, "chain": "ethereum", "score": "80", "completed_at": "2026-10-16 10:00:00 UTC"},
+            {"address": address, "chain": "polygon", "score": "90", "completed_at": "2026-10-16 11:00:00 UTC"},
+        ]
+        for path, source_rows in ((manual_path, rows[:1]), (auto_path, rows)):
+            with open(path, "w", newline="", encoding="utf-8") as triage_file:
+                writer = csv.DictWriter(triage_file, fieldnames=fields)
+                writer.writeheader()
+                writer.writerows(source_rows)
+        monkeypatch.setattr(app_module, "TRIAGE_LOG", str(manual_path))
+        monkeypatch.setattr(app_module, "AUTO_TRIAGE", str(auto_path))
+
+        response = client.get("/api/triage")
+
+        assert response.status_code == 200
+        result = response.get_json()
+        assert {(row["chain"], row["address"]) for row in result} == {
+            ("ethereum", address), ("polygon", address),
+        }
+        assert next(row for row in result if row["chain"] == "ethereum")["source"] == "both"
+
     def test_delete_address_removes_manual_and_auto_rows_case_insensitively(
         self, client, monkeypatch, tmp_path
     ):
@@ -2886,6 +2916,133 @@ class TestCasesListEndpoint:
         assert resp.get_json() == {"count": 0, "cases": []}
         fetch_all.assert_not_called()
 
+    def test_active_cases_are_filtered_from_archived_cases(self, client, monkeypatch):
+        fetch_all = MagicMock(return_value=[])
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
+        response = client.get("/api/cases")
+        assert response.status_code == 200
+        assert "archived_at IS NULL" in fetch_all.call_args.args[0]
+
+    def test_archived_filter_returns_only_archived_cases(self, client, monkeypatch):
+        fetch_all = MagicMock(return_value=[])
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
+        response = client.get("/api/cases?archived=true")
+        assert response.status_code == 200
+        assert "archived_at IS NOT NULL" in fetch_all.call_args.args[0]
+
+    def test_invalid_archived_filter_is_rejected(self, client):
+        response = client.get("/api/cases?archived=maybe")
+        assert response.status_code == 400
+
+
+class TestCaseArchiveEndpoints:
+    CASE_ID = 19
+
+    def _case(self, archived_at=None):
+        return {
+            "id": self.CASE_ID,
+            "title": "Investigative case",
+            "archived_at": archived_at,
+        }
+
+    def test_archive_is_reversible_and_preserves_case_row(self, client, monkeypatch):
+        row = self._case(archived_at=datetime(2026, 10, 1, tzinfo=timezone.utc))
+        execute = _patch_l2(monkeypatch, fetch_one=row)
+        response = client.post(f"/api/cases/{self.CASE_ID}/archive")
+        assert response.status_code == 200
+        assert response.get_json()["archived_at"] is not None
+        assert "UPDATE cases SET archived_at" in execute.call_args.args[0]
+
+    def test_restore_clears_archive_marker(self, client, monkeypatch):
+        row = self._case(archived_at=None)
+        execute = _patch_l2(monkeypatch, fetch_one=row)
+        response = client.post(f"/api/cases/{self.CASE_ID}/restore")
+        assert response.status_code == 200
+        assert response.get_json()["archived_at"] is None
+        assert "SET archived_at = NULL" in execute.call_args.args[0]
+
+    def test_archive_returns_not_found_for_missing_case(self, client, monkeypatch):
+        _patch_l2(monkeypatch, fetch_one=None, execute_result=0)
+        response = client.post(f"/api/cases/{self.CASE_ID}/archive")
+        assert response.status_code == 404
+
+
+class TestCaseCreationEndpoint:
+    def test_create_accepts_complete_case_metadata(self, client, monkeypatch):
+        created = {
+            "id": 31,
+            "title": "Exchange tracing",
+            "description": "Follow the funds",
+            "seed_address": "0xabcdef1234567890abcdef1234567890abcdef12",
+            "seed_chain": "polygon",
+            "priority": "HIGH",
+            "notes": "Initial lead",
+        }
+        cur, _ = _patch_l2_insert(monkeypatch, fetch_one=created, new_id=31)
+        response = client.post("/api/cases", json={
+            "title": "Exchange tracing",
+            "description": "Follow the funds",
+            "seed_address": "0xABCDEF1234567890abcdef1234567890ABCDEF12",
+            "seed_chain": " Polygon ",
+            "priority": "HIGH",
+            "notes": "Initial lead",
+        })
+        assert response.status_code == 201
+        assert response.get_json()["seed_chain"] == "polygon"
+        insert_sql, params = cur.execute.call_args.args
+        assert "seed_chain" in insert_sql
+        assert params["seed_address"] == created["seed_address"]
+        assert params["seed_chain"] == "polygon"
+
+    def test_create_rejects_invalid_seed_address(self, client):
+        response = client.post("/api/cases", json={
+            "title": "Invalid seed",
+            "seed_address": "not-an-address",
+        })
+        assert response.status_code == 400
+
+
+class TestCaseMetadataEndpoint:
+    CASE_ID = 12
+    ADDRESS = "0xABCDEF1234567890abcdef1234567890ABCDEF12"
+
+    def test_seed_chain_and_case_fields_are_patchable(self, client, monkeypatch):
+        updated = {
+            "id": self.CASE_ID,
+            "title": "Updated case",
+            "description": "Context",
+            "seed_address": self.ADDRESS.lower(),
+            "seed_chain": "arbitrum",
+            "priority": "HIGH",
+            "status": "awaiting_action",
+            "archived_at": None,
+        }
+        execute = _patch_l2(monkeypatch, fetch_one=updated)
+        response = client.patch(f"/api/cases/{self.CASE_ID}", json={
+            "title": "Updated case",
+            "description": " Context ",
+            "seed_address": self.ADDRESS,
+            "seed_chain": " Arbitrum ",
+            "priority": "HIGH",
+            "status": "awaiting_action",
+        })
+        assert response.status_code == 200
+        assert response.get_json()["seed_chain"] == "arbitrum"
+        params = execute.call_args.args[1]
+        assert params["seed_address"] == self.ADDRESS.lower()
+        assert params["seed_chain"] == "arbitrum"
+
+    def test_invalid_seed_address_is_rejected(self, client):
+        response = client.patch(f"/api/cases/{self.CASE_ID}", json={"seed_address": "not-an-address"})
+        assert response.status_code == 400
+
+    def test_archived_case_metadata_is_read_only(self, client, monkeypatch):
+        archived = {"archived_at": datetime(2026, 10, 1, tzinfo=timezone.utc)}
+        execute = _patch_l2(monkeypatch, fetch_one=archived)
+        response = client.patch(f"/api/cases/{self.CASE_ID}", json={"title": "new title"})
+        assert response.status_code == 409
+        execute.assert_not_called()
+
 
 class TestCaseArtifactsEndpoint:
     """POST/GET /api/cases/<id>/artifacts — trace_snapshot, signal,
@@ -2929,6 +3086,12 @@ class TestCaseArtifactsEndpoint:
         _patch_l2_insert(monkeypatch, fetch_one=None)
         resp = self._post(client, {"artifact_type": "note", "payload": {"text": "hi"}})
         assert resp.status_code == 404
+
+    def test_archived_case_rejects_new_artifacts(self, client, monkeypatch):
+        archived_case = {"archived_at": datetime(2026, 10, 1, tzinfo=timezone.utc)}
+        _patch_l2_insert(monkeypatch, fetch_one=archived_case)
+        resp = self._post(client, {"artifact_type": "note", "payload": {"text": "hi"}})
+        assert resp.status_code == 409
 
     def test_unknown_artifact_type_400(self, client, monkeypatch):
         _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
@@ -3192,6 +3355,46 @@ class TestCaseArtifactsEndpoint:
         resp = self._post(client, {"artifact_type": "trace_snapshot", "payload": {"direction": "forward"}})
         assert resp.status_code == 400
         assert "address" in resp.get_json()["error"]
+
+    @pytest.mark.parametrize("artifact_type", [
+        "monitor_alert", "triage_result", "investigation_result",
+    ])
+    def test_workflow_artifact_requires_chain_and_address(self, client, monkeypatch, artifact_type):
+        payload = {"address": self.ADDR, "chain": "ethereum"}
+        for invalid in ({"address": self.ADDR}, {"chain": "ethereum"}):
+            _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+            resp = self._post(client, {
+                "artifact_type": artifact_type, "ref_id": "source-1", "payload": invalid,
+            })
+            assert resp.status_code == 400
+        normalized_payload = {"address": self.ADDR.lower(), "chain": "ethereum"}
+        row = self._artifact_row(
+            artifact_type=artifact_type, ref_id="source-1", payload=normalized_payload,
+        )
+        cur, _ = _patch_l2_insert(monkeypatch, fetch_one=row)
+        resp = self._post(client, {
+            "artifact_type": artifact_type, "ref_id": "source-1", "payload": payload,
+        })
+        assert resp.status_code == 201
+        assert resp.get_json()["payload"] == normalized_payload
+        insert_params = cur.execute.call_args.args[1]
+        assert insert_params[1] == artifact_type
+        assert insert_params[2] == "source-1"
+        assert json.loads(insert_params[3]) == normalized_payload
+
+    @pytest.mark.parametrize("artifact_type", [
+        "monitor_alert", "triage_result", "investigation_result",
+    ])
+    def test_workflow_artifact_normalizes_chain_and_rejects_bad_address(
+        self, client, monkeypatch, artifact_type,
+    ):
+        _patch_l2_insert(monkeypatch, fetch_one={"exists": True})
+        bad = self._post(client, {
+            "artifact_type": artifact_type,
+            "ref_id": "source-1",
+            "payload": {"address": "not-an-address", "chain": "Ethereum"},
+        })
+        assert bad.status_code == 400
 
     # ── list endpoint: mixed types + filter ───────────────────────────
 

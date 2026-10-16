@@ -202,6 +202,16 @@ class TestPositionalCsvParsing:
         df, addr_col = load_and_deduplicate(csv_path)
         assert df.iloc[0][addr_col] == "0x" + "a" * 40
 
+    def test_current_monitor_schema_preserves_chain_column(self, tmp_path):
+        csv_path = str(tmp_path / "alerts.csv")
+        header = _SCHEMA_20 + ["chain"]
+        row = self._row20(self.ADDR_A) + ["polygon"]
+        self._write_csv(csv_path, header, [row])
+
+        df, _ = load_and_deduplicate(csv_path)
+
+        assert df.iloc[0]["chain"] == "polygon"
+
     def test_min_senders_filter(self, tmp_path):
         csv_path = str(tmp_path / "alerts.csv")
         self._write_csv(csv_path, _SCHEMA_20, [
@@ -215,3 +225,48 @@ class TestPositionalCsvParsing:
     def test_missing_file_exits(self, tmp_path):
         with pytest.raises(SystemExit):
             load_and_deduplicate(str(tmp_path / "nope.csv"))
+
+
+class TestChainAwareTriage:
+    ADDRESS = "0x1234567890123456789012345678901234567890"
+
+    def test_triage_state_does_not_conflate_chains(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(triage_alerts, "_TRIAGE_DIR", str(tmp_path))
+        monkeypatch.setattr(triage_alerts, "_STATE_FILE", str(tmp_path / "state.json"))
+        state = triage_alerts.TriageState()
+
+        state.mark_done(self.ADDRESS, "ethereum")
+
+        assert state.is_done(self.ADDRESS, "ethereum")
+        assert not state.is_done(self.ADDRESS, "polygon")
+        assert triage_alerts.TriageState().is_done(self.ADDRESS, "ethereum")
+
+    def test_triage_log_deduplication_keeps_chain_identities(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(triage_alerts, "_TRIAGE_DIR", str(tmp_path))
+        monkeypatch.setattr(triage_alerts, "_TRIAGE_LOG", str(tmp_path / "triage.csv"))
+        triage_alerts.save_triage_log([
+            {"address": self.ADDRESS, "chain": "ethereum", "score": 60},
+            {"address": self.ADDRESS, "chain": "polygon", "score": 70},
+        ])
+
+        result = triage_alerts.save_triage_log([
+            {"address": self.ADDRESS, "chain": "ethereum", "score": 80},
+        ])
+
+        assert len(result) == 2
+        assert set(zip(result["chain"], result["score"])) == {
+            ("ethereum", 80), ("polygon", 70),
+        }
+
+    def test_triage_record_carries_selected_chain(self, monkeypatch):
+        class Investigator:
+            def investigate(self, address):
+                return {"identity": {}, "volume": {}, "balance_sheet": {}, "risk_flags": []}
+
+        monkeypatch.setattr(triage_alerts, "score_address", lambda report, alert: (15, []))
+        result = triage_alerts.triage_address(
+            self.ADDRESS, pd.Series({}), Investigator(), chain="polygon",
+        )
+
+        assert result["address"] == self.ADDRESS
+        assert result["chain"] == "polygon"
