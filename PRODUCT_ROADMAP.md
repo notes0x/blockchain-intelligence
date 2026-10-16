@@ -1097,6 +1097,40 @@ Exit criteria:
 - drafts are useful without adding unsupported interpretation;
 - every draft can be traced to underlying evidence.
 
+**Phase 7 implementation (October 16, 2026): implemented; analyst operation
+and production database migration remain to be performed.** Draft generation
+now rejects unsupported numeric claims, validates cached drafts before reuse,
+and records generated drafts in the workflow history. Deterministic signal
+reports expose stable evidence IDs and chain-aware transaction links from
+stored signal fields and `context_json`. The Signals detail panel displays the
+report, source limitations, evidence references, draft editor, per-sentence
+evidence selection, analyst attestation, workflow history, and approve/reject
+controls. Approval is blocked unless the current draft has a current saved
+review, each sentence cites known evidence, cited numeric values match, and
+the analyst attests to checking wording and attribution. CLI approval enforces
+the same saved-review requirement. Reject reasons and externally published
+URLs/timestamps are appended to `signal_workflow_events`; publication is
+recorded only after the analyst says the post already exists. No automatic
+publishing is implemented. Apply
+[`007_signal_draft_workflow.sql`](./db/migrations/007_signal_draft_workflow.sql)
+before using the workflow; the fresh-install schema and README include it.
+Explicit signal deletion also removes its workflow events in the same
+transaction, matching the existing delete semantics.
+
+**Exit-criteria assessment:** the workflow provides a deterministic,
+source-linked report and prevents unreviewed or mechanically unsupported
+drafts from being approved. It does not automatically prove semantic truth:
+analyst attestation is a human control, and the stored provider records are not
+independently verified by the report. This limitation is visible in the UI
+and report. Tests cover report evidence IDs and chain links, missing/malformed
+source context, sentence-level citations, stale mappings, unsupported
+numbers, the analyst-review gate, generated/saved/approved/rejected/
+publication-record events, manual publication recording, deletion cleanup,
+and the rule that approval is not publication. Therefore Phase 7's
+implementation scope is complete as an analyst-controlled workflow; factual
+quality in operational use still requires analyst diligence and has not been
+represented as automated fact-checking.
+
 ### Phase 8 — Decommissioning and simplification
 
 After the audit and replacement features are validated:
@@ -1307,11 +1341,13 @@ tests pass and two bounded live checks succeeded, but provider completeness
 and the account-wide quota remain unverified.
 Phase 3 remains incomplete. Phase 4's
 analyst-feedback workflow is implemented, while retrospective calibration is
-unverified. Phase 5 has a working bounded on-demand release. Phase 6 is now
+unverified. Phase 5 has a working bounded on-demand release. Phase 6 remains
 the active implementation priority for report/export provenance and
 chain-of-custody coverage; its first unsigned PDF digest manifests are
 implemented, but durable case-linked exports, trusted signing, and source
-provenance remain open. Phase 7 retains grounded publication work. The wallet
+provenance remain open. Phase 7's analyst-controlled reporting and publication
+workflow implementation is complete; it does not automatically prove
+semantic truth and remains dependent on careful analyst review. The wallet
 balance-sheet accuracy blocker also remains open pending broader operational
 validation. See the
 [balance-sheet](./docs/balance_sheet_audit_2026-10-08.md) and
@@ -1321,21 +1357,21 @@ accuracy work.
 
 **Latest verification (October 16, 2026):** Phase 6 PDF digest-manifest work
 was committed as `1554762` and merged into local `main` as `9917719` (no push
-or deployment). The full Python suite passed on merged `main`:
-**759 tests**, including seven deterministic PDF-manifest tests; the focused
-multi-hop suite passes **68 tests**. Earlier focused runs
-`python -m pytest tests/test_token_triage.py tests/test_balance_sheet_transfers.py -q`
-passed (**38 tests**), and
-`python -m pytest tests/test_signal_engine.py tests/test_api_endpoints.py -q`
-passed (**279 tests**). The frontend suite passed **154 tests**, and the
-production build succeeded with the existing large-bundle advisory. A bounded
-live token-triage run over blocks 0–26,163,294 returned 135 transfer events
-and 29 contract positions; two candidate balance reads succeeded using
-Etherscan's `latest` tag. The trace was capped at 250 seed records and
-reported `bounded_range_provider_unverified`. This demonstrates one runtime
-path only; provider-side completeness and the account-wide API quota remain
-unverified. The trace label-neutrality and price-provider regression tests do
-not complete Phase 3.
+or deployment). The Phase 7 implementation was committed on
+`agents/wallet-balance-sheet-fix-implementation` as `82ba309`; the full Python
+suite passes **819 tests** (one existing `websockets.legacy` deprecation
+warning), the API endpoint suite passes **279 tests**, the frontend suite
+passes **156 tests**, and `npm run build` succeeds with the existing
+large-chunk advisory. The focused native-ETH/token regression set passes **38
+tests**. No live wallet/provider or production-database operation was part of
+this Phase 7 verification. The latest bounded token-provider check remains
+the previously recorded October 11 run: 135 transfer events and 29 contract
+positions over blocks 0–26,163,294, with two candidate `latest`-balance reads.
+That run was capped at 250 seed records and reported
+`bounded_range_provider_unverified`; provider-side completeness and the
+account-wide quota remain unverified. The Phase 6 verification remains as
+recorded above; the Phase 7 test run does not close Phase 6 or the balance
+sheet operational-validation gaps.
 
 Phase 0 scope audit is complete; findings and limitations are recorded in
 [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Canonical contracts are implemented
@@ -1487,8 +1523,9 @@ the user reopens the feature.
    This supports preliminary case review, not representative precision/recall
    or threshold calibration. Collect broader feedback across patterns and
    score bands before changing thresholds.
-8. Phase 7 reporting/publication remains later work; keep generated drafts
-   grounded in verified context and never auto-publish.
+8. Done (October 16): Phase 7 structured reporting and analyst-controlled
+   publication workflow are implemented. Keep semantic validity as a human
+   review responsibility; never auto-publish.
 
 The Layer 1 chain-label implementation described under Phase 2 is verified in
 local `main`; this worktree's feature commit is an ancestor of that local

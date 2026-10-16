@@ -1,6 +1,7 @@
 import os
 import logging
 import re
+from decimal import Decimal, InvalidOperation
 from typing import Optional, Tuple, Dict
 import anthropic
 from core.config import config
@@ -8,6 +9,11 @@ from core.database import db
 from core.models import SignalEvent
 
 logger = logging.getLogger(__name__)
+
+
+class DraftValidationError(ValueError):
+    """Raised when generated copy contains a claim unsupported by its context."""
+
 
 class TweetGenerator:
     """
@@ -79,11 +85,10 @@ class TweetGenerator:
             draft = self._extract_text(message)
             
             if draft:
-                # Basic validation
                 is_valid, reason = self._validate_draft(draft, signal_event.context_json)
                 if not is_valid:
                     logger.warning(f"Draft validation failed for signal {signal_event.id}: {reason}")
-                    # We still save it but log the warning
+                    raise DraftValidationError(reason)
                 
                 # Save to DB
                 db.execute(
@@ -93,6 +98,8 @@ class TweetGenerator:
                 logger.info(f"Generated and saved tweet draft for signal {signal_event.id}")
                 return draft
             
+        except DraftValidationError:
+            raise
         except Exception as e:
             logger.error(f"Error generating tweet for signal {signal_event.id}: {e}")
             return None
@@ -161,9 +168,13 @@ in the transaction data and analyst notes above.
                 return text
         return None
 
-    def _validate_draft(self, draft: str, context: Dict) -> Tuple[bool, str]:
+    @staticmethod
+    def _validate_draft(draft: str, context: Dict) -> Tuple[bool, str]:
         """
-        Validates the generated draft against basic rules.
+        Validate length, required cashtags, and lexical grounding of numeric claims.
+
+        Numeric grounding only checks that a value occurs in the source context;
+        it does not prove that the draft attaches the value to the correct subject.
         """
         # Length check (accounting for URLs being 23 chars)
         def get_twitter_length(text):
@@ -185,8 +196,42 @@ in the transaction data and analyst notes above.
             if get_twitter_length(tweet) > 280:
                 return False, f"Tweet {i+1} exceeds 280 characters"
 
-        # Check for hallucinations (simple check: if a number is in the draft, was it in context?)
-        # This is a bit complex for a simple validator, so we'll skip for now or do a very basic one.
+        def numeric_claims(text):
+            text = re.sub(r"https?://\S+", "", str(text))
+            text = re.sub(r"(?m)^\s*[12]/2:\s*", "", text)
+            claims = []
+            pattern = re.compile(
+                r"(?<![A-Za-z0-9_])(?:[$€£]\s*)?"
+                r"(\d[\d,]*(?:\.\d+)?)\s*([KMB])?(?![A-Za-z0-9_])",
+                re.IGNORECASE,
+            )
+            for match in pattern.finditer(text):
+                try:
+                    value = Decimal(match.group(1).replace(",", ""))
+                except InvalidOperation:
+                    continue
+                suffix = (match.group(2) or "").upper()
+                multiplier = {"": 1, "K": 1_000, "M": 1_000_000, "B": 1_000_000_000}[suffix]
+                claims.append((value * multiplier, match.group(0).strip()))
+            return claims
+
+        def context_text(value):
+            if isinstance(value, dict):
+                return " ".join(context_text(item) for item in value.values())
+            if isinstance(value, (list, tuple, set)):
+                return " ".join(context_text(item) for item in value)
+            if value is None or isinstance(value, bool):
+                return ""
+            return str(value)
+
+        supported_values = {value for value, _ in numeric_claims(context_text(context))}
+        unsupported = [
+            raw for value, raw in numeric_claims(draft)
+            if value not in supported_values
+        ]
+        if unsupported:
+            claims = ", ".join(dict.fromkeys(unsupported))
+            return False, f"Unsupported numeric claim(s): {claims}"
         
         # Check if cashtags are present if tokens are in context
         if context.get('token_symbol') and f"${context['token_symbol']}" not in draft.upper():

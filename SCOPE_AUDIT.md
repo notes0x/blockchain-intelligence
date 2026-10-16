@@ -191,7 +191,8 @@ Implemented supporting capabilities include:
 - cases and case artifacts;
 - signal generation, ignoring, analyst reviews, permanent selected or
   full-table signal deletion, selected or full active Monitor-alert deletion,
-  and selected or full manual/automatic triage-log deletion;
+  selected or full manual/automatic triage-log deletion, and draft numeric
+  validation status in the Signals review panel;
 - system monitor, pipeline, enrichment, and triage controls.
 
 **Recommendation:** Keep the dashboard as the analyst workflow surface, but
@@ -507,3 +508,23 @@ did not persist a trace artifact. Provider completeness and account-wide quota
 remain unverified. The full Python suite now passes 751 tests; earlier
 frontend/API coverage and the production build are recorded in the token
 triage audit.
+
+## Phase 7 reporting and analyst workflow update (October 16, 2026)
+
+The Signals dashboard now displays a deterministic report built from stored
+signal fields and structured context, with stable evidence references and
+chain-specific transaction links. Analysts can edit a draft, link each
+sentence to report evidence, attest to checking wording/attribution, and then
+approve or reject it with a reason. Approval is not publication. The analyst
+can record an HTTPS URL and timestamp for a post already published elsewhere;
+no publishing integration or automatic posting was introduced. Workflow
+events are append-only through the application and are written atomically with
+status transitions. Explicit signal deletion removes that signal's workflow
+events in the same transaction.
+
+The mechanical checks establish evidence references and numeric support only;
+they do not prove semantic truth or source-provider completeness. The
+attestation is a human control, not a machine fact-check. Existing deployments
+must apply `db/migrations/007_signal_draft_workflow.sql` before using the new
+history-backed routes. This migration was not applied to a live database for
+this update.

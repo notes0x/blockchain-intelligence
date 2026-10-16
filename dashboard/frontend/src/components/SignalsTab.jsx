@@ -5,6 +5,7 @@ import TokenBadge from "./TokenBadge.jsx";
 import CopyAddress from "./CopyAddress.jsx";
 import LabelButton from "./LabelButton.jsx";
 import { WatchButton } from "./WatchButton";
+import { claimSelectionsForDraft } from "./signalWorkflow.js";
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -548,14 +549,76 @@ function AggregateStats({ signals }) {
 
 // ── Signal detail (right panel, row selected) ─────────────────────────
 
-function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, generating, showNotes, notes, onNotesChange, onGenerateWithNotes, onSkipNotes, lifecycle, onReview, reviewing }) {
+function DraftValidationNotice({ validation }) {
+  const status = validation?.status || "unverified";
+  const failed = status === "failed";
+  const passed = status === "passed";
+  const color = failed ? "var(--accent-red)" : passed ? "var(--accent-amber)" : "var(--text-secondary)";
+  const sourceReview = validation?.scope?.startsWith("Evidence links");
+  const label = failed
+    ? `${sourceReview ? "SOURCE REVIEW" : "NUMERIC CHECK"} FAILED — ${validation.reason}`
+    : passed
+      ? sourceReview
+        ? `SOURCE REVIEW PASSED — ${validation.reason} ${validation.scope}`
+        : "NUMERIC CHECK PASSED — numeric claims match stored context; semantic claims still need analyst review."
+      : `DRAFT NOT VALIDATED — ${validation?.reason || "Source context or validation result is unavailable."}`;
+
+  return (
+    <div role="status" style={{
+      marginBottom: "8px",
+      padding: "6px 8px",
+      border: `1px solid ${failed ? "rgba(229,57,53,0.35)" : "var(--border-dim)"}`,
+      borderRadius: "2px",
+      color,
+      fontFamily: "var(--font-mono)",
+      fontSize: "0.60rem",
+      lineHeight: 1.5,
+    }}>
+      {label}
+    </div>
+  );
+}
+
+function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, generating, showNotes, notes, onNotesChange, onGenerateWithNotes, onSkipNotes, lifecycle, onReview, reviewing, onSignalUpdated }) {
   const [copiedTweet, setCopiedTweet] = useState(false);
   const [revealText, setRevealText]   = useState("");
   const [revealing, setRevealing]     = useState(false);
+  const [workflowData, setWorkflowData] = useState(null);
+  const [draftText, setDraftText] = useState(signal.tweet_draft || "");
+  const [claimSelections, setClaimSelections] = useState([]);
+  const [analystReviewed, setAnalystReviewed] = useState(false);
+  const [editingDraft, setEditingDraft] = useState(false);
+  const [workflowBusy, setWorkflowBusy] = useState(false);
+  const [workflowError, setWorkflowError] = useState(null);
   const revealRef = useRef(null);
 
-  const showDraft = (signal.tweet_status === "drafted" || signal.tweet_status === "approved") && signal.tweet_draft;
+  const showDraft = Boolean(signal.tweet_draft) && !["published", "ignored"].includes(signal.tweet_status);
   const tweetLen  = signal.tweet_draft ? twitterLength(signal.tweet_draft) : 0;
+
+  useEffect(() => {
+    setDraftText(signal.tweet_draft || "");
+    setEditingDraft(false);
+  }, [signal.id, signal.tweet_draft]);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/signals/${signal.id}/report`)
+      .then((response) => {
+        if (!response.ok) throw new Error(`Report request failed (HTTP ${response.status})`);
+        return response.json();
+      })
+      .then((data) => {
+        if (!active) return;
+        setWorkflowData(data);
+        const saved = data.draft_review?.claim_validation?.claims || [];
+        setClaimSelections(claimSelectionsForDraft(signal.tweet_draft || "", saved));
+        setAnalystReviewed(data.draft_review?.analyst_reviewed === true);
+      })
+      .catch((error) => {
+        if (active) setWorkflowError(error.message);
+      });
+    return () => { active = false; };
+  }, [signal.id, signal.tweet_draft]);
 
   // Animate tweet reveal when draft arrives
   useEffect(() => {
@@ -584,6 +647,74 @@ function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, gener
     await copyText(signal.tweet_draft || "");
     setCopiedTweet(true);
     setTimeout(() => setCopiedTweet(false), 1500);
+  }
+
+  function updateDraftText(value) {
+    setDraftText(value);
+    setClaimSelections((current) => claimSelectionsForDraft(value, current));
+  }
+
+  function toggleEvidence(claimIndex, evidenceId) {
+    setClaimSelections((current) => current.map((claim, index) => {
+      if (index !== claimIndex) return claim;
+      const evidenceIds = new Set(claim.evidence_ids);
+      if (evidenceIds.has(evidenceId)) evidenceIds.delete(evidenceId);
+      else evidenceIds.add(evidenceId);
+      return { ...claim, evidence_ids: [...evidenceIds] };
+    }));
+  }
+
+  async function runWorkflowAction(path, body, method = "POST") {
+    setWorkflowBusy(true);
+    setWorkflowError(null);
+    try {
+      const response = await fetch(`/api/signals/${signal.id}/${path}`, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Action failed (HTTP ${response.status})`);
+      onSignalUpdated(signal.id, data);
+      if (data.claim_validation) {
+        setWorkflowData((current) => ({
+          ...(current || {}),
+          draft_review: {
+            analyst_reviewed: analystReviewed,
+            claim_validation: data.claim_validation,
+          },
+        }));
+      }
+      if (path === "draft") setEditingDraft(false);
+      const reportResponse = await fetch(`/api/signals/${signal.id}/report`);
+      if (!reportResponse.ok) throw new Error(`Workflow history refresh failed (HTTP ${reportResponse.status})`);
+      setWorkflowData(await reportResponse.json());
+      return data;
+    } catch (error) {
+      setWorkflowError(error.message);
+      return null;
+    } finally {
+      setWorkflowBusy(false);
+    }
+  }
+
+  function saveDraft() {
+    runWorkflowAction("draft", {
+      tweet_draft: draftText,
+      claim_evidence: claimSelections,
+      analyst_reviewed: analystReviewed,
+    }, "PUT");
+  }
+
+  function rejectDraft() {
+    const reason = window.prompt("Why is this draft being rejected?");
+    if (reason?.trim()) runWorkflowAction("reject", { reason: reason.trim() });
+  }
+
+  function recordPublication() {
+    if (!window.confirm("Only record a post that has already been published externally. This will not publish anything.")) return;
+    const publishedUrl = window.prompt("URL of the already-published post:");
+    if (publishedUrl?.trim()) runWorkflowAction("publication", { published_url: publishedUrl.trim() });
   }
 
   const SectionLabel = ({ text }) => (
@@ -1011,6 +1142,10 @@ function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, gener
       {showDraft && (
         <div>
           <SectionLabel text="Tweet draft" />
+          <DraftValidationNotice validation={workflowData?.draft_validation || signal.draft_validation} />
+          <div style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)", marginBottom: "8px" }}>
+            Status: <strong>{String(signal.tweet_status || "drafted").toUpperCase()}</strong>
+          </div>
           {typeof signal.context_json === "object" && signal.context_json?.analyst_notes && (
             <div
               title={signal.context_json.analyst_notes}
@@ -1040,8 +1175,16 @@ function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, gener
               wordBreak:   "break-words",
               minHeight:   "60px",
             }}>
-              {revealText || signal.tweet_draft}
-              {revealing && (
+              {editingDraft ? (
+                <textarea
+                  aria-label="Edit tweet draft"
+                  value={draftText}
+                  onChange={(event) => updateDraftText(event.target.value)}
+                  rows={5}
+                  style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
+                />
+              ) : (revealText || signal.tweet_draft)}
+              {!editingDraft && revealing && (
                 <span style={{ borderRight: "2px solid var(--accent-amber)", marginLeft: "1px", animation: "dot-blink 0.5s steps(1) infinite" }} />
               )}
             </div>
@@ -1072,8 +1215,106 @@ function SignalDetail({ signal, onInvestigate, onLabelAddress, onGenerate, gener
               </button>
             </div>
           </div>
+
+          {editingDraft && (
+            <div style={{ marginTop: "10px", padding: "9px", border: "1px solid var(--border-dim)" }}>
+              <div style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)", marginBottom: "8px" }}>
+                Cite evidence for every sentence. Number checks are mechanical; review attribution and meaning yourself.
+              </div>
+              {claimSelections.map((claim, claimIndex) => (
+                <div key={`${claimIndex}-${claim.text}`} style={{ marginBottom: "10px" }}>
+                  <div style={{ fontSize: "var(--text-xs)", marginBottom: "4px" }}>{claim.text}</div>
+                  {(workflowData?.report?.evidence || []).map((item) => (
+                    <label key={item.id} style={{ display: "block", fontSize: "0.62rem", color: "var(--text-secondary)" }}>
+                      <input
+                        type="checkbox"
+                        checked={claim.evidence_ids.includes(item.id)}
+                        onChange={() => toggleEvidence(claimIndex, item.id)}
+                      />
+                      {" "}{item.id} — {item.label}: {String(item.value)}
+                    </label>
+                  ))}
+                </div>
+              ))}
+              <label style={{ display: "block", fontSize: "var(--text-xs)", margin: "8px 0" }}>
+                <input
+                  type="checkbox"
+                  checked={analystReviewed}
+                  onChange={(event) => setAnalystReviewed(event.target.checked)}
+                />
+                {" "}I reviewed the wording, attribution, and interpretation against these sources.
+              </label>
+              <button disabled={workflowBusy} onClick={saveDraft}>
+                {workflowBusy ? "SAVING…" : "SAVE & VALIDATE"}
+              </button>
+            </div>
+          )}
+
+          {!editingDraft && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "8px" }}>
+              <button disabled={workflowBusy} onClick={() => {
+                setClaimSelections(claimSelectionsForDraft(draftText, workflowData?.draft_review?.claim_validation?.claims || []));
+                setEditingDraft(true);
+              }}>EDIT & CITE</button>
+              {signal.tweet_status === "drafted" && (
+                <button disabled={workflowBusy} onClick={() => runWorkflowAction("approve", {})}>APPROVE</button>
+              )}
+              {["drafted", "approved"].includes(signal.tweet_status) && (
+                <button disabled={workflowBusy} onClick={rejectDraft}>REJECT</button>
+              )}
+              {signal.tweet_status === "approved" && (
+                <button disabled={workflowBusy} onClick={recordPublication}>RECORD EXTERNAL PUBLICATION</button>
+              )}
+            </div>
+          )}
         </div>
       )}
+
+      <div style={{ marginTop: "14px" }}>
+        <SectionLabel text="Structured source report" />
+        {workflowData?.report ? (
+          <>
+            <div style={{ fontSize: "var(--text-xs)", lineHeight: 1.7, marginBottom: "8px" }}>
+              {Object.entries(workflowData.report.summary || {})
+                .filter(([, value]) => value !== null && value !== undefined && value !== "")
+                .map(([key, value]) => (
+                  <div key={key}><strong>{key.replaceAll("_", " ")}:</strong> {String(value)}</div>
+                ))}
+            </div>
+            <div style={{ maxHeight: "220px", overflowY: "auto" }}>
+              {(workflowData.report.evidence || []).map((item) => (
+                <div key={item.id} style={{ fontSize: "0.62rem", borderTop: "1px solid var(--border-dim)", padding: "4px 0" }}>
+                  <strong>{item.id} · {item.label}</strong>: {String(item.value)}
+                  <div style={{ color: "var(--text-secondary)" }}>
+                    Source: {item.source} · {item.source_status}
+                    {item.source_ref && (
+                      <a href={item.source_ref} target="_blank" rel="noreferrer"> · transaction source</a>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {(workflowData.report.limitations || []).map((limitation) => (
+              <div key={limitation} style={{ fontSize: "0.60rem", color: "var(--text-secondary)", marginTop: "4px" }}>
+                • {limitation}
+              </div>
+            ))}
+          </>
+        ) : (
+          <div role="status" style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>
+            {workflowError || "Loading report evidence…"}
+          </div>
+        )}
+        {workflowError && <div role="alert" style={{ color: "var(--accent-red)", fontSize: "var(--text-xs)", marginTop: "6px" }}>{workflowError}</div>}
+        {(workflowData?.workflow_events || []).length > 0 && (
+          <div style={{ marginTop: "8px", fontSize: "0.60rem", color: "var(--text-secondary)" }}>
+            <strong>Workflow history</strong>
+            {workflowData.workflow_events.map((event) => (
+              <div key={event.id}>{event.created_at} · {event.actor} · {event.event_type.replaceAll("_", " ")}</div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Wallet lifecycle — bottom of the detail panel */}
       <WalletLifecycle lifecycle={lifecycle} />
@@ -1418,6 +1659,7 @@ function InlineDrawer({ signal, onInvestigate, onLabelAddress, onGenerate, gener
           {showDraft && (
             <div style={{ display: "flex", flexDirection: "column", gap: "4px", maxWidth: "320px" }}>
               <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", letterSpacing: "0.1em", color: "var(--text-secondary)" }}>DRAFT</span>
+              <DraftValidationNotice validation={signal.draft_validation} />
               <span style={{
                 fontFamily:  "var(--font-mono)",
                 fontSize:    "var(--text-xs)",
@@ -1658,6 +1900,7 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
               ...s,
               tweet_draft:  data.tweet_draft,
               tweet_status: "drafted",
+              draft_validation: data.draft_validation,
               _generateError: null,
               // Mirror the server-side context_json merge so the
               // "notes included" indicator shows without a refetch.
@@ -1692,6 +1935,19 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
   function handleSkipNotes(signal) {
     setShowNotesId(null);
     doGenerate(signal, "");
+  }
+
+  function handleWorkflowSignalUpdated(signalId, data) {
+    setSignals((prev) => prev.map((signal) => signal.id === signalId
+      ? {
+          ...signal,
+          tweet_draft: data.tweet_draft ?? signal.tweet_draft,
+          tweet_status: data.status ?? signal.tweet_status,
+          draft_validation: data.draft_validation ?? signal.draft_validation,
+          rejection_reason: data.reason ?? signal.rejection_reason,
+          published_url: data.published_url ?? signal.published_url,
+        }
+      : signal));
   }
 
   async function handleIgnore(signal) {
@@ -2273,6 +2529,7 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
               lifecycle={lifecycleByWallet[lifecycleCacheKey(selectedSignal)]}
               onReview={(disposition) => handleReview(selectedSignal, disposition)}
               reviewing={reviewingId === selectedSignal.id}
+              onSignalUpdated={handleWorkflowSignalUpdated}
             />
           ) : (
             <AggregateStats signals={visibleSignals} />

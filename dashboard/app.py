@@ -25,7 +25,8 @@ import threading
 import time
 import uuid
 from collections import defaultdict, deque
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -77,11 +78,19 @@ try:
     if not os.path.isabs(l2_config.log_file):
         l2_config.log_file = os.path.join(PROJECT_ROOT, l2_config.log_file)
     os.makedirs(os.path.dirname(l2_config.log_file), exist_ok=True)
-    from tweet_generator import TweetGenerator
+    from tweet_generator import DraftValidationError, TweetGenerator
     from signal_engine import SignalEvent
+    from core.reporting import (
+        build_signal_report,
+        signal_evidence_digest,
+        validate_claim_evidence,
+    )
     L2_AVAILABLE = True
 except Exception as _l2_err:
     L2_AVAILABLE = False
+    build_signal_report = None
+    signal_evidence_digest = None
+    validate_claim_evidence = None
     print(f"[app.py] Layer 2 not available: {_l2_err}")
 
 try:
@@ -2151,6 +2160,70 @@ def api_status():
 
 # ── Layer 2 — signal endpoints ──────────────────────────────────────
 
+def _draft_validation_status(draft, context):
+    if not isinstance(context, dict) or not context:
+        return {
+            "status": "unverified",
+            "reason": "Structured source context is unavailable.",
+            "scope": "numeric lexical match only; semantic claims require analyst review",
+        }
+    is_valid, reason = TweetGenerator._validate_draft(draft, context)
+    return {
+        "status": "passed" if is_valid else "failed",
+        "reason": reason,
+        "scope": "numeric lexical match only; semantic claims require analyst review",
+    }
+
+
+def _record_signal_workflow_event(
+    signal_id, chain, event_type, draft_snapshot=None, evidence=None, details=None
+):
+    l2_db.execute(
+        """
+        INSERT INTO signal_workflow_events
+            (signal_id, chain, event_type, actor, draft_snapshot, evidence_json, details_json)
+        VALUES (%s, %s, %s, 'local_analyst', %s, %s::jsonb, %s::jsonb)
+        """,
+        (
+            signal_id,
+            chain,
+            event_type,
+            draft_snapshot,
+            json.dumps(evidence or [], default=_workflow_json_default),
+            json.dumps(details or {}, default=_workflow_json_default),
+        ),
+    )
+
+
+def _transition_signal_workflow(
+    signal_id, event_type, update_statement, update_params, evidence=None, details=None
+):
+    sql = f"""
+        WITH changed AS (
+            {update_statement}
+            RETURNING id, chain, tweet_draft
+        )
+        INSERT INTO signal_workflow_events
+            (signal_id, chain, event_type, actor, draft_snapshot, evidence_json, details_json)
+        SELECT id, chain, %s, 'local_analyst', tweet_draft, %s::jsonb, %s::jsonb
+        FROM changed
+    """
+    params = tuple(update_params) + (
+        event_type,
+        json.dumps(evidence or [], default=_workflow_json_default),
+        json.dumps(details or {}, default=_workflow_json_default),
+    )
+    return l2_db.execute(sql, params)
+
+
+def _workflow_json_default(value):
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return str(value)
+    raise TypeError(f"Unsupported workflow JSON value: {type(value).__name__}")
+
+
 @app.get("/api/signals")
 def api_signals():
     # NEW: DbDownGracefulSignals — L2 being down is an expected, common
@@ -2243,6 +2316,10 @@ def api_signals():
                     r['context_json'] = json.loads(r['context_json'])
                 except Exception:
                     r['context_json'] = {}
+            if r.get("tweet_draft"):
+                r["draft_validation"] = _draft_validation_status(
+                    r["tweet_draft"], r.get("context_json")
+                )
             # Serialize datetime objects
             for key in ('block_time', 'created_at'):
                 if r.get(key) and hasattr(r[key], 'isoformat'):
@@ -2313,21 +2390,33 @@ def api_signals_generate(signal_id: int):
 
         row = dict(row)
 
-        # Return existing draft without calling the API again — unless the
-        # analyst supplied notes, which means they want a fresh generation.
-        if not analyst_notes and row.get('tweet_status') in ('drafted', 'approved') and row.get('tweet_draft'):
-            return jsonify({
-                "signal_id": signal_id,
-                "tweet_draft": row['tweet_draft'],
-                "status": row['tweet_status'],
-            })
-
         # Ensure context_json is a dict, not a string
         if isinstance(row.get('context_json'), str):
             try:
                 row['context_json'] = json.loads(row['context_json'])
-            except Exception:
-                row['context_json'] = {}
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Signal source context is malformed; draft cannot be validated") from exc
+        if not isinstance(row.get("context_json"), dict) or not row["context_json"]:
+            return jsonify({"error": "Structured source context is unavailable; cannot validate draft"}), 422
+
+        # Reuse saved drafts only after validating against their stored source context.
+        # Invalid legacy drafts fall through to generation so the analyst can replace them.
+        if not analyst_notes and row.get('tweet_status') in ('drafted', 'approved') and row.get('tweet_draft'):
+            is_valid, reason = TweetGenerator._validate_draft(
+                row["tweet_draft"], row["context_json"]
+            )
+            if is_valid:
+                return jsonify({
+                    "signal_id": signal_id,
+                    "tweet_draft": row['tweet_draft'],
+                    "status": row['tweet_status'],
+                    "draft_validation": _draft_validation_status(
+                        row["tweet_draft"], row["context_json"]
+                    ),
+                })
+            app.logger.warning(
+                f"[api_signals_generate] stored draft {signal_id} failed validation: {reason}"
+            )
 
         # Build SignalEvent using only fields the dataclass accepts
         se_fields = set(SignalEvent.__dataclass_fields__.keys())
@@ -2367,14 +2456,353 @@ def api_signals_generate(signal_id: int):
                 " updated_at = NOW() WHERE id = %s",
                 (draft, signal_id),
             )
+        report_signal = dict(row)
+        report_signal["tweet_draft"] = draft
+        report = build_signal_report(report_signal)
+        _record_signal_workflow_event(
+            signal_id,
+            report_signal.get("chain") or "ethereum",
+            "draft_generated",
+            draft,
+            report["evidence"],
+            {
+                "validation_status": "unverified",
+                "note": "Generated copy requires analyst sentence-level evidence review.",
+            },
+        )
 
         return jsonify({
             "signal_id": signal_id,
             "tweet_draft": draft,
             "status": "drafted",
+            "draft_validation": _draft_validation_status(draft, signal_event.context_json),
         })
+    except DraftValidationError as e:
+        app.logger.warning(f"[api_signals_generate] validation failed for {signal_id}: {e}")
+        return jsonify({"error": f"Draft failed factual validation: {e}"}), 422
     except Exception as e:
         app.logger.error(f"[api_signals_generate] signal {signal_id}: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.get("/api/signals/<int:signal_id>/report")
+def api_signal_report(signal_id: int):
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+    try:
+        row = l2_db.fetch_one(
+            "SELECT * FROM signal_events WHERE id = %s", (signal_id,)
+        )
+        if not row:
+            return jsonify({"error": f"Signal {signal_id} not found"}), 404
+        signal = dict(row)
+        report = build_signal_report(signal)
+        context_for_validation = signal.get("context_json")
+        if isinstance(context_for_validation, str):
+            try:
+                context_for_validation = json.loads(context_for_validation)
+            except ValueError:
+                context_for_validation = None
+        events = l2_db.fetch_all(
+            """
+            SELECT id, event_type, actor, draft_snapshot, evidence_json,
+                   details_json, created_at
+            FROM signal_workflow_events
+            WHERE signal_id = %s AND chain = %s
+            ORDER BY created_at, id
+            """,
+            (signal_id, signal.get("chain") or "ethereum"),
+        )
+        serialized_events = []
+        latest_review = None
+        for event in events:
+            item = dict(event)
+            for key in ("evidence_json", "details_json"):
+                if isinstance(item.get(key), str):
+                    item[key] = json.loads(item[key])
+            if item.get("created_at") and hasattr(item["created_at"], "isoformat"):
+                item["created_at"] = item["created_at"].isoformat()
+            if (
+                item.get("event_type") == "draft_saved"
+                and item.get("draft_snapshot") == signal.get("tweet_draft")
+            ):
+                latest_review = item.get("details_json") or {}
+            serialized_events.append(item)
+        evidence_stale = bool(
+            latest_review
+            and latest_review.get("evidence_sha256")
+            != signal_evidence_digest(report["evidence"])
+        )
+        if evidence_stale:
+            latest_review = {**latest_review, "evidence_stale": True}
+        return jsonify({
+            "report": report,
+            "workflow_events": serialized_events,
+            "draft_review": latest_review,
+            "draft_validation": (
+                {
+                    "status": "unverified",
+                    "reason": "Signal evidence changed after the draft was reviewed.",
+                    "scope": "Refresh evidence citations and analyst attestation before approval.",
+                }
+                if evidence_stale else
+                {
+                    "status": latest_review.get("validation_status", "unverified"),
+                    "reason": (
+                        (latest_review.get("numeric_validation") or {}).get("reason", "")
+                        + " "
+                        + (latest_review.get("claim_validation") or {}).get("reason", "")
+                    ).strip(),
+                    "scope": (latest_review.get("claim_validation") or {}).get(
+                        "scope",
+                        "Source review is required; semantic claims are not automatically proven.",
+                    ),
+                }
+                if latest_review
+                else _draft_validation_status(
+                    signal.get("tweet_draft"), context_for_validation
+                ) if signal.get("tweet_draft") else None
+            ),
+        })
+    except Exception as e:
+        app.logger.error(f"[api_signal_report] signal {signal_id}: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.put("/api/signals/<int:signal_id>/draft")
+def api_signal_save_draft(signal_id: int):
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+    try:
+        data = request.get_json(silent=True) or {}
+        draft = data.get("tweet_draft")
+        if not isinstance(draft, str) or not draft.strip():
+            return jsonify({"error": "A non-empty tweet_draft is required"}), 400
+        if len(draft) > 4000:
+            return jsonify({"error": "Draft exceeds the 4000-character storage limit"}), 400
+
+        row = l2_db.fetch_one(
+            "SELECT * FROM signal_events WHERE id = %s", (signal_id,)
+        )
+        if not row:
+            return jsonify({"error": f"Signal {signal_id} not found"}), 404
+        signal = dict(row)
+        context = signal.get("context_json")
+        if isinstance(context, str):
+            context = json.loads(context)
+        if not isinstance(context, dict) or not context:
+            return jsonify({"error": "Structured source context is unavailable"}), 422
+
+        report = build_signal_report(signal)
+        claim_validation = validate_claim_evidence(
+            draft,
+            report["evidence"],
+            data.get("claim_evidence"),
+            analyst_reviewed=data.get("analyst_reviewed") is True,
+        )
+        numeric_valid, numeric_reason = TweetGenerator._validate_draft(draft, context)
+        validation_status = (
+            "passed"
+            if numeric_valid and claim_validation["status"] == "passed"
+            else "failed"
+        )
+        details = {
+            "claim_evidence": claim_validation["claims"],
+            "analyst_reviewed": data.get("analyst_reviewed") is True,
+            "validation_status": validation_status,
+            "evidence_sha256": signal_evidence_digest(report["evidence"]),
+            "numeric_validation": {
+                "status": "passed" if numeric_valid else "failed",
+                "reason": numeric_reason,
+            },
+            "claim_validation": claim_validation,
+        }
+        changed = _transition_signal_workflow(
+            signal_id,
+            "draft_saved",
+            """
+            UPDATE signal_events
+            SET tweet_draft = %s, tweet_status = 'drafted',
+                rejection_reason = NULL, updated_at = NOW()
+            WHERE id = %s AND tweet_status <> 'published'
+            """,
+            (draft, signal_id),
+            report["evidence"],
+            details,
+        )
+        if isinstance(changed, int) and changed == 0:
+            return jsonify({"error": "Published drafts cannot be edited"}), 409
+        return jsonify({
+            "signal_id": signal_id,
+            "tweet_draft": draft,
+            "status": "drafted",
+            "draft_validation": {
+                "status": validation_status,
+                "reason": (
+                    " ".join(
+                        part for part in (
+                            numeric_reason if not numeric_valid else "",
+                            claim_validation.get("reason", ""),
+                        ) if part
+                    )
+                ),
+                "scope": claim_validation.get("scope", "Analyst review and evidence citations required."),
+            },
+            "claim_validation": claim_validation,
+        })
+    except Exception as e:
+        app.logger.error(f"[api_signal_save_draft] signal {signal_id}: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.post("/api/signals/<int:signal_id>/approve")
+def api_signal_approve(signal_id: int):
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+    try:
+        signal = l2_db.fetch_one(
+            "SELECT * FROM signal_events WHERE id = %s", (signal_id,)
+        )
+        if not signal:
+            return jsonify({"error": f"Signal {signal_id} not found"}), 404
+        signal = dict(signal)
+        latest = l2_db.fetch_one(
+            """
+            SELECT draft_snapshot, details_json
+            FROM signal_workflow_events
+            WHERE signal_id = %s AND chain = %s AND event_type = 'draft_saved'
+            ORDER BY created_at DESC, id DESC LIMIT 1
+            """,
+            (signal_id, signal.get("chain") or "ethereum"),
+        )
+        if not latest or latest.get("draft_snapshot") != signal.get("tweet_draft"):
+            return jsonify({"error": "Save and source-review the current draft before approval"}), 422
+        details = latest.get("details_json") or {}
+        if isinstance(details, str):
+            details = json.loads(details)
+        context = signal.get("context_json")
+        if isinstance(context, str):
+            context = json.loads(context)
+        if not isinstance(context, dict) or not context:
+            return jsonify({"error": "Structured source context is unavailable"}), 422
+        report = build_signal_report(signal)
+        if details.get("evidence_sha256") != signal_evidence_digest(report["evidence"]):
+            return jsonify({
+                "error": "Signal evidence changed since review; refresh the report and review the current draft again",
+            }), 422
+        validation = validate_claim_evidence(
+            signal.get("tweet_draft") or "",
+            report["evidence"],
+            details.get("claim_evidence"),
+            analyst_reviewed=details.get("analyst_reviewed") is True,
+        )
+        numeric_valid, numeric_reason = TweetGenerator._validate_draft(
+            signal.get("tweet_draft") or "", context
+        )
+        if not numeric_valid or validation["status"] != "passed":
+            return jsonify({
+                "error": "Draft is not ready for approval",
+                "numeric_validation": {"status": "passed" if numeric_valid else "failed", "reason": numeric_reason},
+                "claim_validation": validation,
+            }), 422
+        changed = _transition_signal_workflow(
+            signal_id,
+            "approved",
+            """
+            UPDATE signal_events
+            SET tweet_status = 'approved', updated_at = NOW()
+            WHERE id = %s AND tweet_status = 'drafted' AND tweet_draft = %s
+            """,
+            (signal_id, signal.get("tweet_draft")),
+            report["evidence"],
+            {"validation_status": "passed", "claim_evidence": validation["claims"]},
+        )
+        if isinstance(changed, int) and changed == 0:
+            return jsonify({"error": "Draft changed during approval; reload and review it again"}), 409
+        return jsonify({"signal_id": signal_id, "status": "approved", "claim_validation": validation})
+    except Exception as e:
+        app.logger.error(f"[api_signal_approve] signal {signal_id}: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.post("/api/signals/<int:signal_id>/reject")
+def api_signal_reject(signal_id: int):
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+    try:
+        data = request.get_json(silent=True) or {}
+        reason = data.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            return jsonify({"error": "A non-empty rejection reason is required"}), 400
+        signal = l2_db.fetch_one(
+            "SELECT id, chain, tweet_draft FROM signal_events WHERE id = %s",
+            (signal_id,),
+        )
+        if not signal:
+            return jsonify({"error": f"Signal {signal_id} not found"}), 404
+        signal = dict(signal)
+        changed = _transition_signal_workflow(
+            signal_id,
+            "rejected",
+            """
+            UPDATE signal_events
+            SET tweet_status = 'rejected', rejection_reason = %s, updated_at = NOW()
+            WHERE id = %s AND tweet_status NOT IN ('published', 'ignored')
+            """,
+            (reason.strip(), signal_id),
+            details={"reason": reason.strip()},
+        )
+        if isinstance(changed, int) and changed == 0:
+            return jsonify({"error": "Published or ignored signals cannot be rejected"}), 409
+        return jsonify({"signal_id": signal_id, "status": "rejected", "reason": reason.strip()})
+    except Exception as e:
+        app.logger.error(f"[api_signal_reject] signal {signal_id}: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.post("/api/signals/<int:signal_id>/publication")
+def api_signal_record_publication(signal_id: int):
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+    try:
+        data = request.get_json(silent=True) or {}
+        published_url = data.get("published_url")
+        parsed_url = urlparse(published_url) if isinstance(published_url, str) else None
+        if not parsed_url or parsed_url.scheme != "https" or not parsed_url.netloc:
+            return jsonify({"error": "Provide the HTTPS URL of an already-published post"}), 400
+        signal = l2_db.fetch_one(
+            "SELECT * FROM signal_events WHERE id = %s",
+            (signal_id,),
+        )
+        if not signal:
+            return jsonify({"error": f"Signal {signal_id} not found"}), 404
+        signal = dict(signal)
+        if signal.get("tweet_status") != "approved":
+            return jsonify({"error": "Only an approved draft can have publication recorded"}), 409
+        report = build_signal_report(signal)
+        changed = _transition_signal_workflow(
+            signal_id,
+            "publication_recorded",
+            """
+            UPDATE signal_events
+            SET tweet_status = 'published', published_at = NOW(), published_url = %s,
+                updated_at = NOW()
+            WHERE id = %s AND tweet_status = 'approved'
+            """,
+            (published_url.strip(), signal_id),
+            report["evidence"],
+            {"published_url": published_url.strip()},
+        )
+        if isinstance(changed, int) and changed == 0:
+            return jsonify({"error": "Signal status changed before publication could be recorded"}), 409
+        return jsonify({
+            "signal_id": signal_id,
+            "status": "published",
+            "published_url": published_url.strip(),
+            "publication_recorded_only": True,
+        })
+    except Exception as e:
+        app.logger.error(f"[api_signal_record_publication] signal {signal_id}: {e}")
         return jsonify({"error": str(e)}), 500
 
 
@@ -2416,8 +2844,15 @@ def _delete_signal_records(signal_ids=None, delete_all=False):
                     return {
                         "deleted_count": 0,
                         "deleted_review_count": 0,
+                        "deleted_workflow_event_count": 0,
                         "detached_activity_count": 0,
                     }
+
+                cur.execute(
+                    "DELETE FROM signal_workflow_events WHERE signal_id = ANY(%s)",
+                    (existing_ids,),
+                )
+                deleted_workflow_event_count = cur.rowcount
 
                 cur.execute(
                     "DELETE FROM signal_reviews WHERE signal_id = ANY(%s)",
@@ -2445,6 +2880,7 @@ def _delete_signal_records(signal_ids=None, delete_all=False):
             return {
                 "deleted_count": deleted_count,
                 "deleted_review_count": deleted_review_count,
+                "deleted_workflow_event_count": deleted_workflow_event_count,
                 "detached_activity_count": detached_activity_count,
             }
         except Exception:
