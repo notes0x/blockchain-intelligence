@@ -20,8 +20,8 @@ Responsibilities:
 Design constraints:
   - Never imports chain_monitor.py (avoids circular imports)
   - All output via stdout/stderr so the parent process can capture it
-  - Safe to run concurrently — each worker writes atomically using
-    file locking (fcntl on POSIX, msvcrt on Windows)
+  - Safe to run concurrently — each worker serializes both CSV appends
+    under the shared triage-log lock
   - Exits 0 on success, 1 on investigation failure, 2 on score error
 
 Output JSON on last stdout line (parseable by parent):
@@ -31,11 +31,9 @@ Output JSON on last stdout line (parseable by parent):
 
 import os
 import sys
-import csv
 import json
 import time
 import random
-import fcntl
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,30 +41,7 @@ from pathlib import Path
 # ── Path setup ───────────────────────────────────────────────────
 _WORKER_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _WORKER_DIR)
-from triage_alert_store import lock_triage_logs
-
-
-def _csv_append_atomic(csv_path: str, row: dict, columns: list):
-    """
-    Append one row to a CSV file atomically using an exclusive file lock.
-    Creates the file with header if it doesn't exist.
-    Safe for concurrent writes from multiple worker processes.
-    """
-    os.makedirs(os.path.dirname(csv_path) if os.path.dirname(csv_path) else ".", exist_ok=True)
-    lock_path = csv_path + ".lock"
-
-    with open(lock_path, "a") as lock_fh:
-        # Acquire exclusive lock (blocks until available)
-        fcntl.flock(lock_fh, fcntl.LOCK_EX)
-        try:
-            write_header = not os.path.exists(csv_path) or os.path.getsize(csv_path) == 0
-            with open(csv_path, "a", newline="", encoding="utf-8") as fh:
-                writer = csv.DictWriter(fh, fieldnames=columns, extrasaction="ignore")
-                if write_header:
-                    writer.writeheader()
-                writer.writerow(row)
-        finally:
-            fcntl.flock(lock_fh, fcntl.LOCK_UN)
+from triage_alert_store import append_triage_csv_rows
 
 
 def main():
@@ -258,10 +233,14 @@ def main():
         "etherscan_url":    f"https://etherscan.io/address/{address}",
     }
 
-    # ── Write to both CSVs atomically ────────────────────────────
-    with lock_triage_logs(triage_dir):
-        _csv_append_atomic(unified_log_path,  log_row,  TRIAGE_LOG_COLUMNS)
-        _csv_append_atomic(auto_results_path, auto_row, AUTO_RESULTS_COLUMNS)
+    # ── Append to both CSVs under the shared lock ────────────────
+    append_triage_csv_rows(
+        triage_dir,
+        [
+            (unified_log_path, log_row, TRIAGE_LOG_COLUMNS),
+            (auto_results_path, auto_row, AUTO_RESULTS_COLUMNS),
+        ],
+    )
 
     # ── Emit machine-readable result on stdout (last line) ────────
     result = {

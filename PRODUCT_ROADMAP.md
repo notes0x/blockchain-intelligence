@@ -1129,6 +1129,18 @@ Exit criteria:
 - no removed feature leaves broken references, stale tables, or hidden jobs;
 - regression tests confirm retained behavior.
 
+**Phase 8 first increment (October 16, 2026):** the monitor-spawned automatic
+triage worker no longer maintains its own CSV append/locking implementation.
+It now delegates both existing CSV outputs to `triage_alert_store`, which
+serializes the paired writes under the same lock already used by the manual
+triage CLI and dashboard. Both files and all current CLI/dashboard workflows
+are retained; no data was migrated or deleted. A deterministic test covers
+header creation, repeated append, multiple outputs, and extra-field handling.
+This is an initial shared-persistence seam, not completion of triage
+consolidation or Phase 8. The manual CLI still uses pandas for deduplicating
+and replacing its log, and the dashboard still has its own legacy CSV reader;
+those paths need separate compatibility tests before further refactoring.
+
 ---
 
 ## 9. Testing strategy
@@ -1302,19 +1314,21 @@ and the account-wide quota remain unverified.
 Phase 3 remains incomplete. Phase 4's
 analyst-feedback workflow is implemented, while retrospective calibration is
 unverified. Phase 5 has a working bounded on-demand release. Phase 6 remains
-the active implementation priority for report/export provenance and
-chain-of-custody coverage. Phase 7's analyst-controlled reporting and
+incomplete for report/export provenance and chain-of-custody coverage. Phase 7's analyst-controlled reporting and
 publication workflow implementation is complete; it does not automatically
 prove semantic truth and remains dependent on careful analyst review.
+Phase 8 has started with a non-destructive consolidation of automatic triage
+CSV writes; no obsolete routes, data, or integrations have been removed.
 
-**Latest verification (October 16, 2026):** in the current
-`agents/wallet-balance-sheet-fix-implementation` worktree, the full Python
-suite passes **819 tests** (one existing `websockets.legacy` deprecation
-warning); the API endpoint suite passes **279 tests**; the frontend suite
-passes **156 tests**; and `npm run build` succeeds with the existing
-large-chunk advisory. The focused native-ETH/token regression set passes **38
-tests**. No live wallet/provider or production-database operation was part of
-this Phase 7 verification. The latest bounded token-provider check remains
+**Latest verification (October 16, 2026):** the Phase 7 commit
+`82ba309` is merged into local `main` as `140b6ad` (not pushed). Its full Python
+suite passed **819 tests** (one existing `websockets.legacy` deprecation
+warning); the API endpoint suite passed **279 tests**; the frontend suite
+passed **156 tests**; and the production build succeeded with the existing
+large-chunk advisory. The initial Phase 8 triage-store writer test and
+`tests/test_triage_alerts.py` pass **33 tests**. No live wallet/provider or
+production-database operation was part of these Phase 7/8 checks. The latest
+bounded token-provider check remains
 the previously recorded October 11 run: 135 transfer events and 29 contract
 positions over blocks 0–26,163,294, with two candidate `latest`-balance reads.
 That run was capped at 250 seed records and reported

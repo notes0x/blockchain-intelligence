@@ -2,7 +2,7 @@
 
 ## Latest verification — October 16, 2026
 
-The latest complete Python run passed **819 tests** (one existing
+The latest complete Python run passed **820 tests** (one existing
 `websockets.legacy` deprecation warning). The dashboard API suite passed **279
 tests**. The frontend suite passed **156 tests**, and the Vite production build
 succeeded with its existing large-chunk advisory.
@@ -57,6 +57,15 @@ on an existing database. The migration was not applied to a live database in
 this change. Structured reports and lexical checks do not prove semantic truth
 or upstream provider completeness; the analyst must review the source and
 attribution.
+
+**Phase 8 initial increment (October 16, 2026):** automatic monitor triage now
+uses the shared `triage_alert_store` CSV append path for both of its existing
+outputs, serializing the writes with the same cross-process lock used by
+manual triage and the dashboard. The files, data, CLI, and UI remain unchanged.
+The targeted triage regression tests passed **33 tests**, and the full Python
+suite passed **820 tests**. This is a safe consolidation seam; the CLI's
+deduplicate/replace behavior and the dashboard's normalized CSV reader remain
+separate, and no Phase 8 cleanup or migration is complete.
 
 The native-ETH balance sheet now has operational evidence from four Ethereum
 wallets. For the original wallet, CLI and local-dashboard runs matched their

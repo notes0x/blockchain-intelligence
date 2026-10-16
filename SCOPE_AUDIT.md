@@ -149,7 +149,7 @@ supports.
 | Spoof-token monitoring | Specialized detector | Keep provisionally; prove analyst value |
 | Watchlist | Core analyst workflow | Keep; migrate toward durable audited storage |
 | Manual triage | Core analyst workflow | Keep; unify records with cases/signals |
-| Automated triage subprocess | Useful bridge but duplicated architecture | Consolidate behind one triage service |
+| Automated triage subprocess | Useful bridge; now shares CSV append/lock utility with manual triage | Consolidate remaining persistence and scoring paths only after parity tests |
 | CSV triage logs | Legacy persistence path | Migrate or formally retain as append-only evidence |
 
 The monitoring system and Layer 2 signal system currently overlap in detection,
@@ -450,6 +450,23 @@ Recommended order:
 The recommendations are strong enough to guide the next implementation phase,
 but not strong enough to justify destructive cleanup of the live database or
 removal of ambiguous features.
+
+## Phase 8 initial consolidation (October 16, 2026)
+
+`auto_triage_worker.py` previously owned a private CSV append helper and
+per-file lock in addition to the cross-process lock used by the manual triage
+CLI and dashboard. Its two existing outputs now use
+`triage_alert_store.append_triage_csv_rows()`, which holds the shared triage
+lock while appending both CSV rows. The existing unified and auto-result CSVs
+remain in place and their data/consumers are unchanged. A targeted regression
+test covers multiple output files, header-once behavior, repeated appends, and
+ignored extra fields.
+
+This refactor does not consolidate scoring, manual-log deduplication, or
+dashboard CSV normalization, and it does not migrate or delete persisted
+history. Those operations have separate compatibility semantics and need
+focused tests before being centralized. No route, CLI command, table,
+integration, or runtime data was removed in this initial Phase 8 increment.
 
 ---
 
