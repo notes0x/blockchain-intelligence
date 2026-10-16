@@ -182,6 +182,7 @@ REVIEW_THRESHOLD    = 15
 # ── Triage log columns ────────────────────────────────────────────
 TRIAGE_COLUMNS = [
     "address",
+    "chain",
     "alert_id",           # the triggering alert
     "alert_type",
     "priority",           # CRITICAL | HIGH | ELEVATED | REVIEW | LOW
@@ -366,7 +367,7 @@ def _safe_float(val) -> float:
 
 class TriageState:
     """
-    Persists the set of addresses already triaged this session.
+    Persists the set of chain/address identities already triaged.
     Lets you interrupt (Ctrl-C) and resume without re-running
     investigations on addresses already processed.
     """
@@ -382,7 +383,7 @@ class TriageState:
                 with open(_STATE_FILE) as f:
                     self._done = set(json.load(f).get("done", []))
                 if self._done:
-                    print(f"[+] State: {len(self._done)} addresses already triaged "
+                    print(f"[+] State: {len(self._done)} wallet identities already triaged "
                           f"(pass --ignore-state to re-run all)")
             except Exception:
                 pass
@@ -394,12 +395,17 @@ class TriageState:
                 "last_updated": datetime.now(timezone.utc).isoformat(),
             }, f, indent=2)
 
-    def mark_done(self, address: str):
-        self._done.add(address.lower())
+    @staticmethod
+    def _key(address: str, chain: str | None):
+        normalized_address = address.lower()
+        return f"{chain.lower()}:{normalized_address}" if chain else normalized_address
+
+    def mark_done(self, address: str, chain: str | None = None):
+        self._done.add(self._key(address, chain))
         self.save()
 
-    def is_done(self, address: str) -> bool:
-        return address.lower() in self._done
+    def is_done(self, address: str, chain: str | None = None) -> bool:
+        return self._key(address, chain) in self._done
 
     def clear(self):
         self._done.clear()
@@ -520,6 +526,7 @@ def triage_address(
     address:   str,
     alert_row: pd.Series,
     inv:       WalletInvestigator,
+    chain:     str = "ethereum",
 ) -> dict | None:
     """
     Run a full WalletInvestigator investigation on one address,
@@ -566,6 +573,7 @@ def triage_address(
 
     return {
         "address":             address.lower(),
+        "chain":               chain.lower(),
         "alert_id":            alert_row.get("alert_id", ""),
         "alert_type":          alert_row.get("alert_type", ""),
         "priority":            priority,
@@ -875,7 +883,7 @@ def load_and_deduplicate(
 def save_triage_log(new_results: list[dict]) -> pd.DataFrame:
     """
     Append new triage results to the persistent triage log.
-    Deduplicates by address, keeping the most recent triage run.
+    Deduplicates by chain and address, keeping the most recent triage run.
     Returns the updated full log DataFrame.
     """
     os.makedirs(_TRIAGE_DIR, exist_ok=True)
@@ -890,7 +898,11 @@ def save_triage_log(new_results: list[dict]) -> pd.DataFrame:
         if os.path.exists(_TRIAGE_LOG) and os.path.getsize(_TRIAGE_LOG) > 0:
             existing = pd.read_csv(_TRIAGE_LOG)
             combined = pd.concat([existing, new_df], ignore_index=True)
-            combined = combined.drop_duplicates(subset="address", keep="last")
+            if "chain" not in combined.columns:
+                combined["chain"] = ""
+            combined["chain"] = combined["chain"].fillna("").astype(str).str.lower()
+            combined["address"] = combined["address"].astype(str).str.lower()
+            combined = combined.drop_duplicates(subset=["chain", "address"], keep="last")
         else:
             combined = new_df
 
@@ -1052,8 +1064,20 @@ def main():
     try:
         for i, (_, alert_row) in enumerate(to_triage.iterrows(), 1):
             address = str(alert_row[addr_col]).lower()
+            raw_recorded_chain = alert_row.get("chain")
+            recorded_chain = (
+                "" if pd.isna(raw_recorded_chain)
+                else str(raw_recorded_chain).strip().lower()
+            )
+            requested_chain = str(args.chain).strip().lower()
+            if recorded_chain and recorded_chain != requested_chain:
+                print(
+                    f"[{i:3d}/{n}] {address[:12]}... chain mismatch "
+                    f"(alert={recorded_chain}, selected={requested_chain}) — skipping"
+                )
+                continue
 
-            if state.is_done(address):
+            if state.is_done(address, args.chain):
                 print(f"[{i:3d}/{n}] {address[:12]}... already done — skipping")
                 continue
 
@@ -1065,17 +1089,17 @@ def main():
                   f"ETH={eth_total:.4f}  "
                   f"block={alert_row.get('block_number','?')}")
 
-            record = triage_address(address, alert_row, inv)
+            record = triage_address(address, alert_row, inv, chain=args.chain)
 
             if record is None:
                 print(f"         {_C.YELLOW}[skip] investigation failed{_C.RESET}")
-                state.mark_done(address)
+                state.mark_done(address, args.chain)
                 if i < n:
                     time.sleep(args.delay)
                 continue
 
             results.append(record)
-            state.mark_done(address)
+            state.mark_done(address, args.chain)
 
             # Print brief result inline so you can watch priorities arrive
             p_icon = priority_icon(record["priority"])

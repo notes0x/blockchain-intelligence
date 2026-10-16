@@ -3,6 +3,7 @@ import CopyAddress from "./CopyAddress.jsx";
 import TokenBadge from "./TokenBadge.jsx";
 import LabelButton from "./LabelButton.jsx";
 import { ChevronDownIcon, ChevronUpIcon, LinkIcon } from "./Icons.jsx";
+import AddToActiveCaseButton from "./AddToActiveCaseButton.jsx";
 
 export function alertColor(alertType) {
   switch (alertType) {
@@ -103,7 +104,7 @@ export default function AlertCard({ alert, onInvestigate, onLabelAddress, addres
       <div style={{ marginBottom: "10px", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
         <CopyAddress address={alert.matched_address}>
           <button
-            onClick={() => onInvestigate?.(alert.matched_address)}
+            onClick={() => onInvestigate?.(alert.matched_address, alert.chain)}
             style={{
               fontFamily: "var(--font-mono)",
               fontSize:   "var(--text-sm)",
@@ -144,7 +145,15 @@ export default function AlertCard({ alert, onInvestigate, onLabelAddress, addres
             ×{addressCount}
           </span>
         )}
+        <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.58rem", color: "var(--text-dim)" }}>
+          {alert.chain || "chain unavailable (legacy alert)"}
+        </span>
         <LabelButton address={alert.matched_address} onLabelAddress={onLabelAddress} style={{ marginLeft: "auto" }} />
+        <AddToActiveCaseButton
+          artifactType="monitor_alert"
+          refId={alert.alert_id}
+          payload={{ ...alert, address: alert.matched_address, chain: alert.chain }}
+        />
       </div>
 
       {/* Type-specific fields */}
@@ -262,7 +271,7 @@ export default function AlertCard({ alert, onInvestigate, onLabelAddress, addres
             Etherscan
           </a>
           <button
-            onClick={() => onInvestigate?.(alert.matched_address)}
+            onClick={() => onInvestigate?.(alert.matched_address, alert.chain)}
             style={{
               fontFamily:   "var(--font-mono)",
               fontSize:     "var(--text-xs)",

@@ -20,14 +20,22 @@ export default function ActiveCaseIndicator() {
   const [open, setOpen]     = useState(false);
   const [cases, setCases]   = useState([]);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const rootRef = useRef(null);
 
   useEffect(() => {
     if (!open || loaded) return;
     fetch("/api/cases")
-      .then((r) => (r.ok ? r.json() : { cases: [] }))
+      .then(async (r) => {
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || "Could not load cases");
+        return data;
+      })
       .then((d) => setCases(d.cases || []))
-      .catch(() => setCases([]))
+      .catch((e) => {
+        setCases([]);
+        setLoadError(e.message || "Could not load cases");
+      })
       .finally(() => setLoaded(true));
   }, [open, loaded]);
 
@@ -83,6 +91,15 @@ export default function ActiveCaseIndicator() {
           </div>
           {!loaded ? (
             <div style={{ ...M, fontSize: "0.63rem", color: "var(--text-dim)", padding: "6px 10px" }}>loading…</div>
+          ) : loadError ? (
+            <div style={{ ...M, fontSize: "0.60rem", color: "var(--accent-red, #e53935)", padding: "6px 10px" }}>
+              {loadError}
+              <button onClick={() => { setLoaded(false); setLoadError(""); }}
+                style={{ ...M, display: "block", marginTop: "5px", padding: 0,
+                  color: "var(--accent-amber)", background: "none", border: "none", cursor: "pointer" }}>
+                RETRY
+              </button>
+            </div>
           ) : cases.length === 0 ? (
             <div style={{ ...M, fontSize: "0.63rem", color: "var(--text-dim)", padding: "6px 10px" }}>no cases available</div>
           ) : (

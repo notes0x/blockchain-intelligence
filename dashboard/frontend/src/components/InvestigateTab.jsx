@@ -68,7 +68,7 @@ const inputStyle = {
   boxSizing:    "border-box",
 };
 
-export default function InvestigateTab({ job, onJobStart, prefillAddress, onConsumed, onTrace, lines = [], onLinesUpdate, onLabelAddress }) {
+export default function InvestigateTab({ job, onJobStart, prefillAddress, prefillChain = null, autoRunPrefill = true, onConsumed, onTrace, lines = [], onLinesUpdate, onLabelAddress }) {
   const [address,      setAddress]      = useState(() => job?.address ?? "");
   const [chain,        setChain]        = useState(() => job?.chain   ?? "ethereum");
   const [jobId,        setJobId]        = useState(() => job?.jobId   ?? null);
@@ -109,12 +109,18 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
     if (!prefillAddress) return;
     const trimmed = prefillAddress.trim();
     setAddress(trimmed);
+    if (prefillChain) setChain(prefillChain);
     onConsumed?.();
-    if (isValidAddress(trimmed)) handleRun(trimmed);
-  }, [prefillAddress]);
+    if (!autoRunPrefill) {
+      setError("This saved row has no chain provenance. Select the correct chain before running the investigation.");
+      return;
+    }
+    if (isValidAddress(trimmed)) handleRun(trimmed, prefillChain || chain);
+  }, [prefillAddress, prefillChain, autoRunPrefill]);
 
-  async function handleRun(addrOverride) {
+  async function handleRun(addrOverride, chainOverride = chain) {
     const addr = (addrOverride !== undefined ? addrOverride : address).trim();
+    const selectedChain = chainOverride || chain;
     if (!addr) { setError("Enter an address."); return; }
     if (!isValidAddress(addr)) { setError("Invalid Ethereum address (0x + 40 hex chars)."); return; }
 
@@ -123,14 +129,14 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
     onJobStart?.(null);
 
     try {
-      const res  = await fetch("/api/investigate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: addr, chain }) });
+      const res  = await fetch("/api/investigate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: addr, chain: selectedChain }) });
       const data = await res.json();
       if (!res.ok) { setError(data.error || "Server error"); return; }
-      onJobStart?.({ jobId: data.job_id, address: addr, chain });
+      onJobStart?.({ jobId: data.job_id, address: addr, chain: selectedChain });
       setJobId(data.job_id);
       setStreaming(true);
       setHistory((prev) => {
-        const entry = { address: addr, chain, timestamp: Date.now(), priority: null, jobId: data.job_id, status: "running" };
+        const entry = { address: addr, chain: selectedChain, timestamp: Date.now(), priority: null, jobId: data.job_id, status: "running" };
         return [entry, ...prev.filter((h) => h.jobId !== data.job_id).slice(0, 9)];
       });
     } catch (e) { setError(e.message); }
@@ -471,7 +477,7 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
         )}
 
         {streamDone && jobId && (
-          <ScoreCard lines={lines} jobId={jobId} streamDone={streamDone} onPriority={handlePriority} address={address} />
+          <ScoreCard lines={lines} jobId={jobId} streamDone={streamDone} onPriority={handlePriority} address={address} chain={chain} />
         )}
 
         {/* NEW: InvestigateIntelPanel — embedded node intelligence, one
@@ -484,7 +490,7 @@ export default function InvestigateTab({ job, onJobStart, prefillAddress, onCons
             streamDone={streamDone}
             address={address}
             chain={chain}
-            onTraceLaunch={(addr, dir) => onTrace?.(addr, dir)}
+            onTraceLaunch={(addr, dir) => onTrace?.(addr, dir, chain)}
           />
         )}
 

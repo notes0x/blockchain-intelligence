@@ -103,6 +103,7 @@ import time
 import asyncio
 import argparse
 import subprocess
+import tempfile
 from abc import ABC, abstractmethod
 from collections import deque, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -264,6 +265,7 @@ ALERT_COLUMNS = [
     "resembles",          # which major token it looks like
     "recipients",         # pipe-sep recipient list (Part B)
     "recipient_count",    # unique recipients in window (Part B)
+    "chain",
 ]
 
 # ── Transport ────────────────────────────────────────────────────
@@ -326,12 +328,43 @@ class AlertLogger:
                 pd.DataFrame(columns=ALERT_COLUMNS).to_csv(self.csv_path, index=False)
                 print(f"[+] Alert log created  : {self.csv_path}")
             else:
+                temp_path = None
                 try:
-                    existing  = pd.read_csv(self.csv_path)
+                    existing = pd.read_csv(self.csv_path, dtype=str, keep_default_na=False)
+                    if "chain" not in existing.columns:
+                        expected_legacy_columns = ALERT_COLUMNS[:-1]
+                        if list(existing.columns) != expected_legacy_columns:
+                            raise RuntimeError(
+                                "Monitor alert CSV schema is not recognized; "
+                                "refusing to append rows without preserving its columns"
+                            )
+                        existing["chain"] = ""
+                        with tempfile.NamedTemporaryFile(
+                            mode="w",
+                            encoding="utf-8",
+                            newline="",
+                            dir=os.path.dirname(self.csv_path),
+                            prefix=".chain-monitor-alerts-",
+                            suffix=".csv",
+                            delete=False,
+                        ) as temp_file:
+                            temp_path = temp_file.name
+                            existing.to_csv(temp_file, index=False)
+                            temp_file.flush()
+                            os.fsync(temp_file.fileno())
+                        os.replace(temp_path, self.csv_path)
+                    elif list(existing.columns) != ALERT_COLUMNS:
+                        raise RuntimeError(
+                            "Monitor alert CSV columns do not match the current schema"
+                        )
                     self._rows_in_file = len(existing)  # NEW: [AlertLogRotation]
                     print(f"[+] Alert log resumed  : {self.csv_path} ({self._rows_in_file} existing)")
-                except Exception:
-                    pd.DataFrame(columns=ALERT_COLUMNS).to_csv(self.csv_path, index=False)
+                except Exception as exc:
+                    if temp_path and os.path.exists(temp_path):
+                        os.unlink(temp_path)
+                    raise RuntimeError(
+                        f"Cannot safely resume monitor alert CSV {self.csv_path}: {exc}"
+                    ) from exc
             ensure_alert_sequence(self.csv_path)
 
     def log(self, alert: dict) -> str:
@@ -3306,6 +3339,7 @@ class ChainMonitor:
     ):
         self.http_url  = http_url
         self.wss_url   = wss_url
+        self.chain     = chain
         self.detectors = detectors
         self.verbose   = verbose
         # Keep a typed reference to step1 for watchlist hot-reload
@@ -3488,6 +3522,7 @@ class ChainMonitor:
             for alert in alerts:
                 n_alerts          += 1
                 self._alerts_total += 1
+                alert["chain"] = self.chain
                 alert_id           = self.logger.log(alert)
                 self.logger.print_alert(alert, alert_id)
                 self.triage.dispatch(alert, alert_id)

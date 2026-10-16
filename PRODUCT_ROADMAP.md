@@ -1141,6 +1141,47 @@ consolidation or Phase 8. The manual CLI still uses pandas for deduplicating
 and replacing its log, and the dashboard still has its own legacy CSV reader;
 those paths need separate compatibility tests before further refactoring.
 
+### Phase 9 — Connected analyst workflow
+
+Connect Monitor alerts, Triage decisions, Signals, wallet investigations, and
+multi-hop traces through the existing case system. This is a workflow layer:
+the underlying tools and data stores remain independent.
+
+Acceptance criteria:
+
+- analysts can attach monitor alerts, triage results, signals, and completed
+  wallet-investigation summaries to the active case as durable snapshots;
+- a case can reopen a trace and navigate from saved wallet evidence back to
+  investigation without re-entering the address;
+- navigation preserves `(chain, address)` when the source records that
+  identity; legacy rows without chain provenance are visibly identified and
+  must not auto-launch on an assumed chain;
+- monitor and triage records carry chain provenance for new rows, while old
+  CSV rows remain readable and explicitly unassigned;
+- tests cover artifact validation/persistence payloads, chain separation,
+  legacy compatibility, and context handoff;
+- no underlying monitor, triage, signal, investigation, or trace capability is
+  merged, removed, or silently rewritten.
+
+**Implementation status (October 2026): in progress.** The first increment
+adds case snapshots for monitor alerts, triage results, signals, and completed
+investigations; it adds chain provenance to new monitor/triage output and
+preserves it across investigation/trace navigation. Existing trace snapshots
+remain the trace-to-case path. Offline regression tests and the production
+build pass, but the database migration has not been applied or validated
+against a live database, and a browser-driven workflow run remains
+outstanding; Phase 9 is not complete. The October 2026 Cases follow-up adds
+saved investigation-summary viewing, separate rerun navigation, editable case
+metadata including seed chain, surfaced request errors, and reversible
+archive/restore. Migration `009_case_archive_and_seed_chain.sql` is pending;
+the end-to-end browser flow and shared-server active-case behavior still need
+deployment-level validation.
+
+**Cases follow-up verification (October 17, 2026):** full Python tests pass
+**844**, the dashboard API suite passes **298**, frontend tests pass **160**,
+and the production build succeeds. The archive/seed-chain migration is not
+applied to a live database; these results do not complete Phase 9 acceptance.
+
 ---
 
 ## 9. Testing strategy
@@ -1319,6 +1360,8 @@ publication workflow implementation is complete; it does not automatically
 prove semantic truth and remains dependent on careful analyst review.
 Phase 8 has started with a non-destructive consolidation of automatic triage
 CSV writes; no obsolete routes, data, or integrations have been removed.
+Phase 9 has started with an in-progress case-linked workflow increment; its
+acceptance criteria and validation are not yet complete.
 
 **Latest verification (October 16, 2026):** the Phase 7 commit
 `82ba309` is merged into local `main` as `140b6ad` (not pushed). Its full Python
@@ -1334,6 +1377,16 @@ positions over blocks 0–26,163,294, with two candidate `latest`-balance reads.
 That run was capped at 250 seed records and reported
 `bounded_range_provider_unverified`; provider-side completeness and the
 account-wide quota remain unverified.
+
+**Phase 9 initial verification (October 16, 2026):** the full Python suite
+passes **832 tests** (baseline 820), including API, triage, and monitor-chain
+provenance regressions. The standalone API suite passes **286 tests** (baseline
+279), the frontend suite passes **160 tests** (baseline 156), and the
+production build succeeds with the existing large-chunk advisory. Frontend
+workflow tests cover request shape/error propagation and known-versus-missing
+chain navigation intent. This does not validate a live PostgreSQL migration,
+database-backed artifact lifecycle, or browser-operated end-to-end workflow;
+Phase 9 remains in progress.
 
 Phase 0 scope audit is complete; findings and limitations are recorded in
 [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Canonical contracts are implemented

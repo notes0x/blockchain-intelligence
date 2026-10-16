@@ -66,7 +66,7 @@ def main():
 
     # ── Unified log columns (shared with manual triage) ──────────
     TRIAGE_LOG_COLUMNS = [
-        "address", "alert_id", "alert_type", "source",
+        "address", "chain", "alert_id", "alert_type", "source",
         "priority", "score", "flag_count", "flag_high_count",
         "flag_rules", "score_breakdown",
         "balance_eth", "nonce", "wallet_age_days",
@@ -78,7 +78,7 @@ def main():
     ]
 
     AUTO_RESULTS_COLUMNS = [
-        "address", "alert_id", "alert_type", "score", "priority",
+        "address", "chain", "alert_id", "alert_type", "score", "priority",
         "triggered_at", "completed_at", "duration_seconds",
         "flag_rules", "etherscan_url",
     ]
@@ -194,6 +194,7 @@ def main():
 
     log_row = {
         "address":             address,
+        "chain":               chain.lower(),
         "alert_id":            alert_id,
         "alert_type":          alert_type,
         "source":              "auto",
@@ -222,6 +223,7 @@ def main():
 
     auto_row = {
         "address":          address,
+        "chain":            chain.lower(),
         "alert_id":         alert_id,
         "alert_type":       alert_type,
         "score":            score,

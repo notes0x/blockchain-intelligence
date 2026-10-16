@@ -65,6 +65,20 @@ cd dashboard/frontend && npx vite build
 
 **Tabs:** Monitor · Triage · Signals · Investigate · Trace · Compare · Cases · Control
 
+### Connected analyst workflow
+
+Select an active case in the dashboard header to attach monitor alerts, triage
+results, signals, and completed investigation summaries as case snapshots.
+Saved investigation summaries can be viewed from their stored snapshot or
+rerun as a new investigation; saved traces can be reopened from the case.
+Cases support editable description, seed wallet/chain, priority, status, and
+notes. Archiving hides a case from the active list without deleting evidence;
+archived cases can be restored. Navigation carries chain and address together
+when known; legacy monitor/triage rows without chain provenance remain marked
+as unknown and do not auto-launch an investigation.
+Existing databases need migrations `008_workflow_case_artifacts.sql` and
+`009_case_archive_and_seed_chain.sql` for current case workflow support.
+
 ### Investigation Experience (v6)
 
 - **USD / stablecoin denomination** — trace and filter in dollars (`min_usd`); `$` values on edges and node inflow/outflow; ERC-20/stablecoin transfers become first-class graph edges.
@@ -115,9 +129,14 @@ psql -h localhost -U postgres -d onchain_intel -f db/migrations/004_web_contradi
 psql -h localhost -U postgres -d onchain_intel -f db/migrations/005_signal_reviews.sql
 psql -h localhost -U postgres -d onchain_intel -f db/migrations/006_chain_aware_address_identity.sql
 psql -h localhost -U postgres -d onchain_intel -f db/migrations/007_signal_draft_workflow.sql
+psql -h localhost -U postgres -d onchain_intel -f db/migrations/008_workflow_case_artifacts.sql
+psql -h localhost -U postgres -d onchain_intel -f db/migrations/009_case_archive_and_seed_chain.sql
 ```
 > The dashboard works without a database (Layer 2 routes degrade gracefully),
 > but case management, entity intelligence, signal feedback, and signals require it.
+> Apply migrations `008_workflow_case_artifacts.sql` and
+> `009_case_archive_and_seed_chain.sql` to existing databases before using all
+> current case workflow features.
 
 ---
 

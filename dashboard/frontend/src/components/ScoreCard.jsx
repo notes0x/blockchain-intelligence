@@ -14,6 +14,7 @@
 import { useEffect, useState } from "react";
 import { ShieldCheckIcon, ShieldSlashIcon } from "./Icons.jsx";
 import { fetchInvestigationSummary } from "./graph/investigateResult.js";
+import AddToActiveCaseButton from "./AddToActiveCaseButton.jsx";
 import {
   balanceSheetStatusFields,
   formatEthAmount,
@@ -273,30 +274,35 @@ function KV({ label, value, mono = true, className = "" }) {
   );
 }
 
-export default function ScoreCard({ lines, jobId, streamDone, onPriority, address }) {
+export default function ScoreCard({
+  lines, jobId, streamDone, onPriority, address, chain,
+  resultSnapshot = null, showAddToCase = true,
+}) {
   // NEW: StructuredReport — structured JSON fetched once the job completes.
   const [summary, setSummary] = useState(null);
   const [summaryTried, setSummaryTried] = useState(false);
 
   // A new investigation (new jobId) invalidates any previously fetched summary.
   useEffect(() => {
+    if (resultSnapshot) return;
     setSummary(null);
     setSummaryTried(false);
-  }, [jobId]);
+  }, [jobId, resultSnapshot]);
 
   useEffect(() => {
-    if (!streamDone || !jobId) return;
+    if (resultSnapshot || !streamDone || !jobId) return;
     let cancelled = false;
     fetchInvestigationSummary({ jobId, address })
       .then((json) => { if (!cancelled) setSummary(json); })
       .finally(() => { if (!cancelled) setSummaryTried(true); });
     return () => { cancelled = true; };
-  }, [jobId, streamDone, address]);
+  }, [jobId, streamDone, address, resultSnapshot]);
 
   // JSON is primary; the regex parse of the live terminal stream is only a
   // last-resort fallback (keeps the card populated while streaming, and
   // covers older runs / a failed Layer-1 summary write).
-  const jsonData  = summary ? fromSummaryJson(summary) : null;
+  const effectiveSummary = resultSnapshot || summary;
+  const jsonData  = effectiveSummary ? fromSummaryJson(effectiveSummary) : null;
   const regexData = (!jsonData && lines && lines.length > 0) ? parseLines(lines) : null;
   const data = jsonData || regexData;
 
@@ -313,7 +319,7 @@ export default function ScoreCard({ lines, jobId, streamDone, onPriority, addres
   if (!hasContent) {
     // Job finished, we tried the structured fetch, and there's nothing to
     // show from either source — a clear state instead of silently nothing.
-    if (streamDone && summaryTried) {
+    if ((streamDone || resultSnapshot) && (summaryTried || resultSnapshot)) {
       return (
         <div className="mt-4 rounded-lg border border-navy-600 bg-navy-800 px-4 py-3 text-xs text-slate-400">
           Investigation summary unavailable.
@@ -333,6 +339,17 @@ export default function ScoreCard({ lines, jobId, streamDone, onPriority, addres
           <div className="text-xs text-slate-400">Risk Assessment</div>
           <div className="text-2xl font-bold">{data.priority}</div>
         </div>
+        {effectiveSummary && showAddToCase && (
+          <AddToActiveCaseButton
+            artifactType="investigation_result"
+            refId={jobId}
+            payload={{
+              ...effectiveSummary,
+              address: effectiveSummary.address || address,
+              chain: effectiveSummary.chain || chain,
+            }}
+          />
+        )}
         <div className="text-right text-xs text-slate-400">
           <div>{data.flags.length} risk flag{data.flags.length !== 1 ? "s" : ""}</div>
           {data.flags.filter((f) => f.severity === "critical" || f.severity === "high").length > 0 && (
