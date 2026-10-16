@@ -43,6 +43,7 @@ from pathlib import Path
 # ── Path setup ───────────────────────────────────────────────────
 _WORKER_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _WORKER_DIR)
+from triage_alert_store import lock_triage_logs
 
 
 def _csv_append_atomic(csv_path: str, row: dict, columns: list):
@@ -54,7 +55,7 @@ def _csv_append_atomic(csv_path: str, row: dict, columns: list):
     os.makedirs(os.path.dirname(csv_path) if os.path.dirname(csv_path) else ".", exist_ok=True)
     lock_path = csv_path + ".lock"
 
-    with open(lock_path, "w") as lock_fh:
+    with open(lock_path, "a") as lock_fh:
         # Acquire exclusive lock (blocks until available)
         fcntl.flock(lock_fh, fcntl.LOCK_EX)
         try:
@@ -258,8 +259,9 @@ def main():
     }
 
     # ── Write to both CSVs atomically ────────────────────────────
-    _csv_append_atomic(unified_log_path,  log_row,  TRIAGE_LOG_COLUMNS)
-    _csv_append_atomic(auto_results_path, auto_row, AUTO_RESULTS_COLUMNS)
+    with lock_triage_logs(triage_dir):
+        _csv_append_atomic(unified_log_path,  log_row,  TRIAGE_LOG_COLUMNS)
+        _csv_append_atomic(auto_results_path, auto_row, AUTO_RESULTS_COLUMNS)
 
     # ── Emit machine-readable result on stdout (last line) ────────
     result = {

@@ -102,7 +102,7 @@ function ExpandedPanel({ row, onInvestigate, onNavigateToSignals, onLabelAddress
 
   return (
     <tr>
-      <td colSpan={10} style={{ padding: 0, borderBottom: "1px solid var(--border-normal)" }}>
+      <td colSpan={11} style={{ padding: 0, borderBottom: "1px solid var(--border-normal)" }}>
         <div style={{
           background: "var(--bg-elevated)",
           padding:    "16px",
@@ -243,6 +243,9 @@ export default function TriageTab({ onInvestigate, onNavigateToSignals, onLabelA
   const [loading, setLoading] = useState(true);
   const [error, setError]   = useState(null);
   const [expandedAddress, setExpanded] = useState(null);
+  const [selectedAddresses, setSelectedAddresses] = useState(new Set());
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
 
   const [priorityFilter,  setPriorityFilter]  = useState("ALL");
   const [alertTypeFilter, setAlertTypeFilter] = useState("ALL");
@@ -279,6 +282,86 @@ export default function TriageTab({ onInvestigate, onNavigateToSignals, onLabelA
     }
     return true;
   });
+
+  useEffect(() => {
+    const visibleAddresses = new Set(filtered.map((row) => row.address.toLowerCase()));
+    setSelectedAddresses((previous) => {
+      const next = new Set([...previous].filter((address) => visibleAddresses.has(address)));
+      return next.size === previous.size ? previous : next;
+    });
+  }, [rows, priorityFilter, alertTypeFilter, sourceFilter, search]);
+
+  function toggleAddressSelection(address) {
+    const normalized = address.toLowerCase();
+    setSelectedAddresses((previous) => {
+      const next = new Set(previous);
+      if (next.has(normalized)) next.delete(normalized);
+      else next.add(normalized);
+      return next;
+    });
+  }
+
+  function toggleVisibleSelection() {
+    setSelectedAddresses((previous) => {
+      const allSelected = filtered.length > 0
+        && filtered.every((row) => previous.has(row.address.toLowerCase()));
+      const next = new Set(previous);
+      filtered.forEach((row) => {
+        const address = row.address.toLowerCase();
+        if (allSelected) next.delete(address);
+        else next.add(address);
+      });
+      return next;
+    });
+  }
+
+  async function deleteTriage(payload, confirmMessage) {
+    if (deleting || !window.confirm(confirmMessage)) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const response = await fetch("/api/triage/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not delete triage results");
+      if (payload.all) {
+        setRows([]);
+        setExpanded(null);
+      } else {
+        const deleted = new Set(payload.addresses.map((address) => address.toLowerCase()));
+        setRows((previous) => previous.filter((row) => !deleted.has(row.address.toLowerCase())));
+        setExpanded((previous) => previous && deleted.has(previous.toLowerCase()) ? null : previous);
+      }
+      setSelectedAddresses(new Set());
+    } catch (deleteException) {
+      setDeleteError(deleteException.message || "Could not delete triage results");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function handleDeleteSelected() {
+    const addresses = [...selectedAddresses];
+    if (!addresses.length) return;
+    deleteTriage(
+      { addresses },
+      `Permanently delete triage results for ${addresses.length} selected address${addresses.length === 1 ? "" : "es"} from both manual and automatic triage logs? Monitor alerts and investigation files will remain.`
+    );
+  }
+
+  function handleDeleteAll() {
+    const confirmation = window.prompt(
+      "This permanently deletes all saved manual and automatic triage results, including rows hidden by filters. Monitor alerts, monitor state, and investigation output files will remain.\n\nType DELETE ALL TRIAGE RESULTS to continue."
+    );
+    if (confirmation !== "DELETE ALL TRIAGE RESULTS") return;
+    deleteTriage(
+      { all: true, confirm: confirmation },
+      "Final confirmation: permanently delete all saved triage results?"
+    );
+  }
 
   const sorted = [...filtered].sort((a, b) => {
     const av = a[sortKey] ?? "";
@@ -362,10 +445,58 @@ export default function TriageTab({ onInvestigate, onNavigateToSignals, onLabelA
         <select value={sourceFilter}    onChange={(e) => setSourceFilter(e.target.value)}    style={inputStyle}>
           {SOURCES.map((s) => <option key={s} value={s}>{s === "ALL" ? "All sources" : s}</option>)}
         </select>
+        <button
+          type="button"
+          onClick={handleDeleteSelected}
+          disabled={deleting || selectedAddresses.size === 0}
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontSize: "0.60rem",
+            letterSpacing: "0.05em",
+            color: selectedAddresses.size ? "#fecaca" : "var(--text-dim)",
+            background: "none",
+            border: "1px solid var(--border-normal)",
+            borderRadius: "2px",
+            padding: "4px 8px",
+            cursor: deleting || selectedAddresses.size === 0 ? "not-allowed" : "pointer",
+          }}
+        >
+          {deleting ? "DELETING…" : `DELETE SELECTED (${selectedAddresses.size})`}
+        </button>
+        <button
+          type="button"
+          onClick={handleDeleteAll}
+          disabled={deleting}
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontSize: "0.60rem",
+            letterSpacing: "0.05em",
+            color: "#fecaca",
+            background: "rgba(220,38,38,0.08)",
+            border: "1px solid rgba(220,38,38,0.45)",
+            borderRadius: "2px",
+            padding: "4px 8px",
+            cursor: deleting ? "not-allowed" : "pointer",
+          }}
+        >
+          CLEAR ALL TRIAGE
+        </button>
         <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)", marginLeft: "auto" }}>
           {sorted.length} / {rows.length} addresses
         </span>
       </div>
+      {deleteError && (
+        <div role="alert" style={{
+          color: "var(--accent-red)",
+          background: "rgba(220,38,38,0.08)",
+          borderBottom: "1px solid rgba(220,38,38,0.35)",
+          padding: "5px 16px",
+          fontFamily: "var(--font-mono)",
+          fontSize: "var(--text-xs)",
+        }}>
+          {deleteError}
+        </div>
+      )}
 
       {/* Table */}
       <div style={{ flex: 1, overflow: "auto" }}>
@@ -403,6 +534,15 @@ export default function TriageTab({ onInvestigate, onNavigateToSignals, onLabelA
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
               <tr>
+                <th style={{ ...thStyle, cursor: "default", width: "30px", padding: "7px 4px", textAlign: "center" }}>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all visible triage addresses"
+                    checked={filtered.length > 0 && filtered.every((row) => selectedAddresses.has(row.address.toLowerCase()))}
+                    onChange={toggleVisibleSelection}
+                    onClick={(event) => event.stopPropagation()}
+                  />
+                </th>
                 {[
                   { col: "priority",   label: "PRIORITY" },
                   { col: "score",      label: "SCORE"    },
@@ -443,6 +583,14 @@ export default function TriageTab({ onInvestigate, onNavigateToSignals, onLabelA
                       onMouseEnter={(e) => { if (!isExpanded) e.currentTarget.style.background = "rgba(232,152,32,0.03)"; }}
                       onMouseLeave={(e) => { if (!isExpanded) e.currentTarget.style.background = ps.rowBg || ""; }}
                     >
+                      <td style={{ padding: "6px 4px", textAlign: "center" }} onClick={(event) => event.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select triage results for ${row.address}`}
+                          checked={selectedAddresses.has(row.address.toLowerCase())}
+                          onChange={() => toggleAddressSelection(row.address)}
+                        />
+                      </td>
                       {/* Priority badge */}
                       <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
                         <span style={{

@@ -1502,6 +1502,9 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
   const [error, setError]               = useState(null);
   const [generatingId, setGeneratingId] = useState(null);
   const [reviewingId, setReviewingId] = useState(null);
+  const [selectedSignalIds, setSelectedSignalIds] = useState(new Set());
+  const [deletingSignals, setDeletingSignals] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
   const [selectedId, setSelectedId]     = useState(null);
   const [expandedId, setExpandedId]     = useState(null);
   const [fadingIds, setFadingIds]       = useState(new Set());
@@ -1632,6 +1635,7 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
   // Drop injected related-activity rows whenever the user deliberately changes filters,
   // so leftover off-filter rows do not linger in a freshly filtered view.
   useEffect(() => { setInjectedById({}); }, [filters]);
+  useEffect(() => { setSelectedSignalIds(new Set()); }, [filters, signalAddressFilter]);
 
   function setFilter(key, val) {
     setFilters((prev) => ({ ...prev, [key]: val }));
@@ -1773,6 +1777,94 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
     );
   }, [signals, filters.direction, signalAddressFilter, injectedById]);
 
+  useEffect(() => {
+    const visibleIds = new Set(visibleSignals.map((signal) => signal.id));
+    setSelectedSignalIds((previous) => {
+      const next = new Set([...previous].filter((id) => visibleIds.has(id)));
+      return next.size === previous.size ? previous : next;
+    });
+  }, [visibleSignals]);
+
+  function toggleSignalSelection(signalId) {
+    setSelectedSignalIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(signalId)) next.delete(signalId);
+      else next.add(signalId);
+      return next;
+    });
+  }
+
+  function toggleVisibleSelection() {
+    setSelectedSignalIds((previous) => {
+      const allSelected = visibleSignals.length > 0
+        && visibleSignals.every((signal) => previous.has(signal.id));
+      const next = new Set(previous);
+      visibleSignals.forEach((signal) => {
+        if (allSelected) next.delete(signal.id);
+        else next.add(signal.id);
+      });
+      return next;
+    });
+  }
+
+  async function deleteSignals(payload, confirmMessage) {
+    if (deletingSignals || !window.confirm(confirmMessage)) return;
+    setDeletingSignals(true);
+    setDeleteError(null);
+    try {
+      const response = await fetch("/api/signals/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not delete signals");
+      const removedIds = payload.all ? null : new Set(payload.ids);
+      if (removedIds === null) {
+        setSignals([]);
+        setInjectedById({});
+        setTotalCount(0);
+      } else {
+        setSignals((previous) => previous.filter((signal) => !removedIds.has(signal.id)));
+        setInjectedById((previous) => Object.fromEntries(
+          Object.entries(previous).filter(([id]) => !removedIds.has(Number(id)))
+        ));
+        setTotalCount((previous) => previous == null
+          ? previous
+          : Math.max(0, previous - data.deleted_count));
+      }
+      if (selectedId != null && (removedIds === null || removedIds.has(selectedId))) {
+        setSelectedId(null);
+        setExpandedId(null);
+      }
+      setSelectedSignalIds(new Set());
+    } catch (error) {
+      setDeleteError(error.message || "Could not delete signals");
+    } finally {
+      setDeletingSignals(false);
+    }
+  }
+
+  function handleDeleteSelected() {
+    const ids = [...selectedSignalIds].filter((id) => Number.isInteger(id) && id > 0);
+    if (!ids.length) return;
+    deleteSignals(
+      { ids },
+      `Permanently delete ${ids.length} selected signal${ids.length === 1 ? "" : "s"} and their analyst reviews? Related activity history and saved case snapshots will remain.`
+    );
+  }
+
+  function handleDeleteAll() {
+    const confirmation = window.prompt(
+      "This permanently deletes every signal and its analyst reviews, including ignored, published, and filtered-out signals. Related activity history and saved case snapshots remain.\n\nType DELETE ALL SIGNALS to continue."
+    );
+    if (confirmation !== "DELETE ALL SIGNALS") return;
+    deleteSignals(
+      { all: true, confirm: confirmation },
+      "Final confirmation: permanently delete the entire signal history?"
+    );
+  }
+
   const receiverCounts = useMemo(() => {
     return visibleSignals.reduce((acc, s) => {
       const wallet = walletOf(s);
@@ -1783,7 +1875,7 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
 
   const selectedSignal = visibleSignals.find((s) => s.id === selectedId) ?? null;
 
-  const COL_COUNT = 10;
+  const COL_COUNT = 11;
 
   const thStyle = {
     fontFamily:    "var(--font-mono)",
@@ -1815,6 +1907,59 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
         loading={loading}
         totalCount={totalCount}
       />
+
+      <div style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "8px",
+        flexWrap: "wrap",
+        padding: "7px 16px",
+        borderBottom: "1px solid var(--border-dim)",
+        flexShrink: 0,
+      }}>
+        <button
+          type="button"
+          onClick={handleDeleteSelected}
+          disabled={deletingSignals || selectedSignalIds.size === 0}
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontSize: "0.62rem",
+            letterSpacing: "0.05em",
+            color: selectedSignalIds.size ? "#fecaca" : "var(--text-dim)",
+            background: "none",
+            border: "1px solid var(--border-normal)",
+            borderRadius: "2px",
+            padding: "5px 8px",
+            cursor: deletingSignals || selectedSignalIds.size === 0 ? "not-allowed" : "pointer",
+            opacity: selectedSignalIds.size ? 1 : 0.55,
+          }}
+        >
+          {deletingSignals ? "DELETING…" : `DELETE SELECTED (${selectedSignalIds.size})`}
+        </button>
+        <button
+          type="button"
+          onClick={handleDeleteAll}
+          disabled={deletingSignals}
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontSize: "0.62rem",
+            letterSpacing: "0.05em",
+            color: "#fecaca",
+            background: "rgba(220,38,38,0.08)",
+            border: "1px solid rgba(220,38,38,0.45)",
+            borderRadius: "2px",
+            padding: "5px 8px",
+            cursor: deletingSignals ? "not-allowed" : "pointer",
+          }}
+        >
+          CLEAR ALL SIGNALS
+        </button>
+        {deleteError && (
+          <span role="alert" style={{ color: "var(--accent-red)", fontSize: "var(--text-xs)" }}>
+            {deleteError}
+          </span>
+        )}
+      </div>
 
       {/* Address filter chip */}
       {signalAddressFilter && (
@@ -1887,6 +2032,7 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
             <div style={{ flex: 1, overflowY: "auto", overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
                 <colgroup>
+                  <col style={{ width: "28px" }} />
                   <col style={{ width: "60px" }} />
                   <col style={{ width: "26px" }} />
                   <col style={{ width: "130px" }} />
@@ -1900,6 +2046,15 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
                 </colgroup>
                 <thead>
                   <tr>
+                    <th style={{ ...thStyle, padding: "7px 4px", textAlign: "center" }}>
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible signals"
+                        checked={visibleSignals.length > 0 && visibleSignals.every((signal) => selectedSignalIds.has(signal.id))}
+                        onChange={toggleVisibleSelection}
+                        onClick={(event) => event.stopPropagation()}
+                      />
+                    </th>
                     <th style={thStyle}>SCORE</th>
                     <th style={{ ...thStyle, padding: "7px 4px" }}></th>
                     <th style={thStyle}>FROM</th>
@@ -1942,6 +2097,15 @@ export default function SignalsTab({ onInvestigate, onLabelAddress, signalAddres
                             ...(highlightedId === signal.id ? { animation: "rowHighlight 0.8s ease-out" } : {}),
                           }}
                         >
+                          <td style={{ padding: "6px 4px", textAlign: "center", verticalAlign: "middle" }}>
+                            <input
+                              type="checkbox"
+                              aria-label={`Select signal ${signal.id}`}
+                              checked={selectedSignalIds.has(signal.id)}
+                              onChange={() => toggleSignalSelection(signal.id)}
+                              onClick={(event) => event.stopPropagation()}
+                            />
+                          </td>
                           {/* Score */}
                           <td style={{ padding: "6px 10px", verticalAlign: "middle" }}>
                             <ScoreBadge score={signal.score} size="sm" />

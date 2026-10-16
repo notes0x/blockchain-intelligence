@@ -44,6 +44,9 @@ FRONTEND_DIST = Path(__file__).parent / "frontend" / "dist"
 
 # Fix 2: load KNOWN_LABELS from the toolkit for node-type classification in the graph endpoint
 sys.path.insert(0, PROJECT_ROOT)
+from monitor_alert_store import ensure_alert_sequence, lock_alert_log
+from triage_alert_store import lock_triage_logs
+
 try:
     from wallet_investigator import (
         KNOWN_LABELS as _KNOWN_LABELS,
@@ -394,6 +397,121 @@ def api_alerts():
     return jsonify(alerts)
 
 
+def _delete_monitor_alerts(alert_ids=None, delete_all=False):
+    """Delete active monitor CSV rows atomically; archives and cursor stay intact."""
+    with lock_alert_log(ALERTS_CSV):
+        if not os.path.exists(ALERTS_CSV):
+            return 0
+
+        ensure_alert_sequence(ALERTS_CSV)
+        csv.field_size_limit(sys.maxsize)
+        with open(ALERTS_CSV, newline="", encoding="utf-8") as alerts_file:
+            reader = csv.DictReader(alerts_file)
+            fieldnames = reader.fieldnames
+            if not fieldnames or "alert_id" not in fieldnames:
+                raise ValueError("Monitor alert CSV is missing its alert_id column")
+            rows = list(reader)
+
+        if any(None in row for row in rows):
+            raise ValueError("Monitor alert CSV contains malformed rows; no alerts were deleted")
+
+        target_ids = set(alert_ids or [])
+        target_counts = {}
+        for row in rows:
+            alert_id = row.get("alert_id", "")
+            if alert_id in target_ids:
+                target_counts[alert_id] = target_counts.get(alert_id, 0) + 1
+        duplicates = sorted(alert_id for alert_id, count in target_counts.items() if count > 1)
+        if duplicates and not delete_all:
+            raise ValueError(
+                "Duplicate alert IDs prevent safe selected deletion; clear all active alerts instead"
+            )
+
+        if delete_all:
+            deleted_count = len(rows)
+            remaining = []
+        else:
+            remaining = [row for row in rows if row.get("alert_id", "") not in target_ids]
+            deleted_count = len(rows) - len(remaining)
+            if deleted_count == 0:
+                return 0
+
+        directory = os.path.dirname(os.path.abspath(ALERTS_CSV))
+        descriptor, temporary_path = tempfile.mkstemp(prefix=".alerts-", dir=directory)
+        try:
+            with os.fdopen(descriptor, "w", newline="", encoding="utf-8") as output:
+                writer = csv.DictWriter(output, fieldnames=fieldnames, extrasaction="raise")
+                writer.writeheader()
+                writer.writerows(
+                    {field: row.get(field, "") for field in fieldnames}
+                    for row in remaining
+                )
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary_path, ALERTS_CSV)
+        except Exception:
+            try:
+                os.unlink(temporary_path)
+            except FileNotFoundError:
+                pass
+            raise
+        return deleted_count
+
+
+@app.delete("/api/alerts/<alert_id>")
+def api_alert_delete(alert_id: str):
+    """Permanently delete one alert from the active monitor history."""
+    if not _re.fullmatch(r"ALERT-\d+", alert_id):
+        return jsonify({"error": "Invalid alert ID"}), 400
+    try:
+        deleted_count = _delete_monitor_alerts(alert_ids=[alert_id])
+        if deleted_count == 0:
+            return jsonify({"error": f"Alert {alert_id} not found"}), 404
+        return jsonify({"alert_id": alert_id, "deleted_count": deleted_count})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 409
+    except Exception as exc:
+        app.logger.error(f"[api_alert_delete] {alert_id}: {exc}")
+        return jsonify({"error": "Could not delete monitor alert"}), 500
+
+
+@app.post("/api/alerts/delete")
+def api_alerts_delete_many():
+    """Delete selected active alerts or all active alerts with typed confirmation."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object required"}), 400
+
+    delete_all = data.get("all") is True
+    if delete_all:
+        if data.get("confirm") != "DELETE ALL MONITOR ALERTS":
+            return jsonify({
+                "error": "confirm must equal 'DELETE ALL MONITOR ALERTS' to clear all monitor alerts"
+            }), 400
+        alert_ids = None
+    else:
+        raw_ids = data.get("ids")
+        if (
+            not isinstance(raw_ids, list)
+            or not raw_ids
+            or any(not isinstance(alert_id, str) or not _re.fullmatch(r"ALERT-\d+", alert_id)
+                   for alert_id in raw_ids)
+        ):
+            return jsonify({
+                "error": "ids must be a non-empty list of valid alert IDs"
+            }), 400
+        alert_ids = sorted(set(raw_ids))
+
+    try:
+        deleted_count = _delete_monitor_alerts(alert_ids=alert_ids, delete_all=delete_all)
+        return jsonify({"all": delete_all, "deleted_count": deleted_count})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 409
+    except Exception as exc:
+        app.logger.error(f"[api_alerts_delete_many] all={delete_all}: {exc}")
+        return jsonify({"error": "Could not delete monitor alerts"}), 500
+
+
 def _read_triage_file(path: str, source_tag: str) -> list[dict]:
     """
     Read one triage CSV with csv.reader, normalise to a common schema,
@@ -450,8 +568,9 @@ def _read_triage_file(path: str, source_tag: str) -> list[dict]:
 
 @app.get("/api/triage")
 def api_triage():
-    manual_rows = _read_triage_file(TRIAGE_LOG, "manual")
-    auto_rows   = _read_triage_file(AUTO_TRIAGE, "auto")
+    with lock_triage_logs(os.path.dirname(TRIAGE_LOG)):
+        manual_rows = _read_triage_file(TRIAGE_LOG, "manual")
+        auto_rows   = _read_triage_file(AUTO_TRIAGE, "auto")
 
     # best[addr] = highest-scoring normalised row seen so far
     # sources[addr] = set of source_tags that contained this address
@@ -482,6 +601,162 @@ def api_triage():
 
     merged.sort(key=lambda r: r["score"], reverse=True)
     return jsonify(merged)
+
+
+def _delete_triage_records(addresses=None, delete_all=False):
+    """Delete per-address results from both triage logs without touching evidence."""
+    log_paths = [TRIAGE_LOG, AUTO_TRIAGE]
+    target_addresses = {address.lower() for address in (addresses or [])}
+
+    with lock_triage_logs(os.path.dirname(TRIAGE_LOG)):
+        snapshots = {}
+        rewrites = {}
+        staged = {}
+        deleted_count = 0
+
+        for path in log_paths:
+            if not os.path.exists(path):
+                continue
+            with open(path, "rb") as source:
+                snapshots[path] = source.read()
+
+            with open(path, newline="", encoding="utf-8") as source:
+                reader = csv.DictReader(source)
+                fieldnames = reader.fieldnames
+                if not fieldnames or "address" not in fieldnames:
+                    raise ValueError(f"{os.path.basename(path)} is missing its address column")
+                rows = list(reader)
+            if any(None in row for row in rows):
+                raise ValueError(f"{os.path.basename(path)} contains malformed rows")
+
+            if delete_all:
+                deleted_count += len(rows)
+                remaining = []
+            else:
+                remaining = [
+                    row for row in rows
+                    if (row.get("address") or "").strip().lower() not in target_addresses
+                ]
+                deleted_count += len(rows) - len(remaining)
+            rewrites[path] = (fieldnames, remaining)
+
+        try:
+            for path, (fieldnames, remaining) in rewrites.items():
+                directory = os.path.dirname(path)
+                descriptor, temporary_path = tempfile.mkstemp(prefix=".triage-", dir=directory)
+                try:
+                    with os.fdopen(descriptor, "w", newline="", encoding="utf-8") as output:
+                        writer = csv.DictWriter(
+                            output, fieldnames=fieldnames, extrasaction="raise"
+                        )
+                        writer.writeheader()
+                        writer.writerows(
+                            {field: row.get(field, "") for field in fieldnames}
+                            for row in remaining
+                        )
+                        output.flush()
+                        os.fsync(output.fileno())
+                    staged[path] = temporary_path
+                except Exception:
+                    try:
+                        os.unlink(temporary_path)
+                    except FileNotFoundError:
+                        pass
+                    raise
+        except Exception:
+            for staged_path in staged.values():
+                try:
+                    os.unlink(staged_path)
+                except FileNotFoundError:
+                    pass
+            raise
+
+        if not delete_all and deleted_count == 0:
+            for staged_path in staged.values():
+                os.unlink(staged_path)
+            return 0
+
+        replaced = []
+        try:
+            for path, temporary_path in staged.items():
+                os.replace(temporary_path, path)
+                replaced.append(path)
+        except Exception:
+            for path in reversed(replaced):
+                descriptor, restore_path = tempfile.mkstemp(
+                    prefix=".triage-restore-", dir=os.path.dirname(path)
+                )
+                with os.fdopen(descriptor, "wb") as restore_file:
+                    restore_file.write(snapshots[path])
+                    restore_file.flush()
+                    os.fsync(restore_file.fileno())
+                os.replace(restore_path, path)
+            raise
+        finally:
+            for temporary_path in staged.values():
+                try:
+                    os.unlink(temporary_path)
+                except FileNotFoundError:
+                    pass
+
+        return deleted_count
+
+
+@app.delete("/api/triage/<address>")
+def api_triage_delete(address: str):
+    """Delete all manual and automatic triage rows for one wallet address."""
+    if not is_valid_eth_address(address):
+        return jsonify({"error": "Invalid Ethereum address"}), 400
+    address = address.lower()
+    try:
+        deleted_count = _delete_triage_records(addresses=[address])
+        if deleted_count == 0:
+            return jsonify({"error": f"No triage results found for {address}"}), 404
+        return jsonify({"address": address, "deleted_count": deleted_count})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 409
+    except Exception as exc:
+        app.logger.error(f"[api_triage_delete] {address}: {exc}")
+        return jsonify({"error": "Could not delete triage results"}), 500
+
+
+@app.post("/api/triage/delete")
+def api_triage_delete_many():
+    """Delete selected addresses from both triage logs or clear them all."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object required"}), 400
+
+    delete_all = data.get("all") is True
+    if delete_all:
+        if data.get("confirm") != "DELETE ALL TRIAGE RESULTS":
+            return jsonify({
+                "error": "confirm must equal 'DELETE ALL TRIAGE RESULTS' to clear triage"
+            }), 400
+        addresses = None
+    else:
+        raw_addresses = data.get("addresses")
+        if (
+            not isinstance(raw_addresses, list)
+            or not raw_addresses
+            or any(
+                not isinstance(address, str) or not is_valid_eth_address(address)
+                for address in raw_addresses
+            )
+        ):
+            return jsonify({
+                "error": "addresses must be a non-empty list of valid Ethereum addresses"
+            }), 400
+        addresses = sorted({address.lower() for address in raw_addresses})
+
+    try:
+        deleted_count = _delete_triage_records(addresses=addresses, delete_all=delete_all)
+        return jsonify({"all": delete_all, "deleted_count": deleted_count})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 409
+    except Exception as exc:
+        app.logger.error(f"[api_triage_delete_many] all={delete_all}: {exc}")
+        return jsonify({"error": "Could not delete triage results"}), 500
 
 
 @app.post("/api/investigate")
@@ -2116,6 +2391,116 @@ def api_signals_ignore(signal_id: int):
         return jsonify({"signal_id": signal_id, "status": "ignored"})
     except Exception as e:
         app.logger.error(f"[api_signals_ignore] signal {signal_id}: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+def _delete_signal_records(signal_ids=None, delete_all=False):
+    """Permanently delete selected signals and reviews; retain activity/case history."""
+    with l2_db.get_connection() as conn:
+        try:
+            with conn.cursor() as cur:
+                if delete_all:
+                    cur.execute(
+                        "LOCK TABLE signal_events IN SHARE ROW EXCLUSIVE MODE"
+                    )
+                    cur.execute("SELECT id FROM signal_events FOR UPDATE")
+                else:
+                    cur.execute(
+                        "SELECT id FROM signal_events WHERE id = ANY(%s) FOR UPDATE",
+                        (signal_ids,),
+                    )
+                existing_ids = [row[0] for row in cur.fetchall()]
+
+                if not existing_ids:
+                    conn.commit()
+                    return {
+                        "deleted_count": 0,
+                        "deleted_review_count": 0,
+                        "detached_activity_count": 0,
+                    }
+
+                cur.execute(
+                    "DELETE FROM signal_reviews WHERE signal_id = ANY(%s)",
+                    (existing_ids,),
+                )
+                deleted_review_count = cur.rowcount
+
+                cur.execute(
+                    "UPDATE entity_activity_log SET signal_event_id = NULL"
+                    " WHERE signal_event_id = ANY(%s)",
+                    (existing_ids,),
+                )
+                detached_activity_count = cur.rowcount
+
+                cur.execute(
+                    "DELETE FROM signal_events WHERE id = ANY(%s) RETURNING id",
+                    (existing_ids,),
+                )
+                deleted_count = len(cur.fetchall())
+                if deleted_count != len(existing_ids):
+                    raise RuntimeError(
+                        "Signal rows changed during deletion; transaction rolled back."
+                    )
+            conn.commit()
+            return {
+                "deleted_count": deleted_count,
+                "deleted_review_count": deleted_review_count,
+                "detached_activity_count": detached_activity_count,
+            }
+        except Exception:
+            conn.rollback()
+            raise
+
+
+@app.delete("/api/signals/<int:signal_id>")
+def api_signals_delete(signal_id: int):
+    """Permanently delete one signal, its reviews, and detach activity references."""
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+    try:
+        result = _delete_signal_records(signal_ids=[signal_id])
+        if result["deleted_count"] == 0:
+            return jsonify({"error": f"Signal {signal_id} not found"}), 404
+        return jsonify({"signal_id": signal_id, **result})
+    except Exception as e:
+        app.logger.error(f"[api_signals_delete] signal {signal_id}: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.post("/api/signals/delete")
+def api_signals_delete_many():
+    """Delete explicit signal IDs or all signal rows with a typed confirmation."""
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Layer 2 not available"}), 503
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object required"}), 400
+
+    delete_all = data.get("all") is True
+    if delete_all:
+        if data.get("confirm") != "DELETE ALL SIGNALS":
+            return jsonify({
+                "error": "confirm must equal 'DELETE ALL SIGNALS' to clear all signals"
+            }), 400
+        signal_ids = None
+    else:
+        raw_ids = data.get("ids")
+        if (
+            not isinstance(raw_ids, list)
+            or not raw_ids
+            or any(type(signal_id) is not int or signal_id <= 0 for signal_id in raw_ids)
+        ):
+            return jsonify({
+                "error": "ids must be a non-empty list of positive integers"
+            }), 400
+        signal_ids = sorted(set(raw_ids))
+
+    try:
+        result = _delete_signal_records(signal_ids=signal_ids, delete_all=delete_all)
+        return jsonify({"all": delete_all, **result})
+    except Exception as e:
+        app.logger.error(f"[api_signals_delete_many] all={delete_all}: {e}")
         return jsonify({"error": str(e)}), 500
 
 

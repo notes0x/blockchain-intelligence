@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import AlertCard, { alertColor } from "./AlertCard.jsx";
 import { PauseIcon, PlayIcon, AlertIcon } from "./Icons.jsx";
 
@@ -41,6 +41,10 @@ export default function MonitorTab({ onInvestigate, onLabelAddress }) {
   const [lastRefresh, setLastRefresh] = useState(null);
   const [error, setError]         = useState(null);
   const [paused, setPaused]       = useState(false);
+  const [selectedAlertIds, setSelectedAlertIds] = useState(new Set());
+  const [deletingAlerts, setDeletingAlerts] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
+  const alertMutationVersion = useRef(0);
 
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [minEth, setMinEth]         = useState("");
@@ -49,10 +53,18 @@ export default function MonitorTab({ onInvestigate, onLabelAddress }) {
   const [addressSearch, setAddressSearch] = useState("");
 
   const fetchAlerts = useCallback(() => {
+    const requestVersion = alertMutationVersion.current;
     fetch("/api/alerts")
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
-      .then((data) => { setAlerts(data); setLastRefresh(new Date()); setError(null); })
-      .catch((e) => setError(e.message))
+      .then((data) => {
+        if (requestVersion !== alertMutationVersion.current) return;
+        setAlerts(data);
+        setLastRefresh(new Date());
+        setError(null);
+      })
+      .catch((e) => {
+        if (requestVersion === alertMutationVersion.current) setError(e.message);
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -88,6 +100,84 @@ export default function MonitorTab({ onInvestigate, onLabelAddress }) {
   });
 
   const hasFilters = typeFilter !== "ALL" || minEth || dateFrom || dateTo || addressSearch;
+
+  useEffect(() => {
+    const availableIds = new Set(filtered.map((alert) => alert.alert_id));
+    setSelectedAlertIds((previous) => {
+      const next = new Set([...previous].filter((id) => availableIds.has(id)));
+      return next.size === previous.size ? previous : next;
+    });
+  }, [filtered]);
+
+  function toggleAlertSelection(alertId) {
+    setSelectedAlertIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(alertId)) next.delete(alertId);
+      else next.add(alertId);
+      return next;
+    });
+  }
+
+  function toggleVisibleSelection() {
+    setSelectedAlertIds((previous) => {
+      const allSelected = filtered.length > 0
+        && filtered.every((alert) => previous.has(alert.alert_id));
+      const next = new Set(previous);
+      filtered.forEach((alert) => {
+        if (allSelected) next.delete(alert.alert_id);
+        else next.add(alert.alert_id);
+      });
+      return next;
+    });
+  }
+
+  async function deleteAlerts(payload, confirmMessage) {
+    if (deletingAlerts || !window.confirm(confirmMessage)) return;
+    setDeletingAlerts(true);
+    setDeleteError(null);
+    try {
+      const response = await fetch("/api/alerts/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not delete monitor alerts");
+
+      alertMutationVersion.current += 1;
+      const removedIds = payload.all ? null : new Set(payload.ids);
+      if (removedIds === null) {
+        setAlerts([]);
+      } else {
+        setAlerts((previous) => previous.filter((alert) => !removedIds.has(alert.alert_id)));
+      }
+      setSelectedAlertIds(new Set());
+    } catch (deleteException) {
+      setDeleteError(deleteException.message || "Could not delete monitor alerts");
+    } finally {
+      setDeletingAlerts(false);
+    }
+  }
+
+  function handleDeleteSelected() {
+    const ids = [...selectedAlertIds];
+    if (!ids.length) return;
+    deleteAlerts(
+      { ids },
+      `Permanently delete ${pluralise(ids.length, "selected alert")} from the active Monitor history? Archived alerts and monitor progress will remain.`
+    );
+  }
+
+  function handleDeleteAll() {
+    const confirmation = window.prompt(
+      "This permanently deletes every alert in the active Monitor history, including filtered-out alerts. Archived alerts and monitor progress will remain.\n\nType DELETE ALL MONITOR ALERTS to continue."
+    );
+    if (confirmation !== "DELETE ALL MONITOR ALERTS") return;
+    deleteAlerts(
+      { all: true, confirm: confirmation },
+      "Final confirmation: permanently delete all active Monitor alerts?"
+    );
+  }
 
   const addressCounts = useMemo(() => {
     return filtered.reduce((acc, alert) => {
@@ -141,6 +231,42 @@ export default function MonitorTab({ onInvestigate, onLabelAddress }) {
               PAUSED
             </span>
           )}
+          <button
+            type="button"
+            onClick={handleDeleteSelected}
+            disabled={deletingAlerts || selectedAlertIds.size === 0}
+            style={{
+              fontFamily: "var(--font-mono)",
+              fontSize: "0.60rem",
+              letterSpacing: "0.05em",
+              color: selectedAlertIds.size ? "#fecaca" : "var(--text-dim)",
+              background: "none",
+              border: "1px solid var(--border-normal)",
+              borderRadius: "2px",
+              padding: "3px 8px",
+              cursor: deletingAlerts || selectedAlertIds.size === 0 ? "not-allowed" : "pointer",
+            }}
+          >
+            {deletingAlerts ? "DELETING…" : `DELETE SELECTED (${selectedAlertIds.size})`}
+          </button>
+          <button
+            type="button"
+            onClick={handleDeleteAll}
+            disabled={deletingAlerts}
+            style={{
+              fontFamily: "var(--font-mono)",
+              fontSize: "0.60rem",
+              letterSpacing: "0.05em",
+              color: "#fecaca",
+              background: "rgba(220,38,38,0.08)",
+              border: "1px solid rgba(220,38,38,0.45)",
+              borderRadius: "2px",
+              padding: "3px 8px",
+              cursor: deletingAlerts ? "not-allowed" : "pointer",
+            }}
+          >
+            CLEAR ALL ALERTS
+          </button>
           <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.60rem", color: "var(--text-secondary)" }}>
             {lastRefresh
               ? `${lastRefresh.toLocaleTimeString()}${paused ? "" : " · 10s"}`
@@ -245,6 +371,18 @@ export default function MonitorTab({ onInvestigate, onLabelAddress }) {
           {filtered.length !== alerts.length && `${filtered.length} shown`}
         </span>
       </div>
+      {deleteError && (
+        <div role="alert" style={{
+          color: "var(--accent-red)",
+          background: "rgba(220,38,38,0.08)",
+          borderBottom: "1px solid rgba(220,38,38,0.35)",
+          padding: "5px 16px",
+          fontFamily: "var(--font-mono)",
+          fontSize: "var(--text-xs)",
+        }}>
+          {deleteError}
+        </div>
+      )}
 
       {/* Alert feed */}
       <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px" }}>
@@ -276,14 +414,44 @@ export default function MonitorTab({ onInvestigate, onLabelAddress }) {
           <EmptyFeed message={addressSearch.trim() ? "No alerts contain this wallet address." : "No alerts match the current filters."} />
         )}
 
+        {!loading && !error && filtered.length > 0 && (
+          <label style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "7px",
+            marginBottom: "8px",
+            color: "var(--text-secondary)",
+            fontFamily: "var(--font-mono)",
+            fontSize: "0.60rem",
+          }}>
+            <input
+              type="checkbox"
+              aria-label="Select all visible monitor alerts"
+              checked={filtered.every((alert) => selectedAlertIds.has(alert.alert_id))}
+              onChange={toggleVisibleSelection}
+            />
+            SELECT VISIBLE ({filtered.length})
+          </label>
+        )}
+
         {filtered.map((alert) => (
-          <AlertCard
-            key={alert.alert_id || Math.random()}
-            alert={alert}
-            onInvestigate={onInvestigate}
-            onLabelAddress={onLabelAddress}
-            addressCount={addressCounts[alert.matched_address || alert.address || ""] || 1}
-          />
+          <div key={alert.alert_id} style={{ display: "flex", gap: "8px", alignItems: "flex-start" }}>
+            <input
+              type="checkbox"
+              aria-label={`Select alert ${alert.alert_id}`}
+              checked={selectedAlertIds.has(alert.alert_id)}
+              onChange={() => toggleAlertSelection(alert.alert_id)}
+              style={{ marginTop: "18px" }}
+            />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <AlertCard
+                alert={alert}
+                onInvestigate={onInvestigate}
+                onLabelAddress={onLabelAddress}
+                addressCount={addressCounts[alert.matched_address || alert.address || ""] || 1}
+              />
+            </div>
+          </div>
         ))}
       </div>
     </div>
