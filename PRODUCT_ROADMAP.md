@@ -1266,7 +1266,7 @@ none of those recipients were labeled in the local data, not that none have
 Etherscan or other external labels. Provider completeness and live wallet
 behavior remain unverified.
 
-**Current status snapshot (October 12, 2026):** Phase 0 is complete. Phases 1–2
+**Current status snapshot (October 16, 2026):** Phase 0 is complete. Phases 1–2
 have substantial evidence and chain-aware identity foundations. The native-ETH
 balance sheet is implemented and has been exercised on four wallets; arithmetic
 agreement does not prove provider completeness, and results remain `partial`
@@ -1287,14 +1287,15 @@ validation. See the
 current handoff at the end of this section for remaining validation and
 accuracy work.
 
-**Latest verification (October 12, 2026):** in the current
-`agents/wallet-balance-sheet-fix-implementation` worktree,
+**Latest verification (October 16, 2026):** Phase 6 PDF digest-manifest work
+was committed as `1554762` and merged into local `main` as `9917719` (no push
+or deployment). The full Python suite passed on merged `main`:
+**759 tests**, including seven deterministic PDF-manifest tests; the focused
+multi-hop suite passes **68 tests**. Earlier focused runs
 `python -m pytest tests/test_token_triage.py tests/test_balance_sheet_transfers.py -q`
 passed (**38 tests**), and
 `python -m pytest tests/test_signal_engine.py tests/test_api_endpoints.py -q`
-passed (**279 tests**). The latest full Python suite passes **759 tests**,
-including seven deterministic PDF-manifest tests; the focused multi-hop suite
-passes **68 tests**. The frontend suite passed **154 tests**, and the
+passed (**279 tests**). The frontend suite passed **154 tests**, and the
 production build succeeded with the existing large-bundle advisory. A bounded
 live token-triage run over blocks 0–26,163,294 returned 135 transfer events
 and 29 contract positions; two candidate balance reads succeeded using
@@ -1423,7 +1424,7 @@ The user considers AI comparison complete and wants to move on; retain these
 outcomes as limitations and do not schedule further comparison work unless
 the user reopens the feature.
 
-**Current remaining work and recommended order (October 12, 2026):**
+**Current remaining work and recommended order (October 16, 2026):**
 
 1. Continue native-ETH operational validation only where it adds evidence.
    Four wallets have been exercised, but Etherscan provider completeness and

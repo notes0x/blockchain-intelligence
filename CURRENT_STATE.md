@@ -1,6 +1,12 @@
-# Current State — October 12, 2026
+# Current State — October 16, 2026
 
-## Latest verification — October 12, 2026
+## Latest verification — October 16, 2026
+
+The Phase 6 PDF digest-manifest changes were committed as `1554762` and merged
+into local `main` as merge commit `9917719`. The full Python suite was rerun
+on merged `main`: **759 passed**, with one existing
+`websockets.legacy` deprecation warning. Local `main` is 11 commits ahead of
+`origin/main`; no push or deployment was performed.
 
 The focused offline regression command was run on
 `agents/wallet-balance-sheet-fix-implementation`:
