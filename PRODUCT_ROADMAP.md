@@ -1149,6 +1149,18 @@ Exit criteria:
 - no removed feature leaves broken references, stale tables, or hidden jobs;
 - regression tests confirm retained behavior.
 
+**Phase 8 first increment (October 16, 2026):** the monitor-spawned automatic
+triage worker no longer maintains its own CSV append/locking implementation.
+It now delegates both existing CSV outputs to `triage_alert_store`, which
+serializes the paired writes under the same lock already used by the manual
+triage CLI and dashboard. Both files and all current CLI/dashboard workflows
+are retained; no data was migrated or deleted. A deterministic test covers
+header creation, repeated append, multiple outputs, and extra-field handling.
+This is an initial shared-persistence seam, not completion of triage
+consolidation or Phase 8. The manual CLI still uses pandas for deduplicating
+and replacing its log, and the dashboard still has its own legacy CSV reader;
+those paths need separate compatibility tests before further refactoring.
+
 ---
 
 ## 9. Testing strategy
@@ -1342,14 +1354,15 @@ and the account-wide quota remain unverified.
 Phase 3 remains incomplete. Phase 4's
 analyst-feedback workflow is implemented, while retrospective calibration is
 unverified. Phase 5 has a working bounded on-demand release. Phase 6 remains
-the active implementation priority for report/export provenance and
-chain-of-custody coverage; its first unsigned PDF digest manifests are
-implemented, but durable case-linked exports, trusted signing, and source
-provenance remain open. Phase 7's analyst-controlled reporting and publication
-workflow implementation is complete; it does not automatically prove
-semantic truth and remains dependent on careful analyst review. The wallet
-balance-sheet accuracy blocker also remains open pending broader operational
-validation. See the
+incomplete for report/export provenance and chain-of-custody coverage; its
+first unsigned PDF digest manifests are implemented, but durable case-linked
+exports, trusted signing, and source provenance remain open. Phase 7's
+analyst-controlled reporting and publication workflow implementation is
+complete; it does not automatically prove semantic truth and remains
+dependent on careful analyst review. Phase 8 has started with a non-destructive
+consolidation of automatic triage CSV writes; no obsolete routes, data, or
+integrations have been removed. The wallet balance-sheet accuracy blocker
+also remains open pending broader operational validation. See the
 [balance-sheet](./docs/balance_sheet_audit_2026-10-08.md) and
 [token-triage](./docs/erc20_token_triage_audit_2026-10-09.md) audits and the
 current handoff at the end of this section for remaining validation and
@@ -1357,14 +1370,21 @@ accuracy work.
 
 **Latest verification (October 16, 2026):** Phase 6 PDF digest-manifest work
 was committed as `1554762` and merged into local `main` as `9917719` (no push
-or deployment). The Phase 7 implementation was committed on
-`agents/wallet-balance-sheet-fix-implementation` as `82ba309`; the full Python
-suite passes **819 tests** (one existing `websockets.legacy` deprecation
-warning), the API endpoint suite passes **279 tests**, the frontend suite
-passes **156 tests**, and `npm run build` succeeds with the existing
-large-chunk advisory. The focused native-ETH/token regression set passes **38
-tests**. No live wallet/provider or production-database operation was part of
-this Phase 7 verification. The latest bounded token-provider check remains
+or deployment). The Phase 7 implementation was committed as `82ba309` and
+merged as `140b6ad`; its full Python suite passed **819 tests** (one existing
+`websockets.legacy` deprecation warning), the API endpoint suite passed **279
+tests**, the frontend suite passed **156 tests**, and the production build
+succeeded with the existing large-chunk advisory. Phase 8's initial
+non-destructive triage-store change was committed as `e48e4ff`; its targeted
+triage tests passed **33 tests** and the full Python suite passed **820 tests**.
+No live wallet/provider or production-database operation was part of these
+checks. The latest bounded token-provider check remains the previously
+recorded October 11 run: 135 transfer events and 29 contract positions over
+blocks 0–26,163,294, with two candidate `latest`-balance reads. That run was
+capped at 250 seed records and reported `bounded_range_provider_unverified`;
+provider-side completeness and the account-wide quota remain unverified. The
+Phase 6 verification remains as recorded above; Phase 7/8 tests do not close
+Phase 6 or the balance-sheet operational-validation gaps.
 the previously recorded October 11 run: 135 transfer events and 29 contract
 positions over blocks 0–26,163,294, with two candidate `latest`-balance reads.
 That run was capped at 250 seed records and reported
