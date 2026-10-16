@@ -49,6 +49,8 @@ Usage:
 import os
 import sys
 import json
+import hashlib  # NEW: ExportManifest
+import tempfile  # NEW: ExportManifest
 import time
 import shutil  # NEW: Checkpoint cleanup + disk space check
 import requests
@@ -2573,6 +2575,101 @@ class ReportExporter:  # NEW: Feature7
             ("RIGHTPADDING",(0, 0), (-1, -1), 4),  # NEW: Feature7
         ])  # NEW: Feature7
 
+    def _write_export_manifest(self, artifact_path, report_type, chain, address):  # NEW: ExportManifest
+        """Write a digest sidecar for an exported PDF; this is not a signed seal."""  # NEW: ExportManifest
+        digest = hashlib.sha256()  # NEW: ExportManifest
+        with open(artifact_path, "rb") as artifact:  # NEW: ExportManifest
+            for chunk in iter(lambda: artifact.read(1024 * 1024), b""):  # NEW: ExportManifest
+                digest.update(chunk)  # NEW: ExportManifest
+        stat = os.stat(artifact_path)  # NEW: ExportManifest
+        manifest = {  # NEW: ExportManifest
+            "manifest_version": 1,  # NEW: ExportManifest
+            "manifest_type": "local_export_digest",  # NEW: ExportManifest
+            "generated_at": datetime.now(timezone.utc).isoformat(),  # NEW: ExportManifest
+            "report_type": report_type,  # NEW: ExportManifest
+            "subject": {  # NEW: ExportManifest
+                "chain": str(chain or "").lower(),  # NEW: ExportManifest
+                "address": str(address or "").lower(),  # NEW: ExportManifest
+            },  # NEW: ExportManifest
+            "artifact": {  # NEW: ExportManifest
+                "filename": os.path.basename(artifact_path),  # NEW: ExportManifest
+                "size_bytes": stat.st_size,  # NEW: ExportManifest
+                "hash_algorithm": "sha256",  # NEW: ExportManifest
+                "sha256": digest.hexdigest(),  # NEW: ExportManifest
+            },  # NEW: ExportManifest
+            "limitations": [  # NEW: ExportManifest
+                "Digest detects changes only when this manifest is independently trusted.",  # NEW: ExportManifest
+                "Manifest is unsigned and does not establish source completeness or authenticity.",  # NEW: ExportManifest
+            ],  # NEW: ExportManifest
+        }  # NEW: ExportManifest
+        manifest_path = artifact_path + ".manifest.json"  # NEW: ExportManifest
+        temporary_path = None  # NEW: ExportManifest
+        try:  # NEW: ExportManifest
+            with tempfile.NamedTemporaryFile(  # NEW: ExportManifest
+                mode="w",  # NEW: ExportManifest
+                encoding="utf-8",  # NEW: ExportManifest
+                dir=self._dir,  # NEW: ExportManifest
+                prefix=".export-manifest-",  # NEW: ExportManifest
+                suffix=".tmp",  # NEW: ExportManifest
+                delete=False,  # NEW: ExportManifest
+            ) as temporary_file:  # NEW: ExportManifest
+                temporary_path = temporary_file.name  # NEW: ExportManifest
+                json.dump(manifest, temporary_file, indent=2, sort_keys=True)  # NEW: ExportManifest
+                temporary_file.write("\n")  # NEW: ExportManifest
+                temporary_file.flush()  # NEW: ExportManifest
+                os.fsync(temporary_file.fileno())  # NEW: ExportManifest
+            os.replace(temporary_path, manifest_path)  # NEW: ExportManifest
+        except Exception:  # NEW: ExportManifest
+            if temporary_path and os.path.exists(temporary_path):  # NEW: ExportManifest
+                os.unlink(temporary_path)  # NEW: ExportManifest
+            raise  # NEW: ExportManifest
+        return manifest_path  # NEW: ExportManifest
+
+    @staticmethod  # NEW: ExportManifest
+    def verify_export_manifest(manifest_path):  # NEW: ExportManifest
+        """Check a neighboring artifact against its unsigned digest manifest."""  # NEW: ExportManifest
+        with open(manifest_path, "r", encoding="utf-8") as manifest_file:  # NEW: ExportManifest
+            manifest = json.load(manifest_file)  # NEW: ExportManifest
+        if (  # NEW: ExportManifest
+            not isinstance(manifest, dict)  # NEW: ExportManifest
+            or manifest.get("manifest_version") != 1  # NEW: ExportManifest
+            or manifest.get("manifest_type") != "local_export_digest"  # NEW: ExportManifest
+            or not isinstance(manifest.get("artifact"), dict)  # NEW: ExportManifest
+        ):  # NEW: ExportManifest
+            raise ValueError("Unsupported or malformed export manifest")  # NEW: ExportManifest
+        artifact = manifest["artifact"]  # NEW: ExportManifest
+        filename = artifact.get("filename")  # NEW: ExportManifest
+        expected_digest = artifact.get("sha256")  # NEW: ExportManifest
+        expected_size = artifact.get("size_bytes")  # NEW: ExportManifest
+        try:  # NEW: ExportManifest
+            digest_bytes = bytes.fromhex(expected_digest)  # NEW: ExportManifest
+        except (TypeError, ValueError) as exc:  # NEW: ExportManifest
+            raise ValueError("Invalid SHA-256 digest in export manifest") from exc  # NEW: ExportManifest
+        if (  # NEW: ExportManifest
+            not isinstance(filename, str)  # NEW: ExportManifest
+            or not filename  # NEW: ExportManifest
+            or os.path.basename(filename) != filename  # NEW: ExportManifest
+            or artifact.get("hash_algorithm") != "sha256"  # NEW: ExportManifest
+            or len(digest_bytes) != 32  # NEW: ExportManifest
+            or type(expected_size) is not int  # NEW: ExportManifest
+            or expected_size < 0  # NEW: ExportManifest
+        ):  # NEW: ExportManifest
+            raise ValueError("Invalid artifact entry in export manifest")  # NEW: ExportManifest
+        artifact_path = os.path.join(os.path.dirname(manifest_path), filename)  # NEW: ExportManifest
+        digest = hashlib.sha256()  # NEW: ExportManifest
+        with open(artifact_path, "rb") as artifact_file:  # NEW: ExportManifest
+            for chunk in iter(lambda: artifact_file.read(1024 * 1024), b""):  # NEW: ExportManifest
+                digest.update(chunk)  # NEW: ExportManifest
+        actual_size = os.path.getsize(artifact_path)  # NEW: ExportManifest
+        digest_matches = digest.hexdigest() == expected_digest.lower()  # NEW: ExportManifest
+        size_matches = actual_size == expected_size  # NEW: ExportManifest
+        return {  # NEW: ExportManifest
+            "status": "verified" if digest_matches and size_matches else "mismatch",  # NEW: ExportManifest
+            "digest_matches": digest_matches,  # NEW: ExportManifest
+            "size_matches": size_matches,  # NEW: ExportManifest
+            "artifact_path": artifact_path,  # NEW: ExportManifest
+        }  # NEW: ExportManifest
+
     def _timeline_drawing(self, ts: "pd.DataFrame",  # NEW: Feature7
                           width: float = 450, height: float = 80) -> Drawing:  # NEW: Feature7
         """Simple bar chart of monthly tx counts using reportlab shapes."""  # NEW: Feature7
@@ -2859,7 +2956,11 @@ class ReportExporter:  # NEW: Feature7
                 story.append(t6)  # NEW: Feature7
 
             doc.build(story)  # NEW: Feature7
+            manifest_path = self._write_export_manifest(  # NEW: ExportManifest
+                path, "investigation_pdf", report.get("chain"), addr  # NEW: ExportManifest
+            )  # NEW: ExportManifest
             print(f"  [+] PDF report exported: {path}")  # NEW: Feature7
+            print(f"  [+] Export digest manifest: {manifest_path}")  # NEW: ExportManifest
             return path  # NEW: Feature7
 
         except Exception as e:  # NEW: Feature7
@@ -2984,7 +3085,11 @@ class ReportExporter:  # NEW: Feature7
                     story.append(Paragraph(f"• {p}", normal))  # NEW: Feature7
 
             doc.build(story)  # NEW: Feature7
+            manifest_path = self._write_export_manifest(  # NEW: ExportManifest
+                path, "trace_pdf", result.get("chain"), seed  # NEW: ExportManifest
+            )  # NEW: ExportManifest
             print(f"  [+] PDF report exported: {path}")  # NEW: Feature7
+            print(f"  [+] Export digest manifest: {manifest_path}")  # NEW: ExportManifest
             return path  # NEW: Feature7
 
         except Exception as e:  # NEW: Feature7

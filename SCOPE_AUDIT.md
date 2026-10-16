@@ -98,7 +98,7 @@ to the repository's normal setup.
 | Counterparty analysis | Core product value | Keep; add evidence links and deterministic summaries |
 | Graph construction and metrics | Core product value | Keep; distinguish direct and inferred edges |
 | GEXF/GraphML export | Supporting analyst capability | Keep; validate export metadata |
-| PDF/structured summary export | Core workflow output | Keep; align with output specification |
+| PDF/structured summary export | Core workflow output | Keep; PDF now has an unsigned SHA-256 sidecar manifest; validate source provenance and signed custody separately |
 | Forward/backward BFS trace | Core product value | Keep; harden path quality and false-positive controls |
 | Bridge detection | Supporting trace capability | Keep; record confidence and source |
 | Cluster analysis | High-value but attribution-sensitive | Fix/calibrate before using as identity evidence |

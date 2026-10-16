@@ -1010,6 +1010,19 @@ Implement or refine:
 - chain-of-custody manifests;
 - export formats.
 
+**Phase 6 increment (October 12, 2026):** investigation and trace PDFs now
+write an adjacent JSON sidecar with the PDF SHA-256 digest, byte size,
+generation time, report type, and chain/address identity. The manifest is
+written atomically, and an export reports failure if it cannot be written.
+`ReportExporter.verify_export_manifest()` checks the digest and size, rejects
+artifact path traversal, and reports whether the artifact matches the
+presented sidecar. This is an unsigned local integrity record, not a
+cryptographic seal or an independent chain-of-custody trust anchor. Seven
+deterministic tests cover both PDF export paths, manifest and digest shape,
+tampering, path traversal, and missing-artifact/write failures. Phase 6 remains
+partial: independently trusted signatures, structured input/source provenance,
+sealed HTML, and durable case-linked report attachments remain unimplemented.
+
 Exit criteria:
 
 - a complete investigation can be resumed and audited;
@@ -1213,7 +1226,7 @@ addresses, **5,908.2168 ETH** to the Etherscan high-risk-labeled address, and
 **34.96%** known-destination share. Provider completeness and live wallet
 behavior remain unverified.
 
-**Current status snapshot (October 11, 2026):** Phase 0 is complete. Phases 1–2
+**Current status snapshot (October 12, 2026):** Phase 0 is complete. Phases 1–2
 have substantial evidence and chain-aware identity foundations. The native-ETH
 balance sheet is implemented and has been exercised on four wallets; arithmetic
 agreement does not prove provider completeness, and results remain `partial`
@@ -1222,27 +1235,27 @@ tests pass and two bounded live checks succeeded, but provider completeness
 and the account-wide quota remain unverified.
 Phase 3 remains incomplete. Phase 4's
 analyst-feedback workflow is implemented, while retrospective calibration is
-unverified. Phase 5 has a working bounded on-demand release; Phases 6–7 retain
-reporting, export, chain-of-custody, and grounded publication work. See the
+unverified. Phase 5 has a working bounded on-demand release. Phase 6 is now
+the active implementation priority for report/export provenance and
+chain-of-custody coverage; Phase 7 retains grounded publication work. See the
 current handoff at the end of this section for the recommended order.
 
-**Latest verification (October 11, 2026):** in the current
+**Latest verification (October 12, 2026):** in the current
 `agents/wallet-balance-sheet-fix-implementation` worktree,
 `python -m pytest tests/test_token_triage.py tests/test_balance_sheet_transfers.py -q`
-passed (**38 tests**). This was a focused offline regression run, not a rerun
-of the full frontend suite or the frontend production build. A separate
+passed (**38 tests**), and
 `python -m pytest tests/test_signal_engine.py tests/test_api_endpoints.py -q`
-run passed (**279 tests**, one existing `websockets.legacy` deprecation
-warning). The subsequent full Python suite passed **752 tests**, including
-the new trace price-provider failure regression; the focused multi-hop suite
-passed **68 tests**. The frontend suite also passed **154 tests**, and the
-production build succeeded with the existing large-bundle advisory. A
-bounded live token-triage run over blocks 0–26,163,294 returned 135 transfer
-events and 29 contract positions; two candidate balance reads succeeded
-using Etherscan's `latest` tag. The trace was capped at 250 seed records and
+passed (**279 tests**). The latest full Python suite passes **759 tests**,
+including seven deterministic PDF-manifest tests; the focused multi-hop suite
+passes **68 tests**. The frontend suite passed **154 tests**, and the
+production build succeeded with the existing large-bundle advisory. A bounded
+live token-triage run over blocks 0–26,163,294 returned 135 transfer events
+and 29 contract positions; two candidate balance reads succeeded using
+Etherscan's `latest` tag. The trace was capped at 250 seed records and
 reported `bounded_range_provider_unverified`. This demonstrates one runtime
 path only; provider-side completeness and the account-wide API quota remain
-unverified.
+unverified. The trace label-neutrality and price-provider regression tests do
+not complete Phase 3.
 
 Phase 0 scope audit is complete; findings and limitations are recorded in
 [SCOPE_AUDIT.md](./SCOPE_AUDIT.md). Canonical contracts are implemented
@@ -1363,7 +1376,7 @@ The user considers AI comparison complete and wants to move on; retain these
 outcomes as limitations and do not schedule further comparison work unless
 the user reopens the feature.
 
-**Current remaining work and recommended order (October 11, 2026):**
+**Current remaining work and recommended order (October 12, 2026):**
 
 1. Continue native-ETH operational validation only where it adds evidence.
    Four wallets have been exercised, but Etherscan provider completeness and
@@ -1379,18 +1392,22 @@ the user reopens the feature.
    outside this change and remains unverified.
 4. Close the partial/unverified Phase 1–4 acceptance gaps identified in the
    Phase 1–4 review; do not treat code presence as acceptance.
-5. Continue Phase 3 accuracy work with path-level false-positive fixtures for
+5. Phase 6 is active. PDF exports now receive unsigned local digest manifests;
+   next, define and test independently verifiable signing and connect reports
+   to durable case artifacts. Treat the current manifest as tamper-evident
+   metadata only when independently trusted, not as a cryptographic seal.
+6. Continue Phase 3 accuracy work with path-level false-positive fixtures for
    routing noise, dust, and other meaningful-path risks, using
    [INVESTIGATION_OUTPUT_SPEC.md](./INVESTIGATION_OUTPUT_SPEC.md) as the output
    contract.
-6. For Phase 4, the read-only feedback aggregate now contains 15 review rows
+7. For Phase 4, the read-only feedback aggregate now contains 15 review rows
    for 14 distinct signals (latest labels: 9 useful, 5 noisy). Reviews cover
    only two patterns and all reviewed signals are in the highest score band.
    This supports preliminary case review, not representative precision/recall
    or threshold calibration. Collect broader feedback across patterns and
    score bands before changing thresholds.
-7. Continue Phase 6 reporting, export, and chain-of-custody work after the
-   higher-priority accuracy gaps are bounded. Phase 7 remains future work.
+8. Phase 7 reporting/publication remains later work; keep generated drafts
+   grounded in verified context and never auto-publish.
 
 The Layer 1 chain-label implementation described under Phase 2 is verified in
 local `main`; this worktree's feature commit is an ancestor of that local

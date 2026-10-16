@@ -1,6 +1,6 @@
-# Current State — October 11, 2026
+# Current State — October 12, 2026
 
-## Latest verification — October 11, 2026
+## Latest verification — October 12, 2026
 
 The focused offline regression command was run on
 `agents/wallet-balance-sheet-fix-implementation`:
@@ -12,10 +12,10 @@ The signal-engine/API command
 `python -m pytest tests/test_signal_engine.py tests/test_api_endpoints.py -q`
 also passed: **279 tests passed** (one existing `websockets.legacy`
 deprecation warning).
-The latest complete Python run, including the new trace price-provider failure
-regression, passed **752 tests** (one existing `websockets.legacy`
-deprecation warning). The frontend suite passed **154 tests**, and the Vite
-production build succeeded with its existing large-chunk advisory.
+The latest complete Python run, including seven Phase 6 PDF-manifest tests,
+passed **759 tests** (one existing `websockets.legacy` deprecation warning).
+The frontend suite passed **154 tests**, and the Vite production build
+succeeded with its existing large-chunk advisory.
 
 The native-ETH balance sheet now has operational evidence from four Ethereum
 wallets. For the original wallet, CLI and local-dashboard runs matched their
@@ -57,7 +57,25 @@ multi-hop suite passes (**68 tests**). Coverage includes neutral output
 wording and compatibility fallback, plus preservation of a qualifying ETH
 edge with an unknown USD value when the price provider fails.
 
-## Latest handoff — ERC-20 triage implementation and balance-sheet validation
+The latest trace work is committed as `c43c303`, `be7b2fd`, `dc33def`,
+`2191f3a`, and `31c4891`; no push or merge was performed. Section 13 records
+the updated scope: these targeted tests improve trace regressions but do not
+complete Phase 3 or establish provider completeness, and Phase 4 still needs
+broader analyst review evidence.
+
+## Current handoff — move to Phase 6
+
+Phase 6 has begun with a tested export-provenance increment: investigation and
+trace PDFs now receive an adjacent unsigned SHA-256 manifest containing the
+artifact size/digest, generation time, report type, and lowercase
+chain/address. Seven tests cover manifest generation on both PDF paths,
+verification of intact/tampered artifacts, digest and size, identity
+normalization, traversal rejection, missing-artifact failure, and explicit
+export failure when manifest storage fails. The manifest can detect a modified
+PDF only when the sidecar itself is trusted;
+it is not signed, does not prove source completeness, and is not a cryptographic
+seal. Durable case attachment, source/input provenance, and an independently
+verifiable seal remain open Phase 6 work.
 
 The active branch now contains candidate-first ERC-20 triage in addition to
 the native-ETH balance-sheet fix. The balance-sheet fix was operationally checked for one live wallet through
@@ -80,7 +98,7 @@ valuation. The latest token-balance query uses Etherscan's `latest` tag and is
 not block-pinned to history; USD is an estimate at current price.
 
 **Validation actually run in this worktree:** the complete Python suite passed
-(752), the focused triage/trace/API/contract suites passed (338, including
+(759), the focused triage/trace/API/contract suites passed (338, including
 233 API endpoint tests), frontend tests passed (154), modified Python modules
 compiled, and the Vite production build succeeded with the pre-existing
 large-chunk advisory. A bounded live token-provider trace has now been run;
@@ -90,7 +108,11 @@ token-specific daily limit meters only this feature's balance queries.
 
 See [the token-triage audit](./docs/erc20_token_triage_audit_2026-10-09.md)
 for acceptance coverage and limitations. No remote push was performed during
-the October 11 verification pass.
+the October 11 verification pass. Current Section 13 work has moved to the
+Phase 6 analyst-workflow/reporting gap rather than extending the same trace
+fixture set. Remaining Phase 6 work includes durable case-linked exports,
+source/input provenance, independently verifiable signing, sealed reports,
+and broader export validation.
 
 ## Latest handoff — October 6, 2026
 
@@ -208,16 +230,15 @@ These lifecycle changes are included in feature-branch commit `c408deb`; they
 are not in `main` or pushed.
 
 **Current remaining priorities:**
-1. Continue Phase 3 trace-accuracy work with additional false-positive
+1. Advance Phase 6 report/export provenance and chain-of-custody coverage,
+   starting with a bounded, testable export-manifest capability.
+2. Continue Phase 3 trace-accuracy work with additional false-positive
    scenarios and analyst-reviewed fixtures. The new route amount/time matching
    is candidate evidence only; do not infer fund continuity or change
    thresholds based on synthetic tests alone.
-2. Collect more independent Phase 4 analyst reviews before estimating signal
-   quality or changing score thresholds. The configured database currently
-   has two review events for one distinct signal, which is too little evidence
-   for calibration.
-3. Continue Phase 6 reporting, export, and chain-of-custody work after the
-   higher-priority accuracy gaps are bounded.
+3. Collect more independent Phase 4 analyst reviews before estimating signal
+   quality or changing score thresholds. The configured database review
+   sample is still too narrow for calibration.
 4. Keep the web-evidence workflow bounded; do not resume AI-comparison work
    unless the user asks.
 
