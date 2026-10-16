@@ -872,6 +872,27 @@ record a completed retrospective analysis or threshold recalibration using
 those reviews. Feedback collection is complete; evidence that detector
 precision has been measured and scores calibrated remains to be established.
 
+**Signal deletion controls (October 12, 2026):** the Signals tab now supports
+permanent deletion of selected signals and a separately confirmed full-table
+clear, including ignored and published signals that are not in the visible
+list. Associated signal reviews are deleted; activity-history records are
+retained with their signal reference cleared, and saved case-artifact snapshots
+are retained. Single, selected, full-table, validation, unavailable-Layer-2,
+and transaction-rollback behavior are covered by API tests. This is an
+intentional exception to review-history retention: useful/noisy reviews remain
+append-only during normal operation but are removed when their signal is
+explicitly deleted. Detector calibration remains partial as described above.
+
+**Triage result deletion controls (October 16, 2026):** the Triage tab supports
+deleting selected per-address results from both manual and automatic triage
+logs, or clearing both logs after typing `DELETE ALL TRIAGE RESULTS` and
+confirming. The operation preserves the log headers, Monitor alerts, monitor
+state, and investigation output files. Dashboard deletion, manual-log writes,
+and automatic-worker writes share a process lock; two-file rewrites are staged
+and restored on a replacement failure. Results from triage work that is still
+running may be written after a deletion completes. API tests cover single,
+selected, full-clear, validation, missing-address, and malformed-log cases.
+
 **Monitor alert search (October 6, 2026):** the Monitor tab now filters the
 existing alert feed by case-insensitive text across each loaded alert record,
 including address fields and sender/recipient data where present. It uses the
@@ -879,6 +900,17 @@ existing `/api/alerts` response and ten-second polling; it does not add a
 server-side search endpoint or change alert collection. The frontend tests and
 production build passed, and the user confirmed the control appeared and
 worked after rebuilding the frontend bundle and hard-refreshing the page.
+
+**Monitor alert deletion controls (October 16, 2026):** the Monitor tab now
+supports deleting selected active alerts or clearing the active alert CSV
+after typing `DELETE ALL MONITOR ALERTS` and confirming. Archived alert files,
+the monitor block cursor, and other runtime records are retained. Active-file
+rewrites are atomic and share an advisory lock with `AlertLogger`; a durable
+sequence sidecar prevents alert IDs from being reused after deletion. API tests
+cover single, selected, clear-all, malformed/duplicate identity, and
+confirmation cases. Producer-side ID sequencing and deletion have offline
+regression coverage. The feature has not been exercised against a live monitor
+process in this worktree.
 
 **Signal score explanation (October 6, 2026):** the Signals detail panel now
 renders stored `context_json.score_factors` in a **WHY THIS SCORE** section,

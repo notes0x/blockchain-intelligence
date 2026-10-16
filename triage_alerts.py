@@ -92,6 +92,8 @@ except ImportError as e:
     print(f"     Expected: {_SCRIPT_DIR}/wallet_investigator.py")
     sys.exit(1)
 
+from triage_alert_store import lock_triage_logs
+
 # ─────────────────────────────────────────────────────────────────
 # PATHS
 # ─────────────────────────────────────────────────────────────────
@@ -884,27 +886,26 @@ def save_triage_log(new_results: list[dict]) -> pd.DataFrame:
         if col not in new_df.columns:
             new_df[col] = ""
 
-    if os.path.exists(_TRIAGE_LOG) and os.path.getsize(_TRIAGE_LOG) > 0:
-        try:
+    with lock_triage_logs(_TRIAGE_DIR):
+        if os.path.exists(_TRIAGE_LOG) and os.path.getsize(_TRIAGE_LOG) > 0:
             existing = pd.read_csv(_TRIAGE_LOG)
             combined = pd.concat([existing, new_df], ignore_index=True)
             combined = combined.drop_duplicates(subset="address", keep="last")
-        except Exception:
+        else:
             combined = new_df
-    else:
-        combined = new_df
 
-    combined = combined.sort_values("score", ascending=False).reset_index(drop=True)
-    combined.to_csv(_TRIAGE_LOG, index=False)
+        combined = combined.sort_values("score", ascending=False).reset_index(drop=True)
+        combined.to_csv(_TRIAGE_LOG, index=False)
     return combined
 
 
 def load_triage_log() -> pd.DataFrame | None:
-    if os.path.exists(_TRIAGE_LOG) and os.path.getsize(_TRIAGE_LOG) > 0:
-        try:
-            return pd.read_csv(_TRIAGE_LOG)
-        except Exception:
-            pass
+    with lock_triage_logs(_TRIAGE_DIR):
+        if os.path.exists(_TRIAGE_LOG) and os.path.getsize(_TRIAGE_LOG) > 0:
+            try:
+                return pd.read_csv(_TRIAGE_LOG)
+            except Exception:
+                pass
     return None
 
 

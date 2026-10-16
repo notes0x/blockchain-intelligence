@@ -189,7 +189,9 @@ Implemented supporting capabilities include:
 - watchlist controls;
 - labels;
 - cases and case artifacts;
-- signal generation and ignoring;
+- signal generation, ignoring, analyst reviews, permanent selected or
+  full-table signal deletion, selected or full active Monitor-alert deletion,
+  and selected or full manual/automatic triage-log deletion;
 - system monitor, pipeline, enrichment, and triage controls.
 
 **Recommendation:** Keep the dashboard as the analyst workflow surface, but
@@ -238,7 +240,10 @@ The audit identified these persistent or semi-persistent paths:
 - `alerts/triage/triage_state.json`
 - `alerts/triage/triage_log.csv` when runtime-generated
 - `alerts/triage/auto_triage_results.csv` when runtime-generated
+- `alerts/triage/.triage-logs.lock` for serialized triage-log reads/writes
 - `alerts/chain_monitor_alerts.csv` when runtime-generated
+- `alerts/chain_monitor_alerts.csv.sequence` and `.lock` for cross-process
+  alert-log coordination and non-reused IDs
 - `alerts/chain_monitor_state.json` when runtime-generated
 - `alerts/fan_in_excludes.json` when runtime-generated
 - `_cache/prices.json`

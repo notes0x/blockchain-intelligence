@@ -110,6 +110,7 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 from dotenv import load_dotenv
 from web3 import Web3
+from monitor_alert_store import lock_alert_log, next_alert_id, ensure_alert_sequence
 
 load_dotenv()
 
@@ -320,29 +321,30 @@ class AlertLogger:
         self._init_csv()
 
     def _init_csv(self):
-        if not os.path.exists(self.csv_path) or os.path.getsize(self.csv_path) == 0:
-            pd.DataFrame(columns=ALERT_COLUMNS).to_csv(self.csv_path, index=False)
-            print(f"[+] Alert log created  : {self.csv_path}")
-        else:
-            try:
-                existing  = pd.read_csv(self.csv_path)
-                self._seq = len(existing)
-                self._rows_in_file = len(existing)  # NEW: [AlertLogRotation]
-                print(f"[+] Alert log resumed  : {self.csv_path} ({self._seq} existing)")
-            except Exception:
+        with lock_alert_log(self.csv_path):
+            if not os.path.exists(self.csv_path) or os.path.getsize(self.csv_path) == 0:
                 pd.DataFrame(columns=ALERT_COLUMNS).to_csv(self.csv_path, index=False)
+                print(f"[+] Alert log created  : {self.csv_path}")
+            else:
+                try:
+                    existing  = pd.read_csv(self.csv_path)
+                    self._rows_in_file = len(existing)  # NEW: [AlertLogRotation]
+                    print(f"[+] Alert log resumed  : {self.csv_path} ({self._rows_in_file} existing)")
+                except Exception:
+                    pd.DataFrame(columns=ALERT_COLUMNS).to_csv(self.csv_path, index=False)
+            ensure_alert_sequence(self.csv_path)
 
     def log(self, alert: dict) -> str:
         """Write one alert row to CSV. Returns the generated alert_id."""
-        self._seq         += 1
-        alert_id           = f"ALERT-{self._seq:06d}"
-        alert["alert_id"]  = alert_id
-        row = {col: alert.get(col, "") for col in ALERT_COLUMNS}
-        pd.DataFrame([row]).to_csv(self.csv_path, mode="a", header=False, index=False)
-        # NEW: [AlertLogRotation] keep the hot file small — archive after N rows
-        self._rows_in_file += 1
-        if self._rows_in_file >= ALERT_LOG_ROTATE_ROWS:
-            self._rotate()
+        with lock_alert_log(self.csv_path):
+            alert_id = next_alert_id(self.csv_path)
+            alert["alert_id"] = alert_id
+            row = {col: alert.get(col, "") for col in ALERT_COLUMNS}
+            pd.DataFrame([row]).to_csv(self.csv_path, mode="a", header=False, index=False)
+            # NEW: [AlertLogRotation] keep the hot file small — archive after N rows
+            self._rows_in_file += 1
+            if self._rows_in_file >= ALERT_LOG_ROTATE_ROWS:
+                self._rotate()
         return alert_id
 
     def _rotate(self):

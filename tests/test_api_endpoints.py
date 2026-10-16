@@ -5,6 +5,7 @@ client. The Layer-2 db singleton is monkeypatched per test so no route
 ever touches PostgreSQL, and tmux/psutil probes are stubbed out.
 """
 
+import csv
 import importlib.util
 import json
 import os
@@ -250,6 +251,469 @@ class TestSignalIgnoreEndpoint:
         resp = client.post("/api/signals/123/ignore")
         assert resp.status_code == 500
         assert resp.is_json
+
+
+def _write_monitor_alerts(path, alert_ids):
+    with open(path, "w", newline="", encoding="utf-8") as alerts_file:
+        writer = csv.DictWriter(alerts_file, fieldnames=["alert_id", "alert_type", "notes"])
+        writer.writeheader()
+        writer.writerows(
+            {"alert_id": alert_id, "alert_type": "KNOWN_ADDRESS_TRANSACTION", "notes": alert_id}
+            for alert_id in alert_ids
+        )
+
+
+class TestMonitorAlertDeleteEndpoints:
+    def test_delete_one_alert(self, client, monkeypatch, tmp_path):
+        alerts_path = tmp_path / "chain_monitor_alerts.csv"
+        _write_monitor_alerts(alerts_path, ["ALERT-000001", "ALERT-000002"])
+        monkeypatch.setattr(app_module, "ALERTS_CSV", str(alerts_path))
+
+        response = client.delete("/api/alerts/ALERT-000001")
+
+        assert response.status_code == 200
+        assert response.get_json() == {
+            "alert_id": "ALERT-000001",
+            "deleted_count": 1,
+        }
+        assert [row["alert_id"] for row in app_module.read_alerts_csv()] == ["ALERT-000002"]
+
+    def test_delete_selected_alerts(self, client, monkeypatch, tmp_path):
+        alerts_path = tmp_path / "chain_monitor_alerts.csv"
+        _write_monitor_alerts(
+            alerts_path, ["ALERT-000001", "ALERT-000002", "ALERT-000003"]
+        )
+        monkeypatch.setattr(app_module, "ALERTS_CSV", str(alerts_path))
+
+        response = client.post(
+            "/api/alerts/delete",
+            json={"ids": ["ALERT-000003", "ALERT-000001", "ALERT-000003"]},
+        )
+
+        assert response.status_code == 200
+        assert response.get_json() == {"all": False, "deleted_count": 2}
+        assert [row["alert_id"] for row in app_module.read_alerts_csv()] == ["ALERT-000002"]
+
+    def test_clear_all_keeps_archive_monitor_state_and_sequence(self, client, monkeypatch, tmp_path):
+        alerts_path = tmp_path / "chain_monitor_alerts.csv"
+        archive_dir = tmp_path / "archive"
+        archive_dir.mkdir()
+        archive_path = archive_dir / "chain_monitor_alerts_2026-10-15.csv"
+        state_path = tmp_path / "chain_monitor_state.json"
+        sequence_path = tmp_path / "chain_monitor_alerts.csv.sequence"
+        _write_monitor_alerts(alerts_path, ["ALERT-000001", "ALERT-000002"])
+        _write_monitor_alerts(archive_path, ["ALERT-000003"])
+        state_path.write_text('{"last_block": 123}', encoding="utf-8")
+        sequence_path.write_text("3\n", encoding="ascii")
+        monkeypatch.setattr(app_module, "ALERTS_CSV", str(alerts_path))
+
+        response = client.post(
+            "/api/alerts/delete",
+            json={"all": True, "confirm": "DELETE ALL MONITOR ALERTS"},
+        )
+
+        assert response.status_code == 200
+        assert response.get_json() == {"all": True, "deleted_count": 2}
+        assert app_module.read_alerts_csv() == []
+        assert archive_path.exists()
+        assert state_path.read_text(encoding="utf-8") == '{"last_block": 123}'
+        assert sequence_path.read_text(encoding="ascii") == "3\n"
+        with open(alerts_path, newline="", encoding="utf-8") as alerts_file:
+            assert next(csv.reader(alerts_file)) == ["alert_id", "alert_type", "notes"]
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {},
+            {"ids": []},
+            {"ids": ["bad-id"]},
+            {"ids": [1]},
+            {"all": True},
+            {"all": True, "confirm": "delete all monitor alerts"},
+        ],
+    )
+    def test_invalid_delete_payload_is_rejected_without_changing_csv(
+        self, client, monkeypatch, tmp_path, payload
+    ):
+        alerts_path = tmp_path / "chain_monitor_alerts.csv"
+        _write_monitor_alerts(alerts_path, ["ALERT-000001"])
+        original = alerts_path.read_bytes()
+        monkeypatch.setattr(app_module, "ALERTS_CSV", str(alerts_path))
+
+        response = client.post("/api/alerts/delete", json=payload)
+
+        assert response.status_code == 400
+        assert alerts_path.read_bytes() == original
+
+    def test_duplicate_ids_reject_selected_delete_without_changing_csv(
+        self, client, monkeypatch, tmp_path
+    ):
+        alerts_path = tmp_path / "chain_monitor_alerts.csv"
+        _write_monitor_alerts(alerts_path, ["ALERT-000001", "ALERT-000001"])
+        original = alerts_path.read_bytes()
+        monkeypatch.setattr(app_module, "ALERTS_CSV", str(alerts_path))
+
+        response = client.delete("/api/alerts/ALERT-000001")
+
+        assert response.status_code == 409
+        assert alerts_path.read_bytes() == original
+
+    def test_missing_alert_returns_404(self, client, monkeypatch, tmp_path):
+        alerts_path = tmp_path / "chain_monitor_alerts.csv"
+        _write_monitor_alerts(alerts_path, ["ALERT-000001"])
+        monkeypatch.setattr(app_module, "ALERTS_CSV", str(alerts_path))
+
+        response = client.delete("/api/alerts/ALERT-000002")
+
+        assert response.status_code == 404
+
+
+TRIAGE_TEST_ADDRESS_A = "0x1234567890123456789012345678901234567890"
+TRIAGE_TEST_ADDRESS_B = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd"
+
+
+def _write_triage_rows(path, rows):
+    with open(path, "w", newline="", encoding="utf-8") as triage_file:
+        writer = csv.DictWriter(
+            triage_file,
+            fieldnames=["address", "score", "source", "flag_rules"],
+        )
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+class TestTriageDeleteEndpoints:
+    def test_delete_address_removes_manual_and_auto_rows_case_insensitively(
+        self, client, monkeypatch, tmp_path
+    ):
+        triage_dir = tmp_path / "triage"
+        triage_dir.mkdir()
+        manual_path = triage_dir / "triage_log.csv"
+        auto_path = triage_dir / "auto_triage_results.csv"
+        _write_triage_rows(
+            manual_path,
+            [
+                {"address": TRIAGE_TEST_ADDRESS_A.upper().replace("0X", "0x"), "score": 50, "source": "manual"},
+                {"address": TRIAGE_TEST_ADDRESS_B, "score": 20, "source": "manual"},
+            ],
+        )
+        _write_triage_rows(
+            auto_path,
+            [{"address": TRIAGE_TEST_ADDRESS_A, "score": 70, "source": "auto"}],
+        )
+        monkeypatch.setattr(app_module, "TRIAGE_LOG", str(manual_path))
+        monkeypatch.setattr(app_module, "AUTO_TRIAGE", str(auto_path))
+
+        response = client.delete(f"/api/triage/{TRIAGE_TEST_ADDRESS_A}")
+
+        assert response.status_code == 200
+        assert response.get_json() == {
+            "address": TRIAGE_TEST_ADDRESS_A,
+            "deleted_count": 2,
+        }
+        assert [row["address"] for row in app_module._read_triage_file(str(manual_path), "manual")] == [
+            TRIAGE_TEST_ADDRESS_B
+        ]
+        assert app_module._read_triage_file(str(auto_path), "auto") == []
+
+    def test_delete_selected_addresses_clears_both_logs_and_preserves_unselected(
+        self, client, monkeypatch, tmp_path
+    ):
+        triage_dir = tmp_path / "triage"
+        triage_dir.mkdir()
+        manual_path = triage_dir / "triage_log.csv"
+        auto_path = triage_dir / "auto_triage_results.csv"
+        _write_triage_rows(
+            manual_path,
+            [
+                {"address": TRIAGE_TEST_ADDRESS_A, "score": 50, "source": "manual"},
+                {"address": TRIAGE_TEST_ADDRESS_B, "score": 20, "source": "manual"},
+            ],
+        )
+        _write_triage_rows(
+            auto_path,
+            [
+                {"address": TRIAGE_TEST_ADDRESS_A, "score": 70, "source": "auto"},
+                {"address": TRIAGE_TEST_ADDRESS_B, "score": 40, "source": "auto"},
+            ],
+        )
+        monkeypatch.setattr(app_module, "TRIAGE_LOG", str(manual_path))
+        monkeypatch.setattr(app_module, "AUTO_TRIAGE", str(auto_path))
+
+        response = client.post(
+            "/api/triage/delete",
+            json={"addresses": [TRIAGE_TEST_ADDRESS_A, TRIAGE_TEST_ADDRESS_A.upper().replace("0X", "0x")]},
+        )
+
+        assert response.status_code == 200
+        assert response.get_json() == {"all": False, "deleted_count": 2}
+        assert [row["address"] for row in app_module._read_triage_file(str(manual_path), "manual")] == [
+            TRIAGE_TEST_ADDRESS_B
+        ]
+        assert [row["address"] for row in app_module._read_triage_file(str(auto_path), "auto")] == [
+            TRIAGE_TEST_ADDRESS_B
+        ]
+
+    def test_clear_all_preserves_headers_and_other_evidence(self, client, monkeypatch, tmp_path):
+        triage_dir = tmp_path / "triage"
+        triage_dir.mkdir()
+        manual_path = triage_dir / "triage_log.csv"
+        auto_path = triage_dir / "auto_triage_results.csv"
+        alerts_path = tmp_path / "chain_monitor_alerts.csv"
+        output_path = tmp_path / "investigation.csv"
+        _write_triage_rows(manual_path, [
+            {"address": TRIAGE_TEST_ADDRESS_A, "score": 50, "source": "manual"}
+        ])
+        _write_triage_rows(auto_path, [
+            {"address": TRIAGE_TEST_ADDRESS_B, "score": 40, "source": "auto"}
+        ])
+        alerts_path.write_text("alert_id\nALERT-000001\n", encoding="utf-8")
+        output_path.write_text("evidence", encoding="utf-8")
+        monkeypatch.setattr(app_module, "TRIAGE_LOG", str(manual_path))
+        monkeypatch.setattr(app_module, "AUTO_TRIAGE", str(auto_path))
+
+        response = client.post(
+            "/api/triage/delete",
+            json={"all": True, "confirm": "DELETE ALL TRIAGE RESULTS"},
+        )
+
+        assert response.status_code == 200
+        assert response.get_json() == {"all": True, "deleted_count": 2}
+        assert app_module._read_triage_file(str(manual_path), "manual") == []
+        assert app_module._read_triage_file(str(auto_path), "auto") == []
+        assert alerts_path.read_text(encoding="utf-8") == "alert_id\nALERT-000001\n"
+        assert output_path.read_text(encoding="utf-8") == "evidence"
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {},
+            {"addresses": []},
+            {"addresses": ["not-an-address"]},
+            {"all": True},
+            {"all": True, "confirm": "delete all triage results"},
+        ],
+    )
+    def test_invalid_delete_payload_is_rejected_without_changing_logs(
+        self, client, monkeypatch, tmp_path, payload
+    ):
+        triage_dir = tmp_path / "triage"
+        triage_dir.mkdir()
+        manual_path = triage_dir / "triage_log.csv"
+        auto_path = triage_dir / "auto_triage_results.csv"
+        _write_triage_rows(manual_path, [
+            {"address": TRIAGE_TEST_ADDRESS_A, "score": 50, "source": "manual"}
+        ])
+        original = manual_path.read_bytes()
+        monkeypatch.setattr(app_module, "TRIAGE_LOG", str(manual_path))
+        monkeypatch.setattr(app_module, "AUTO_TRIAGE", str(auto_path))
+
+        response = client.post("/api/triage/delete", json=payload)
+
+        assert response.status_code == 400
+        assert manual_path.read_bytes() == original
+
+    def test_malformed_second_log_aborts_without_modifying_first(
+        self, client, monkeypatch, tmp_path
+    ):
+        triage_dir = tmp_path / "triage"
+        triage_dir.mkdir()
+        manual_path = triage_dir / "triage_log.csv"
+        auto_path = triage_dir / "auto_triage_results.csv"
+        _write_triage_rows(manual_path, [
+            {"address": TRIAGE_TEST_ADDRESS_A, "score": 50, "source": "manual"}
+        ])
+        auto_path.write_text("score,source\n20,auto\n", encoding="utf-8")
+        original = manual_path.read_bytes()
+        monkeypatch.setattr(app_module, "TRIAGE_LOG", str(manual_path))
+        monkeypatch.setattr(app_module, "AUTO_TRIAGE", str(auto_path))
+
+        response = client.delete(f"/api/triage/{TRIAGE_TEST_ADDRESS_A}")
+
+        assert response.status_code == 409
+        assert manual_path.read_bytes() == original
+
+    def test_missing_address_returns_404_and_invalid_address_returns_400(
+        self, client, monkeypatch, tmp_path
+    ):
+        triage_dir = tmp_path / "triage"
+        triage_dir.mkdir()
+        manual_path = triage_dir / "triage_log.csv"
+        auto_path = triage_dir / "auto_triage_results.csv"
+        _write_triage_rows(manual_path, [
+            {"address": TRIAGE_TEST_ADDRESS_A, "score": 50, "source": "manual"}
+        ])
+        monkeypatch.setattr(app_module, "TRIAGE_LOG", str(manual_path))
+        monkeypatch.setattr(app_module, "AUTO_TRIAGE", str(auto_path))
+
+        missing = client.delete(f"/api/triage/{TRIAGE_TEST_ADDRESS_B}")
+        invalid = client.delete("/api/triage/not-an-address")
+
+        assert missing.status_code == 404
+        assert invalid.status_code == 400
+
+
+def _patch_signal_delete_db(
+    monkeypatch,
+    existing_ids=(123,),
+    review_count=2,
+    activity_count=1,
+    fail_on=None,
+):
+    cursor = MagicMock()
+    connection = MagicMock()
+    state = {"fetchall_calls": 0}
+    deleted_ids = list(existing_ids)
+
+    def execute(sql, params=None):
+        if fail_on and fail_on in sql:
+            raise RuntimeError("delete transaction failed")
+        if sql.startswith("DELETE FROM signal_reviews"):
+            cursor.rowcount = review_count
+        elif sql.startswith("UPDATE entity_activity_log"):
+            cursor.rowcount = activity_count
+        elif sql.startswith("DELETE FROM signal_events"):
+            cursor._fetchall_results = [(signal_id,) for signal_id in deleted_ids]
+            cursor.rowcount = len(deleted_ids)
+
+    def fetchall():
+        if state["fetchall_calls"] == 0:
+            results = [(signal_id,) for signal_id in existing_ids]
+        else:
+            results = getattr(cursor, "_fetchall_results", [])
+        state["fetchall_calls"] += 1
+        return results
+
+    cursor.execute.side_effect = execute
+    cursor.fetchall.side_effect = fetchall
+    cursor.__enter__ = MagicMock(return_value=cursor)
+    cursor.__exit__ = MagicMock(return_value=False)
+    connection.cursor.return_value = cursor
+    connection.__enter__ = MagicMock(return_value=connection)
+    connection.__exit__ = MagicMock(return_value=False)
+
+    @contextmanager
+    def fake_get_connection():
+        yield connection
+
+    monkeypatch.setattr(app_module.l2_db, "get_connection", fake_get_connection)
+    return cursor, connection
+
+
+class TestSignalDeleteEndpoints:
+    def test_delete_one_signal_cleans_reviews_and_detaches_activity(self, client, monkeypatch):
+        cursor, connection = _patch_signal_delete_db(monkeypatch)
+
+        response = client.delete("/api/signals/123")
+
+        assert response.status_code == 200
+        assert response.get_json() == {
+            "signal_id": 123,
+            "deleted_count": 1,
+            "deleted_review_count": 2,
+            "detached_activity_count": 1,
+        }
+        statements = [call.args[0] for call in cursor.execute.call_args_list]
+        assert any("DELETE FROM signal_reviews" in sql for sql in statements)
+        assert any("UPDATE entity_activity_log SET signal_event_id = NULL" in sql for sql in statements)
+        assert any("DELETE FROM signal_events" in sql for sql in statements)
+        connection.commit.assert_called_once()
+
+    def test_delete_missing_signal_returns_404(self, client, monkeypatch):
+        _patch_signal_delete_db(monkeypatch, existing_ids=())
+
+        response = client.delete("/api/signals/999")
+
+        assert response.status_code == 404
+        assert response.get_json()["error"] == "Signal 999 not found"
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {},
+            {"ids": []},
+            {"ids": [1, 0]},
+            {"ids": [True]},
+            {"ids": ["12"]},
+            {"all": True},
+            {"all": True, "confirm": "delete all signals"},
+        ],
+    )
+    def test_invalid_bulk_delete_payload_is_rejected(self, client, monkeypatch, payload):
+        get_connection = MagicMock()
+        monkeypatch.setattr(app_module.l2_db, "get_connection", get_connection)
+
+        response = client.post("/api/signals/delete", json=payload)
+
+        assert response.status_code == 400
+        get_connection.assert_not_called()
+
+    def test_delete_selected_signals(self, client, monkeypatch):
+        cursor, connection = _patch_signal_delete_db(
+            monkeypatch, existing_ids=(12, 34), review_count=3, activity_count=0
+        )
+
+        response = client.post("/api/signals/delete", json={"ids": [34, 12, 34]})
+
+        assert response.status_code == 200
+        assert response.get_json() == {
+            "all": False,
+            "deleted_count": 2,
+            "deleted_review_count": 3,
+            "detached_activity_count": 0,
+        }
+        assert cursor.execute.call_args_list[0].args[1] == ([12, 34],)
+        connection.commit.assert_called_once()
+
+    def test_delete_all_requires_confirmation_and_clears_all_signal_rows(
+        self, client, monkeypatch
+    ):
+        cursor, connection = _patch_signal_delete_db(
+            monkeypatch, existing_ids=(1, 2, 3), review_count=4, activity_count=1
+        )
+
+        response = client.post(
+            "/api/signals/delete",
+            json={"all": True, "confirm": "DELETE ALL SIGNALS"},
+        )
+
+        assert response.status_code == 200
+        assert response.get_json() == {
+            "all": True,
+            "deleted_count": 3,
+            "deleted_review_count": 4,
+            "detached_activity_count": 1,
+        }
+        assert cursor.execute.call_args_list[0].args[0].startswith("LOCK TABLE signal_events")
+        assert "FOR UPDATE" in cursor.execute.call_args_list[1].args[0]
+        connection.commit.assert_called_once()
+
+    def test_delete_rolls_back_and_returns_error_when_database_fails(
+        self, client, monkeypatch
+    ):
+        _cursor, connection = _patch_signal_delete_db(
+            monkeypatch, fail_on="DELETE FROM signal_events"
+        )
+
+        response = client.delete("/api/signals/123")
+
+        assert response.status_code == 500
+        assert response.get_json()["error"] == "delete transaction failed"
+        connection.rollback.assert_called_once()
+        connection.commit.assert_not_called()
+
+    def test_layer2_unavailable_rejects_delete_requests(self, client, monkeypatch):
+        monkeypatch.setattr(app_module, "L2_AVAILABLE", False)
+        get_connection = MagicMock()
+        monkeypatch.setattr(app_module.l2_db, "get_connection", get_connection)
+
+        response = client.post(
+            "/api/signals/delete",
+            json={"all": True, "confirm": "DELETE ALL SIGNALS"},
+        )
+
+        assert response.status_code == 503
+        get_connection.assert_not_called()
 
 
 class TestSignalReviewEndpoint:

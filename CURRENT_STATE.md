@@ -1,27 +1,54 @@
 # Current State — October 16, 2026
 
 ## Latest verification — October 16, 2026
-
 The Phase 6 PDF digest-manifest changes were committed as `1554762` and merged
 into local `main` as merge commit `9917719`. The full Python suite was rerun
 on merged `main`: **759 passed**, with one existing
 `websockets.legacy` deprecation warning. Local `main` is 11 commits ahead of
 `origin/main`; no push or deployment was performed.
 
-The focused offline regression command was run on
+The latest complete Python run, including Monitor and Triage deletion
+regressions, passed **795 tests** (one existing `websockets.legacy`
+deprecation warning). The API endpoint suite passed **267 tests**. The
+frontend suite passed **154 tests**, and the Vite production build succeeded
+with its existing large-chunk advisory.
+
+The focused offline regression command was previously run on
 `agents/wallet-balance-sheet-fix-implementation`:
 `python -m pytest tests/test_token_triage.py tests/test_balance_sheet_transfers.py -q`
 passed: **38 tests passed**. This confirms the token-triage and native
 balance-sheet regression tests in that command only; it is not a rerun of the
-full Python, API, frontend, or production-build suites recorded below.
-The signal-engine/API command
-`python -m pytest tests/test_signal_engine.py tests/test_api_endpoints.py -q`
-also passed: **279 tests passed** (one existing `websockets.legacy`
-deprecation warning).
-The latest complete Python run, including seven Phase 6 PDF-manifest tests,
-passed **759 tests** (one existing `websockets.legacy` deprecation warning).
-The frontend suite passed **154 tests**, and the Vite production build
-succeeded with its existing large-chunk advisory.
+full token-triage or balance-sheet operational validation.
+
+**Signal deletion controls (October 12, 2026):** the Signals tab supports
+permanently deleting selected signals or clearing the full `signal_events`
+table, including ignored/published signals outside the current view. The
+full-table action requires typing `DELETE ALL SIGNALS` and then confirming.
+Signal reviews associated with deleted signals are also deleted; related
+activity-log rows are preserved but detached, and saved case-artifact snapshots
+remain. The API transaction locks and deletes the requested records, and the
+endpoint tests cover single, selected, full-table, invalid, missing, unavailable
+Layer 2, and rollback cases. No live database deletion has been performed by
+this feature implementation; existing database contents were not altered.
+
+**Monitor alert deletion controls (October 16, 2026):** Monitor now supports
+deleting one alert via its ID, deleting selected rows, or clearing the active
+CSV after typing `DELETE ALL MONITOR ALERTS` and confirming. Archive CSVs and
+monitor cursor/state are preserved. A shared OS file lock coordinates the
+dashboard rewrite with monitor writes and rotation; a sidecar sequence keeps
+IDs unique after rows are removed. The API deletion cases pass offline tests,
+including checks that archived files, cursor data, and the sequence are
+preserved. A running pre-change monitor process must be restarted before using
+the delete controls so its logger uses the shared lock and durable sequence.
+
+**Triage result deletion controls (October 16, 2026):** the Triage tab now
+supports per-address selected deletion across both manual and automatic
+triage logs, plus a separately confirmed full clear. It preserves monitor
+alerts/state and investigation outputs. Manual and automatic triage writes and
+dashboard deletion share a file lock; paired-file rewrites are staged and
+rolled back on replace errors. In-flight triage runs may finish and write new
+results after deletion. The offline API deletion tests, full Python suite,
+frontend tests, and production build pass.
 
 The native-ETH balance sheet now has operational evidence from four Ethereum
 wallets. For the original wallet, CLI and local-dashboard runs matched their

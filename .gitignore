@@ -20,7 +20,12 @@ venv/
 
 # Live runtime state — machine-local, rewritten continuously by chain_monitor
 alerts/chain_monitor_state.json
+alerts/chain_monitor_alerts.csv.lock
+alerts/chain_monitor_alerts.csv.sequence
 alerts/fan_in_excludes.json
+alerts/triage/.triage-logs.lock
+alerts/triage/triage_log.csv.lock
+alerts/triage/auto_triage_results.csv.lock
 .claude/
 
 # Test / build caches
