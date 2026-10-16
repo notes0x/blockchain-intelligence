@@ -1,6 +1,6 @@
-# Current State — October 11, 2026
+# Current State — October 12, 2026
 
-## Latest verification — October 11, 2026
+## Latest verification — October 12, 2026
 
 The focused offline regression command was run on
 `agents/wallet-balance-sheet-fix-implementation`:
@@ -12,6 +12,10 @@ The signal-engine/API command
 `python -m pytest tests/test_signal_engine.py tests/test_api_endpoints.py -q`
 also passed: **279 tests passed** (one existing `websockets.legacy`
 deprecation warning).
+The latest complete Python run, including seven Phase 6 PDF-manifest tests,
+passed **759 tests** (one existing `websockets.legacy` deprecation warning).
+The frontend suite passed **154 tests**, and the Vite production build
+succeeded with its existing large-chunk advisory.
 
 The native-ETH balance sheet now has operational evidence from four Ethereum
 wallets. For the original wallet, CLI and local-dashboard runs matched their
@@ -34,19 +38,44 @@ implementation remains in place, but provider-side history completeness and
 broader wallet reliability remain unverified; results must continue to be
 reported as `partial` where completeness is not established.
 
-A read-only aggregate of persisted `signal_reviews` found two review rows for
-one distinct signal, with its latest disposition `noisy`. This is not a
-sufficient sample for a retrospective precision/recall evaluation or score
-calibration; no scoring thresholds were changed.
+A read-only aggregate of persisted `signal_reviews` found 15 review rows for
+14 distinct signals. Latest labels are 9 useful and 5 noisy, across only two
+patterns; all reviewed signals are in the highest score band. This supports
+preliminary case review, not representative precision/recall evaluation or
+score calibration; no scoring thresholds were changed.
 
 The token-trace summary now appends a tested caveat that metadata flags do not
-establish token authenticity, victim impact, or sender intent. Its legacy
-`Spoof tokens at` label and `spoof_token_addresses` field remain for
-compatibility and must be interpreted as metadata-review leads. The separate
-chain-monitor spoof-alert wording was not changed or validated; see the
-token-triage audit.
+establish token authenticity, victim impact, or sender intent. The CLI now
+uses the neutral `Token metadata review at` label and prefers
+`token_metadata_review_addresses`, falling back to the legacy
+`spoof_token_addresses` field for older result objects. The legacy structured
+field remains for compatibility. The separate chain-monitor spoof-alert
+wording was not changed or validated; see the token-triage audit.
 
-## Latest handoff — ERC-20 triage implementation and balance-sheet validation
+**Trace summary and price-failure regression (October 11, 2026):** the focused
+multi-hop suite passes (**68 tests**). Coverage includes neutral output
+wording and compatibility fallback, plus preservation of a qualifying ETH
+edge with an unknown USD value when the price provider fails.
+
+The latest trace work is committed as `c43c303`, `be7b2fd`, `dc33def`,
+`2191f3a`, and `31c4891`; no push or merge was performed. Section 13 records
+the updated scope: these targeted tests improve trace regressions but do not
+complete Phase 3 or establish provider completeness, and Phase 4 still needs
+broader analyst review evidence.
+
+## Current handoff — move to Phase 6
+
+Phase 6 has begun with a tested export-provenance increment: investigation and
+trace PDFs now receive an adjacent unsigned SHA-256 manifest containing the
+artifact size/digest, generation time, report type, and lowercase
+chain/address. Seven tests cover manifest generation on both PDF paths,
+verification of intact/tampered artifacts, digest and size, identity
+normalization, traversal rejection, missing-artifact failure, and explicit
+export failure when manifest storage fails. The manifest can detect a modified
+PDF only when the sidecar itself is trusted;
+it is not signed, does not prove source completeness, and is not a cryptographic
+seal. Durable case attachment, source/input provenance, and an independently
+verifiable seal remain open Phase 6 work.
 
 The native-ETH balance-sheet fix was checked for one live wallet through CLI
 and dashboard surfaces; their values and statuses agreed for their respective
@@ -80,7 +109,7 @@ valuation. The latest token-balance query uses Etherscan's `latest` tag and is
 not block-pinned to history; USD is an estimate at current price.
 
 **Validation actually run in this worktree:** the complete Python suite passed
-(751), the focused triage/trace/API/contract suites passed (338, including
+(759), the focused triage/trace/API/contract suites passed (338, including
 233 API endpoint tests), frontend tests passed (154), modified Python modules
 compiled, and the Vite production build succeeded with the pre-existing
 large-chunk advisory. A bounded live token-provider trace has now been run;
@@ -94,7 +123,11 @@ one fetched 100 ERC-20 events and reached the configured local cap; another
 fetched 135 events over a block-bounded range and successfully queried two
 candidate balances at `latest`. These verify selected runtime paths only, not
 complete history or same-block balances. No remote push was performed during
-the October 11 verification pass.
+the October 11 verification pass. Current Section 13 work has moved to the
+Phase 6 analyst-workflow/reporting gap rather than extending the same trace
+fixture set. PDF digest manifests now exist, but durable case-linked exports,
+source/input provenance, independently trusted signing, sealed reports, and
+broader export validation remain open.
 
 ## Historical handoff — October 10, 2026: balance-sheet merge and label coverage
 
@@ -269,16 +302,15 @@ These lifecycle changes are included in feature-branch commit `c408deb`; they
 are not in `main` or pushed.
 
 **Current remaining priorities:**
-1. Continue Phase 3 trace-accuracy work with additional false-positive
+1. Advance Phase 6 report/export provenance and chain-of-custody coverage,
+   starting with a bounded, testable export-manifest capability.
+2. Continue Phase 3 trace-accuracy work with additional false-positive
    scenarios and analyst-reviewed fixtures. The new route amount/time matching
    is candidate evidence only; do not infer fund continuity or change
    thresholds based on synthetic tests alone.
-2. Collect more independent Phase 4 analyst reviews before estimating signal
-   quality or changing score thresholds. The configured database currently
-   has two review events for one distinct signal, which is too little evidence
-   for calibration.
-3. Continue Phase 6 reporting, export, and chain-of-custody work after the
-   higher-priority accuracy gaps are bounded.
+3. Collect more independent Phase 4 analyst reviews before estimating signal
+   quality or changing score thresholds. The configured database review
+   sample is still too narrow for calibration.
 4. Keep the web-evidence workflow bounded; do not resume AI-comparison work
    unless the user asks.
 

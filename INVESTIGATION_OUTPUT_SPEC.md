@@ -351,6 +351,18 @@ report containing:
 - integrity hash;
 - chain-of-custody information.
 
+The current PDF exporter writes a neighboring `.manifest.json` sidecar with
+the PDF's SHA-256 digest, byte size, generation time, report type, and
+lowercased chain/address identity. This local digest manifest is unsigned: it
+can detect later file changes only when the manifest itself is independently
+trusted. It does not prove source authenticity, data completeness, or
+chain-of-custody, and it is not a cryptographic seal. Signed manifests,
+trusted key management, and sealed HTML remain future work.
+`ReportExporter.verify_export_manifest()` checks the recorded size and
+SHA-256 digest and rejects artifact paths outside the manifest directory.
+Its `verified` status means only that the artifact matches the presented
+manifest; it does not authenticate that manifest.
+
 ### 3.8 Native ETH balance sheet
 
 The balance sheet describes native-ETH movements in the requested history

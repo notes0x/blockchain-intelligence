@@ -1209,7 +1209,7 @@ class TestPeelChainEvidence:
             }],
         }
 
-        tracer.print_trace({
+        result = {
             "seed": "source-address",
             "direction": "forward",
             "hops": pd.DataFrame(columns=["depth", "cluster_id", "sanctioned_hit"]),
@@ -1236,7 +1236,8 @@ class TestPeelChainEvidence:
                 "unknown_paths_found": 1,
                 "candidates": [],
             },
-        })
+        }
+        tracer.print_trace(result)
 
         output = capsys.readouterr().out
         assert "PEEL-CHAIN TOPOLOGY CANDIDATES" in output
@@ -1244,12 +1245,22 @@ class TestPeelChainEvidence:
         assert "above_threshold" in output
         assert "2.0 ETH" in output
         assert "do not establish token authenticity, victim impact, or sender intent" in output
+        assert "Token metadata review at" in output
+        assert "Spoof tokens at" not in output
         assert "0xfirst" in output
         assert "1 local limit(s) reached" in output
         assert "Possible truncation" in output
         assert "missing transaction evidence" in output
         assert "No candidates observed" in output
         assert "Provider-level result completeness is not verified" in output
+
+        result["summary"]["token_metadata_review_addresses"] = [
+            "source-address",
+            "another-address",
+        ]
+        tracer.print_trace(result)
+        canonical_output = capsys.readouterr().out
+        assert "Token metadata review at: 2 address(es)" in canonical_output
 
 
 class TestNativeEdgeWeight:
@@ -1441,7 +1452,7 @@ class TestTraceRoutingNoiseAndDust:
             "isError": 0,
         }
 
-    def _trace(self, tracer, monkeypatch, *, trace_tokens=False):
+    def _trace(self, tracer, monkeypatch, *, trace_tokens=False, min_usd=None):
         monkeypatch.setattr(
             multi_hop_tracer,
             "get_known_label",
@@ -1457,6 +1468,7 @@ class TestTraceRoutingNoiseAndDust:
             max_nodes=10,
             sleep_between=0,
             trace_tokens=trace_tokens,
+            min_usd=min_usd,
         )
 
     def test_known_router_history_does_not_create_a_false_exchange_route(self, monkeypatch):
@@ -1520,6 +1532,27 @@ class TestTraceRoutingNoiseAndDust:
         assert result["graph"].number_of_edges() == 0
         assert result["exchange_paths"] == []
         assert result["two_edge_amount_candidates"]["candidate_paths_found"] == 0
+
+    def test_price_provider_failure_preserves_eth_edge_as_unpriced(self, monkeypatch):
+        tracer = self._bare_tracer(
+            {
+                "seed": [self._normal_tx(
+                    "0xseed-wallet", "seed", "wallet", 0.01, "2026-01-01"
+                )],
+            },
+            {},
+        )
+        def unavailable_price(timestamp):
+            raise RuntimeError("price provider unavailable")
+
+        tracer._safe_eth_price = unavailable_price
+
+        result = self._trace(tracer, monkeypatch, min_usd=100)
+
+        assert result["graph"].has_edge("seed", "wallet")
+        edge = result["graph"]["seed"]["wallet"]
+        assert edge["transactions"][0]["usd_value"] is None
+        assert edge["transactions"][0]["weight"] == 0.01
 
     def test_suspicious_token_metadata_is_reported_as_unverified_review(self, monkeypatch):
         tracer = self._bare_tracer(
