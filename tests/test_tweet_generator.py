@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import MagicMock, patch
 from datetime import datetime
-from tweet_generator import TweetGenerator
+from tweet_generator import DraftValidationError, TweetGenerator
 from core.models import SignalEvent
 
 class TestTweetGenerator(unittest.TestCase):
@@ -75,6 +75,77 @@ class TestTweetGenerator(unittest.TestCase):
         is_valid, reason = generator._validate_draft("Missing tag for ETH", ctx)
         self.assertFalse(is_valid)
         self.assertIn("Missing cashtag", reason)
+
+    def test_validate_draft_accepts_contextual_amounts_with_compact_suffixes(self):
+        generator = TweetGenerator()
+        context = {
+            "formatted_amount": "15,000 $ETH",
+            "amount_usd": 28_500_000,
+            "formatted_usd": "$28.5M",
+            "token_symbol": "ETH",
+        }
+
+        is_valid, reason = generator._validate_draft(
+            "Jump moved 15,000 $ETH ($28.5M).", context
+        )
+
+        self.assertTrue(is_valid, reason)
+
+    def test_validate_draft_rejects_numeric_claim_absent_from_context(self):
+        generator = TweetGenerator()
+        context = {
+            "formatted_amount": "15,000 $ETH",
+            "formatted_usd": "$28.5M",
+            "token_symbol": "ETH",
+        }
+
+        is_valid, reason = generator._validate_draft(
+            "Jump moved 15,000 $ETH ($29M).", context
+        )
+
+        self.assertFalse(is_valid)
+        self.assertIn("Unsupported numeric claim", reason)
+        self.assertIn("$29M", reason)
+
+    def test_validate_draft_ignores_thread_markers_and_numbers_in_urls(self):
+        generator = TweetGenerator()
+        context = {
+            "formatted_amount": "15,000 $ETH",
+            "token_symbol": "ETH",
+        }
+
+        is_valid, reason = generator._validate_draft(
+            "1/2: Jump moved 15,000 $ETH.\n"
+            "2/2: https://etherscan.io/tx/0x123456789",
+            context,
+        )
+
+        self.assertTrue(is_valid, reason)
+
+    @patch("anthropic.Anthropic")
+    def test_generate_does_not_save_invalid_draft(self, mock_anthropic_class):
+        mock_client = mock_anthropic_class.return_value
+        mock_message = MagicMock()
+        mock_message.content = [
+            MagicMock(type="text", text="Jump moved 999 $ETH.")
+        ]
+        mock_client.messages.create.return_value = mock_message
+        generator = TweetGenerator()
+        signal = SignalEvent(
+            id=55,
+            pattern_type="cex_withdrawal_hold",
+            context_json={
+                "token_symbol": "ETH",
+                "formatted_amount": "15 $ETH",
+                "formatted_usd": "$100",
+            },
+        )
+
+        with patch("tweet_generator.db") as mock_db:
+            with self.assertRaises(DraftValidationError):
+                generator.generate(signal)
+
+        mock_db.execute.assert_not_called()
 
     def test_build_user_prompt_handles_missing_keys(self):
         generator = TweetGenerator()

@@ -4,6 +4,7 @@ import logging
 import click
 import subprocess
 import tempfile
+import json
 from datetime import datetime
 from tabulate import tabulate
 from typing import Optional
@@ -11,6 +12,11 @@ from typing import Optional
 from core.database import db
 from core.models import SignalEvent, Entity
 from core.config import config
+from core.reporting import (
+    build_signal_report,
+    signal_evidence_digest,
+    validate_claim_evidence,
+)
 from tweet_generator import TweetGenerator
 from entity_manager import EntityManager
 
@@ -44,22 +50,116 @@ class DraftQueue:
         return db.fetch_one("SELECT * FROM signal_events WHERE id = %s", (signal_id,))
 
     def approve_signal(self, signal_id: int):
-        db.execute(
-            "UPDATE signal_events SET tweet_status = 'approved', published_at = NOW() WHERE id = %s",
-            (signal_id,)
+        signal = db.fetch_one("SELECT * FROM signal_events WHERE id = %s", (signal_id,))
+        if not signal:
+            raise ValueError(f"Signal {signal_id} not found")
+        signal = dict(signal)
+        latest = db.fetch_one(
+            """
+            SELECT draft_snapshot, details_json
+            FROM signal_workflow_events
+            WHERE signal_id = %s AND chain = %s AND event_type = 'draft_saved'
+            ORDER BY created_at DESC, id DESC LIMIT 1
+            """,
+            (signal_id, signal.get("chain") or "ethereum"),
         )
+        if not latest or latest.get("draft_snapshot") != signal.get("tweet_draft"):
+            raise ValueError("Save and source-review the current draft before approval")
+        details = latest.get("details_json") or {}
+        if isinstance(details, str):
+            details = json.loads(details)
+        context = signal.get("context_json")
+        if isinstance(context, str):
+            context = json.loads(context)
+        report = build_signal_report(signal)
+        evidence_hash = signal_evidence_digest(report["evidence"])
+        if details.get("evidence_sha256") != evidence_hash:
+            raise ValueError("Signal evidence changed since review; refresh and review again")
+        claims = validate_claim_evidence(
+            signal.get("tweet_draft") or "",
+            report["evidence"],
+            details.get("claim_evidence"),
+            analyst_reviewed=details.get("analyst_reviewed") is True,
+        )
+        numeric_valid, reason = TweetGenerator._validate_draft(
+            signal.get("tweet_draft") or "", context or {}
+        )
+        if not numeric_valid or claims["status"] != "passed":
+            raise ValueError(
+                f"Draft is not ready for approval: {reason if not numeric_valid else claims['reason']}"
+            )
+        changed = db.execute(
+            """
+            WITH changed AS (
+                UPDATE signal_events
+                SET tweet_status = 'approved', updated_at = NOW()
+                WHERE id = %s AND tweet_status = 'drafted' AND tweet_draft = %s
+                RETURNING id, chain, tweet_draft
+            )
+            INSERT INTO signal_workflow_events
+                (signal_id, chain, event_type, actor, draft_snapshot, evidence_json, details_json)
+            SELECT id, chain, 'approved', 'local_analyst', tweet_draft, %s::jsonb, %s::jsonb
+            FROM changed
+            """,
+            (
+                signal_id,
+                signal.get("tweet_draft"),
+                json.dumps(report["evidence"], default=str),
+                json.dumps({"validation_status": "passed", "claim_evidence": claims["claims"]}),
+            ),
+        )
+        if isinstance(changed, int) and changed == 0:
+            raise ValueError("Draft changed during approval; reload and review it again")
 
     def reject_signal(self, signal_id: int, reason: str):
-        db.execute(
-            "UPDATE signal_events SET tweet_status = 'rejected', rejection_reason = %s WHERE id = %s",
-            (reason, signal_id)
+        signal = db.fetch_one(
+            "SELECT chain, tweet_draft FROM signal_events WHERE id = %s", (signal_id,)
         )
+        if not signal:
+            raise ValueError(f"Signal {signal_id} not found")
+        signal = dict(signal)
+        changed = db.execute(
+            """
+            WITH changed AS (
+                UPDATE signal_events
+                SET tweet_status = 'rejected', rejection_reason = %s, updated_at = NOW()
+                WHERE id = %s AND tweet_status NOT IN ('published', 'ignored')
+                RETURNING id, chain, tweet_draft
+            )
+            INSERT INTO signal_workflow_events
+                (signal_id, chain, event_type, actor, draft_snapshot, details_json)
+            SELECT id, chain, 'rejected', 'local_analyst', tweet_draft, %s::jsonb
+            FROM changed
+            """,
+            (reason, signal_id, json.dumps({"reason": reason})),
+        )
+        if isinstance(changed, int) and changed == 0:
+            raise ValueError("Published or ignored signals cannot be rejected")
 
     def update_draft(self, signal_id: int, draft: str):
-        db.execute(
-            "UPDATE signal_events SET tweet_draft = %s, updated_at = NOW() WHERE id = %s",
-            (draft, signal_id)
+        signal = db.fetch_one(
+            "SELECT chain FROM signal_events WHERE id = %s", (signal_id,)
         )
+        if not signal:
+            raise ValueError(f"Signal {signal_id} not found")
+        changed = db.execute(
+            """
+            WITH changed AS (
+                UPDATE signal_events
+                SET tweet_draft = %s, tweet_status = 'drafted', updated_at = NOW()
+                WHERE id = %s AND tweet_status <> 'published'
+                RETURNING id, chain, tweet_draft
+            )
+            INSERT INTO signal_workflow_events
+                (signal_id, chain, event_type, actor, draft_snapshot, details_json)
+            SELECT id, chain, 'draft_saved', 'local_analyst', tweet_draft,
+                   '{"validation_status":"unverified","note":"CLI edits require citation review in the dashboard"}'::jsonb
+            FROM changed
+            """,
+            (draft, signal_id),
+        )
+        if isinstance(changed, int) and changed == 0:
+            raise ValueError("Published drafts cannot be edited")
 
     def get_stats(self):
         stats = {}
@@ -175,9 +275,13 @@ def review(signal_id):
         ).upper()
         
         if choice == "A":
-            dq.approve_signal(signal_id)
-            click.echo(f"Signal #{signal_id} approved.")
-            break
+            try:
+                dq.approve_signal(signal_id)
+            except ValueError as exc:
+                click.echo(f"Approval blocked: {exc}", err=True)
+            else:
+                click.echo(f"Signal #{signal_id} approved.")
+                break
         elif choice == "R":
             reason = click.prompt("Reason for rejection", type=str)
             dq.reject_signal(signal_id, reason)
@@ -228,9 +332,12 @@ def edit_text(initial_text: str) -> str:
 @cli.command(name="approve")
 @click.option("--id", "signal_id", required=True, type=int)
 def approve(signal_id):
-    """Set status to approved."""
+    """Approve a draft only after evidence-linked analyst review."""
     dq = DraftQueue()
-    dq.approve_signal(signal_id)
+    try:
+        dq.approve_signal(signal_id)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
     click.echo(f"Signal #{signal_id} approved.")
 
 @cli.command(name="reject")
@@ -252,9 +359,15 @@ def approve_all(min_score):
         click.echo(f"No drafts found with score >= {min_score}")
         return
     
+    approved = 0
     for d in drafts:
-        dq.approve_signal(d['id'])
-    click.echo(f"Approved {len(drafts)} drafts.")
+        try:
+            dq.approve_signal(d['id'])
+        except ValueError as exc:
+            click.echo(f"Signal #{d['id']} not approved: {exc}", err=True)
+        else:
+            approved += 1
+    click.echo(f"Approved {approved} of {len(drafts)} drafts.")
 
 @cli.command(name="stats")
 def stats():

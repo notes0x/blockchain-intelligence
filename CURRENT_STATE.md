@@ -2,11 +2,10 @@
 
 ## Latest verification — October 16, 2026
 
-The latest complete Python run, including Monitor and Triage deletion
-regressions, passed **795 tests** (one existing `websockets.legacy`
-deprecation warning). The API endpoint suite passed **267 tests**. The
-frontend suite passed **154 tests**, and the Vite production build succeeded
-with its existing large-chunk advisory.
+The latest complete Python run passed **819 tests** (one existing
+`websockets.legacy` deprecation warning). The dashboard API suite passed **279
+tests**. The frontend suite passed **156 tests**, and the Vite production build
+succeeded with its existing large-chunk advisory.
 
 The focused offline regression command was previously run on
 `agents/wallet-balance-sheet-fix-implementation`:
@@ -19,9 +18,9 @@ full token-triage or balance-sheet operational validation.
 permanently deleting selected signals or clearing the full `signal_events`
 table, including ignored/published signals outside the current view. The
 full-table action requires typing `DELETE ALL SIGNALS` and then confirming.
-Signal reviews associated with deleted signals are also deleted; related
-activity-log rows are preserved but detached, and saved case-artifact snapshots
-remain. The API transaction locks and deletes the requested records, and the
+Signal reviews and Phase 7 workflow events associated with deleted signals are
+also deleted; related activity-log rows are preserved but detached, and saved
+case-artifact snapshots remain. The API transaction locks and deletes the requested records, and the
 endpoint tests cover single, selected, full-table, invalid, missing, unavailable
 Layer 2, and rollback cases. No live database deletion has been performed by
 this feature implementation; existing database contents were not altered.
@@ -44,6 +43,20 @@ dashboard deletion share a file lock; paired-file rewrites are staged and
 rolled back on replace errors. In-flight triage runs may finish and write new
 results after deletion. The offline API deletion tests, full Python suite,
 frontend tests, and production build pass.
+
+**Phase 7 implementation (October 16, 2026):** the Signals dashboard now
+provides a deterministic structured report with stable, chain-aware evidence
+references; editing; sentence-level evidence links; analyst attestation;
+approval/rejection; workflow history; and recording an externally published
+URL/time. Unsupported numeric claims and drafts without current evidence-linked
+analyst review cannot be approved. Approval does not set `published_at`, and
+the system never publishes automatically. CLI approval follows the same
+review gate. `signal_workflow_events` is added to the fresh-install schema and in migration
+`007_signal_draft_workflow.sql`; apply that migration before using the workflow
+on an existing database. The migration was not applied to a live database in
+this change. Structured reports and lexical checks do not prove semantic truth
+or upstream provider completeness; the analyst must review the source and
+attribution.
 
 The native-ETH balance sheet now has operational evidence from four Ethereum
 wallets. For the original wallet, CLI and local-dashboard runs matched their

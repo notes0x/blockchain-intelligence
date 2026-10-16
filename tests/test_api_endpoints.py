@@ -158,6 +158,47 @@ class TestSignalsEndpoint:
         assert "LEFT JOIN LATERAL" in fetch_all.call_args.args[0]
         assert "FROM signal_reviews" in fetch_all.call_args.args[0]
 
+    def test_existing_draft_reports_numeric_grounding_result(self, client, monkeypatch):
+        context = {
+            "token_symbol": "ETH",
+            "formatted_amount": "15,000 $ETH",
+            "formatted_usd": "$28.5M",
+        }
+        _patch_l2(
+            monkeypatch,
+            fetch_all=[_signal_row(
+                tweet_status="drafted",
+                tweet_draft="Jump moved 15,000 $ETH ($29M).",
+                context_json=json.dumps(context),
+            )],
+            fetch_one={"total_count": 1},
+        )
+
+        response = client.get("/api/signals")
+
+        assert response.status_code == 200
+        validation = response.get_json()["results"][0]["draft_validation"]
+        assert validation["status"] == "failed"
+        assert "$29M" in validation["reason"]
+        assert "semantic claims require analyst review" in validation["scope"]
+
+    def test_existing_draft_without_context_is_unverified(self, client, monkeypatch):
+        _patch_l2(
+            monkeypatch,
+            fetch_all=[_signal_row(
+                tweet_status="drafted",
+                tweet_draft="An unsupported narrative.",
+                context_json=None,
+            )],
+            fetch_one={"total_count": 1},
+        )
+
+        response = client.get("/api/signals")
+
+        assert response.status_code == 200
+        validation = response.get_json()["results"][0]["draft_validation"]
+        assert validation["status"] == "unverified"
+
     def test_min_score_filter(self, client, monkeypatch):
         # NEW: SignalsPagination — extract results from envelope
         _patch_l2(monkeypatch, fetch_all=[
@@ -199,6 +240,271 @@ class TestSignalsEndpoint:
         data = resp.get_json()
         assert data["limit"] == 10
         assert data["offset"] == 20
+
+
+class TestSignalDraftGenerationValidation:
+    def test_invalid_generated_draft_returns_422_without_saving(self, client, monkeypatch):
+        signal = _signal_row(
+            tweet_status="pending",
+            tweet_draft=None,
+            context_json={
+                "token_symbol": "ETH",
+                "formatted_amount": "15 $ETH",
+                "formatted_usd": "$100",
+            },
+        )
+        fetch_one = MagicMock(return_value=signal)
+        execute = MagicMock()
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", fetch_one)
+        monkeypatch.setattr(app_module.l2_db, "execute", execute)
+
+        class InvalidGenerator:
+            prompts = {"cex_withdrawal_hold": "loaded"}
+
+            def generate(self, _signal_event):
+                raise app_module.DraftValidationError("Unsupported numeric claim(s): 999")
+
+        monkeypatch.setattr(app_module, "TweetGenerator", InvalidGenerator)
+
+        response = client.post("/api/signals/123/generate", json={})
+
+        assert response.status_code == 422
+        assert "999" in response.get_json()["error"]
+        execute.assert_not_called()
+
+    def test_valid_cached_draft_is_reused_with_validation_status(self, client, monkeypatch):
+        signal = _signal_row(
+            tweet_status="drafted",
+            tweet_draft="Jump moved 15 $ETH ($100).",
+            context_json={
+                "token_symbol": "ETH",
+                "formatted_amount": "15 $ETH",
+                "formatted_usd": "$100",
+            },
+        )
+        fetch_one = MagicMock(return_value=signal)
+        execute = MagicMock()
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", fetch_one)
+        monkeypatch.setattr(app_module.l2_db, "execute", execute)
+
+        response = client.post("/api/signals/123/generate", json={})
+
+        assert response.status_code == 200
+        assert response.get_json()["draft_validation"]["status"] == "passed"
+        fetch_one.assert_called_once()
+        execute.assert_not_called()
+
+    def test_invalid_cached_draft_is_regenerated_instead_of_reused(
+        self, client, monkeypatch
+    ):
+        signal = _signal_row(
+            tweet_status="drafted",
+            tweet_draft="Jump moved 999 $ETH.",
+            context_json={
+                "token_symbol": "ETH",
+                "formatted_amount": "15 $ETH",
+                "formatted_usd": "$100",
+            },
+        )
+        monkeypatch.setattr(
+            app_module.l2_db, "fetch_one",
+            MagicMock(side_effect=[signal, {"tweet_draft": "Jump moved 15 $ETH."}]),
+        )
+        execute = MagicMock()
+        monkeypatch.setattr(app_module.l2_db, "execute", execute)
+        validate_draft = app_module.TweetGenerator._validate_draft
+
+        class RegeneratingGenerator:
+            prompts = {"cex_withdrawal_hold": "loaded"}
+            _validate_draft = staticmethod(validate_draft)
+
+            def generate(self, _signal_event):
+                return "Jump moved 15 $ETH."
+
+        monkeypatch.setattr(app_module, "TweetGenerator", RegeneratingGenerator)
+
+        response = client.post("/api/signals/123/generate", json={})
+
+        assert response.status_code == 200
+        assert response.get_json()["tweet_draft"] == "Jump moved 15 $ETH."
+        assert response.get_json()["draft_validation"]["status"] == "passed"
+        assert execute.call_count == 1
+        assert execute.call_args.args[1][2] == "draft_generated"
+
+
+class TestSignalDraftWorkflow:
+    def _reviewed_draft_payload(self):
+        draft = "Binance sent 1,000 $ETH."
+        return {
+            "tweet_draft": draft,
+            "claim_evidence": [{
+                "text": draft,
+                "evidence_ids": ["E-FROM-LABEL", "E-AMOUNT"],
+            }],
+            "analyst_reviewed": True,
+        }
+
+    def test_structured_report_returns_evidence_and_workflow_history(self, client, monkeypatch):
+        signal = _signal_row(context_json={"score_factors": ["large transfer"]})
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: signal)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: [])
+
+        response = client.get("/api/signals/1/report")
+
+        assert response.status_code == 200
+        payload = response.get_json()
+        assert payload["report"]["chain"] == "ethereum"
+        assert payload["report"]["evidence"][0]["id"] == "E-TX"
+        assert payload["workflow_events"] == []
+
+    def test_report_marks_review_stale_when_signal_evidence_changed(self, client, monkeypatch):
+        signal = _signal_row(
+            tweet_status="drafted",
+            tweet_draft="Binance sent 1,000 $ETH.",
+            context_json={"token_symbol": "ETH", "amount": 1000},
+        )
+        event = {
+            "id": 9,
+            "event_type": "draft_saved",
+            "draft_snapshot": signal["tweet_draft"],
+            "evidence_json": [],
+            "details_json": {
+                "validation_status": "passed",
+                "evidence_sha256": "outdated",
+                "claim_validation": {"reason": "previously reviewed"},
+            },
+            "created_at": datetime(2026, 10, 16, 12, 0, tzinfo=timezone.utc),
+        }
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: signal)
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: [event])
+
+        response = client.get("/api/signals/1/report")
+
+        assert response.status_code == 200
+        payload = response.get_json()
+        assert payload["draft_review"]["evidence_stale"] is True
+        assert payload["draft_validation"]["status"] == "unverified"
+        assert "changed after the draft was reviewed" in payload["draft_validation"]["reason"]
+
+    def test_save_draft_records_citations_without_marking_it_approved(self, client, monkeypatch):
+        signal = _signal_row(
+            context_json={"token_symbol": "ETH", "amount": 1000, "amount_usd": 2_500_000}
+        )
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: signal)
+        execute = MagicMock()
+        monkeypatch.setattr(app_module.l2_db, "execute", execute)
+
+        response = client.put("/api/signals/1/draft", json=self._reviewed_draft_payload())
+
+        assert response.status_code == 200
+        payload = response.get_json()
+        assert payload["status"] == "drafted"
+        assert payload["draft_validation"]["status"] == "passed"
+        assert payload["claim_validation"]["claims"][0]["evidence_ids"] == [
+            "E-AMOUNT", "E-FROM-LABEL",
+        ]
+        assert "tweet_status = 'drafted'" in execute.call_args_list[0].args[0]
+        assert "INSERT INTO signal_workflow_events" in execute.call_args_list[0].args[0]
+        assert execute.call_args_list[0].args[1][2] == "draft_saved"
+
+    def test_save_fails_closed_when_structured_context_is_missing(self, client, monkeypatch):
+        signal = _signal_row(context_json=None)
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: signal)
+        execute = MagicMock()
+        monkeypatch.setattr(app_module.l2_db, "execute", execute)
+
+        response = client.put("/api/signals/1/draft", json=self._reviewed_draft_payload())
+
+        assert response.status_code == 422
+        assert "unavailable" in response.get_json()["error"]
+        execute.assert_not_called()
+
+    def test_approval_requires_source_review_and_does_not_record_publication(self, client, monkeypatch):
+        signal = _signal_row(
+            tweet_status="drafted",
+            tweet_draft="Binance sent 1,000 $ETH.",
+            context_json={"token_symbol": "ETH", "amount": 1000, "amount_usd": 2_500_000},
+        )
+        latest = {
+            "draft_snapshot": signal["tweet_draft"],
+            "details_json": {
+                "analyst_reviewed": True,
+                "evidence_sha256": app_module.signal_evidence_digest(
+                    app_module.build_signal_report(signal)["evidence"]
+                ),
+                "claim_evidence": [{
+                    "text": signal["tweet_draft"],
+                    "evidence_ids": ["E-AMOUNT", "E-FROM-LABEL"],
+                }],
+            },
+        }
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", MagicMock(side_effect=[signal, latest]))
+        execute = MagicMock()
+        monkeypatch.setattr(app_module.l2_db, "execute", execute)
+
+        response = client.post("/api/signals/1/approve", json={})
+
+        assert response.status_code == 200
+        assert response.get_json()["status"] == "approved"
+        approval_sql = execute.call_args_list[0].args[0]
+        assert "tweet_status = 'approved'" in approval_sql
+        assert "published_at" not in approval_sql
+        assert execute.call_args_list[0].args[1][2] == "approved"
+
+    def test_approval_rejects_a_stale_or_uncited_draft(self, client, monkeypatch):
+        signal = _signal_row(
+            tweet_status="drafted",
+            tweet_draft="Binance sent 999 $ETH.",
+            context_json={"token_symbol": "ETH", "amount": 1000},
+        )
+        latest = {
+            "draft_snapshot": signal["tweet_draft"],
+            "details_json": {
+                "analyst_reviewed": True,
+                "evidence_sha256": app_module.signal_evidence_digest(
+                    app_module.build_signal_report(signal)["evidence"]
+                ),
+                "claim_evidence": [{
+                    "text": signal["tweet_draft"],
+                    "evidence_ids": ["E-AMOUNT"],
+                }],
+            },
+        }
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", MagicMock(side_effect=[signal, latest]))
+        execute = MagicMock()
+        monkeypatch.setattr(app_module.l2_db, "execute", execute)
+
+        response = client.post("/api/signals/1/approve", json={})
+
+        assert response.status_code == 422
+        assert "not ready" in response.get_json()["error"]
+        execute.assert_not_called()
+
+    def test_rejection_requires_reason_and_publication_only_records_external_url(
+        self, client, monkeypatch
+    ):
+        signal = _signal_row(tweet_status="approved")
+        execute = MagicMock()
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: signal)
+        monkeypatch.setattr(app_module.l2_db, "execute", execute)
+
+        missing_reason = client.post("/api/signals/1/reject", json={"reason": " "})
+        assert missing_reason.status_code == 400
+
+        rejected = client.post("/api/signals/1/reject", json={"reason": "Unsupported interpretation"})
+        assert rejected.status_code == 200
+        assert rejected.get_json()["status"] == "rejected"
+        assert execute.call_args_list[0].args[1][2] == "rejected"
+
+        published = client.post(
+            "/api/signals/1/publication",
+            json={"published_url": "https://x.com/analyst/status/123"},
+        )
+        assert published.status_code == 200
+        assert published.get_json()["publication_recorded_only"] is True
+        publish_sql = execute.call_args_list[-1].args[0]
+        assert "published_at = NOW()" in publish_sql
+        assert execute.call_args_list[-1].args[1][2] == "publication_recorded"
 
 
 class TestSystemStatusEndpoint:
@@ -568,7 +874,9 @@ def _patch_signal_delete_db(
     def execute(sql, params=None):
         if fail_on and fail_on in sql:
             raise RuntimeError("delete transaction failed")
-        if sql.startswith("DELETE FROM signal_reviews"):
+        if sql.startswith("DELETE FROM signal_workflow_events"):
+            cursor.rowcount = 5
+        elif sql.startswith("DELETE FROM signal_reviews"):
             cursor.rowcount = review_count
         elif sql.startswith("UPDATE entity_activity_log"):
             cursor.rowcount = activity_count
@@ -611,9 +919,11 @@ class TestSignalDeleteEndpoints:
             "signal_id": 123,
             "deleted_count": 1,
             "deleted_review_count": 2,
+            "deleted_workflow_event_count": 5,
             "detached_activity_count": 1,
         }
         statements = [call.args[0] for call in cursor.execute.call_args_list]
+        assert any("DELETE FROM signal_workflow_events" in sql for sql in statements)
         assert any("DELETE FROM signal_reviews" in sql for sql in statements)
         assert any("UPDATE entity_activity_log SET signal_event_id = NULL" in sql for sql in statements)
         assert any("DELETE FROM signal_events" in sql for sql in statements)
@@ -660,6 +970,7 @@ class TestSignalDeleteEndpoints:
             "all": False,
             "deleted_count": 2,
             "deleted_review_count": 3,
+            "deleted_workflow_event_count": 5,
             "detached_activity_count": 0,
         }
         assert cursor.execute.call_args_list[0].args[1] == ([12, 34],)
@@ -682,6 +993,7 @@ class TestSignalDeleteEndpoints:
             "all": True,
             "deleted_count": 3,
             "deleted_review_count": 4,
+            "deleted_workflow_event_count": 5,
             "detached_activity_count": 1,
         }
         assert cursor.execute.call_args_list[0].args[0].startswith("LOCK TABLE signal_events")
