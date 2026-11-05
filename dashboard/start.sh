@@ -16,5 +16,5 @@ if [ ! -f "frontend/dist/index.html" ]; then
   echo "[dashboard] Frontend built."
 fi
 
-echo "[dashboard] Starting Flask at http://localhost:5000"
+echo "[dashboard] Starting Flask on ${DASHBOARD_HOST:-127.0.0.1}:5000"
 python app.py

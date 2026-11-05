@@ -63,6 +63,11 @@ cd dashboard && python app.py          # serves at http://localhost:5000
 cd dashboard/frontend && npx vite build
 ```
 
+The dashboard binds to `127.0.0.1` by default for a single trusted analyst.
+To expose it on a trusted private network, explicitly set `DASHBOARD_HOST`
+(for example, `DASHBOARD_HOST=0.0.0.0`) and restrict access with host firewall
+rules; the dashboard does not provide user authentication.
+
 **Tabs:** Monitor · Triage · Signals · Investigate · Trace · Compare · Cases · Control
 
 ### Connected analyst workflow
@@ -70,14 +75,20 @@ cd dashboard/frontend && npx vite build
 Select an active case in the dashboard header to attach monitor alerts, triage
 results, signals, and completed investigation summaries as case snapshots.
 Saved investigation summaries can be viewed from their stored snapshot or
-rerun as a new investigation; saved traces can be reopened from the case.
+rerun as a new investigation. From the investigation result, **Save
+Investigation to Case** lets you select an existing case or create a new one
+without leaving the result; the completed summary is attached as a snapshot.
+Saved traces can be reopened from the case.
 Cases support editable description, seed wallet/chain, priority, status, and
 notes. Archiving hides a case from the active list without deleting evidence;
-archived cases can be restored. Navigation carries chain and address together
-when known; legacy monitor/triage rows without chain provenance remain marked
-as unknown and do not auto-launch an investigation.
+archived cases can be restored. Case creation, metadata edits, and archive
+changes are recorded in an append-only case activity history. Navigation
+carries chain and address together when known; legacy monitor/triage rows
+without chain provenance remain marked as unknown and do not auto-launch an
+investigation.
 Existing databases need migrations `008_workflow_case_artifacts.sql` and
-`009_case_archive_and_seed_chain.sql` for current case workflow support.
+`009_case_archive_and_seed_chain.sql` and
+`010_case_audit_events.sql` for current case workflow support.
 
 ### Investigation Experience (v6)
 

@@ -50,10 +50,12 @@ from triage_alert_store import lock_triage_logs
 
 try:
     from wallet_investigator import (
+        CHAIN_CONFIG as _CHAIN_CONFIG,
         KNOWN_LABELS as _KNOWN_LABELS,
         get_known_label as _get_known_label,
     )
 except Exception:
+    _CHAIN_CONFIG = {}
     _KNOWN_LABELS = {}
     _get_known_label = None
 
@@ -3668,22 +3670,63 @@ def remove_from_watchlist(address):
 CASE_STATUSES = ("open", "awaiting_action", "closed")
 # Active five-band UPPERCASE priority vocabulary (see db/cases_schema.sql).
 CASE_PRIORITIES = ("CRITICAL", "HIGH", "ELEVATED", "REVIEW", "LOW")
+CASE_CHAINS = frozenset(_CHAIN_CONFIG) or frozenset({
+    "ethereum", "arbitrum", "polygon", "base", "optimism", "bsc", "avalanche",
+})
 # Columns a PATCH may touch.
 _CASE_PATCHABLE = (
     "title", "description", "seed_address", "seed_chain", "status", "priority", "notes"
 )
 
 
+def _insert_case_audit_event(cursor, case_id: int, event_type: str, details: dict):
+    cursor.execute(
+        """
+        INSERT INTO case_audit_events (case_id, event_type, details)
+        VALUES (%s, %s, %s)
+        """,
+        (case_id, event_type, json.dumps(details)),
+    )
+
+
+def _insert_case_artifact(cursor, case_id: int, artifact_type: str, ref_id, payload):
+    cursor.execute(
+        """
+        WITH writable_case AS MATERIALIZED (
+            SELECT id
+            FROM cases
+            WHERE id = %s AND archived_at IS NULL
+            FOR UPDATE
+        )
+        INSERT INTO case_artifacts (case_id, artifact_type, ref_id, payload)
+        SELECT id, %s, %s, %s
+        FROM writable_case
+        RETURNING id
+        """,
+        (case_id, artifact_type, ref_id, json.dumps(payload)),
+    )
+    row = cursor.fetchone()
+    return row[0] if row else None
+
+
+def _normalize_case_chain(value):
+    """Normalize an optional case chain and reject unsupported identities."""
+    if value is None:
+        return None, None
+    if not isinstance(value, str):
+        return None, "chain must be a string"
+    chain = value.strip().lower() or None
+    if chain is not None and chain not in CASE_CHAINS:
+        return None, f"chain must be one of: {', '.join(sorted(CASE_CHAINS))}"
+    return chain, None
+
+
 @app.get("/api/cases")
 def api_cases_list():
     """List cases newest first. Archived cases are excluded unless
     ?archived=true is supplied; optional ?status= filters by workflow state."""
-    # NEW: DbDownGracefulCases — same fix as /api/signals above: L2 down is
-    # expected/common, not a client error, and every other DB-gated list
-    # endpoint already degrades to a clean 200 empty result instead of a
-    # status code that triggers an automatic browser console error.
     if not L2_AVAILABLE:
-        return jsonify({"count": 0, "cases": []})
+        return jsonify({"error": "Case storage is unavailable"}), 503
 
     status = (request.args.get("status") or "").strip()
     archived = (request.args.get("archived") or "").strip().lower()
@@ -3723,14 +3766,22 @@ def api_cases_create():
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "request body must be a JSON object"}), 400
 
     # ── Validation ──────────────────────────────────────────────────
-    title = (data.get("title") or "").strip()
+    title = data.get("title", "")
+    if not isinstance(title, str):
+        return jsonify({"error": "title must be a string"}), 400
+    title = title.strip()
     if not title:
         return jsonify({"error": "title is required"}), 400
 
-    priority = (data.get("priority") or "REVIEW").strip()
+    priority = data.get("priority", "REVIEW")
+    if not isinstance(priority, str):
+        return jsonify({"error": "priority must be a string"}), 400
+    priority = priority.strip()
     if priority not in CASE_PRIORITIES:
         return jsonify({
             "error": f"priority must be one of: {', '.join(CASE_PRIORITIES)}"
@@ -3738,21 +3789,28 @@ def api_cases_create():
 
     description = data.get("description")
     if description is not None:
-        description = str(description).strip() or None
+        if not isinstance(description, str):
+            return jsonify({"error": "description must be a string"}), 400
+        description = description.strip() or None
 
     seed_address = data.get("seed_address")
     if seed_address is not None:
-        seed_address = str(seed_address).strip().lower() or None
+        if not isinstance(seed_address, str):
+            return jsonify({"error": "seed_address must be a string"}), 400
+        seed_address = seed_address.strip().lower() or None
     if seed_address and not is_valid_eth_address(seed_address):
         return jsonify({"error": "seed_address must be a valid 0x address"}), 400
 
     seed_chain = data.get("seed_chain")
-    if seed_chain is not None:
-        seed_chain = str(seed_chain).strip().lower() or None
+    seed_chain, chain_error = _normalize_case_chain(seed_chain)
+    if chain_error:
+        return jsonify({"error": f"seed_chain {chain_error}"}), 400
 
     notes = data.get("notes")
     if notes is not None:
-        notes = str(notes).strip() or None
+        if not isinstance(notes, str):
+            return jsonify({"error": "notes must be a string"}), 400
+        notes = notes.strip() or None
 
     # ── DB write ────────────────────────────────────────────────────
     # INSERT ... RETURNING needs an explicit commit: l2_db.fetch_one() does not
@@ -3778,6 +3836,20 @@ def api_cases_create():
                     },
                 )
                 new_id = cur.fetchone()[0]
+                _insert_case_audit_event(
+                    cur,
+                    new_id,
+                    "case_created",
+                    {
+                        "title": title,
+                        "description": description,
+                        "seed_address": seed_address,
+                        "seed_chain": seed_chain,
+                        "priority": priority,
+                        "notes": notes,
+                        "status": "open",
+                    },
+                )
             conn.commit()
         row = l2_db.fetch_one("SELECT * FROM cases WHERE id = %s", (new_id,))
     except Exception as e:
@@ -3793,17 +3865,27 @@ def api_cases_archive(case_id: int):
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
     try:
-        affected = l2_db.execute(
-            "UPDATE cases SET archived_at = COALESCE(archived_at, NOW()), "
-            "updated_at = NOW() WHERE id = %s",
-            (case_id,),
-        )
-        if not affected:
-            return jsonify({"error": f"case {case_id} not found"}), 404
+        with l2_db.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT archived_at FROM cases WHERE id = %s FOR UPDATE", (case_id,))
+                row = cur.fetchone()
+                if row is None:
+                    conn.rollback()
+                    return jsonify({"error": f"case {case_id} not found"}), 404
+                archived_at = row[0]
+                if archived_at is None:
+                    cur.execute(
+                        "UPDATE cases SET archived_at = NOW(), updated_at = NOW() WHERE id = %s",
+                        (case_id,),
+                    )
+                    _insert_case_audit_event(
+                        cur, case_id, "case_archived", {"archived": True}
+                    )
+            conn.commit()
         row = l2_db.fetch_one("SELECT * FROM cases WHERE id = %s", (case_id,))
     except Exception as e:
         app.logger.error(f"[api_cases_archive] case {case_id}: {e}")
-        return jsonify({"error": f"Database error: {e}"}), 500
+        return jsonify({"error": "Could not archive case"}), 500
     return jsonify(dict(row))
 
 
@@ -3813,16 +3895,27 @@ def api_cases_restore(case_id: int):
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
     try:
-        affected = l2_db.execute(
-            "UPDATE cases SET archived_at = NULL, updated_at = NOW() WHERE id = %s",
-            (case_id,),
-        )
-        if not affected:
-            return jsonify({"error": f"case {case_id} not found"}), 404
+        with l2_db.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT archived_at FROM cases WHERE id = %s FOR UPDATE", (case_id,))
+                row = cur.fetchone()
+                if row is None:
+                    conn.rollback()
+                    return jsonify({"error": f"case {case_id} not found"}), 404
+                archived_at = row[0]
+                if archived_at is not None:
+                    cur.execute(
+                        "UPDATE cases SET archived_at = NULL, updated_at = NOW() WHERE id = %s",
+                        (case_id,),
+                    )
+                    _insert_case_audit_event(
+                        cur, case_id, "case_restored", {"archived": False}
+                    )
+            conn.commit()
         row = l2_db.fetch_one("SELECT * FROM cases WHERE id = %s", (case_id,))
     except Exception as e:
         app.logger.error(f"[api_cases_restore] case {case_id}: {e}")
-        return jsonify({"error": f"Database error: {e}"}), 500
+        return jsonify({"error": "Could not restore case"}), 500
     return jsonify(dict(row))
 
 
@@ -3959,10 +4052,14 @@ def _validate_artifact_payload(artifact_type: str, payload, raw_ref_id):
             return ref_id, f"ref_id is required for a {artifact_type} artifact"
         if not is_valid_eth_address(str(payload.get("address") or "").lower()):
             return ref_id, f"payload.address must be a valid 0x address for a {artifact_type} artifact"
-        if not str(payload.get("chain") or "").strip():
+        chain, chain_error = _normalize_case_chain(payload.get("chain"))
+        if chain_error:
+            allowed = ", ".join(sorted(CASE_CHAINS))
+            return ref_id, f"payload.chain must be one of: {allowed}"
+        if not chain:
             return ref_id, f"payload.chain is required for a {artifact_type} artifact"
+        payload["chain"] = chain
         payload["address"] = str(payload["address"]).lower()
-        payload["chain"] = str(payload["chain"]).strip().lower()
         return ref_id, None
 
     if artifact_type == "web_evidence":
@@ -3985,8 +4082,13 @@ def _validate_artifact_payload(artifact_type: str, payload, raw_ref_id):
             uuid.UUID(str(payload["evidence_id"]))
         except (ValueError, TypeError, AttributeError):
             return ref_id, "payload.evidence_id must be a UUID"
-        if not str(payload.get("chain") or "").strip():
+        chain, chain_error = _normalize_case_chain(payload.get("chain"))
+        if chain_error:
+            allowed = ", ".join(sorted(CASE_CHAINS))
+            return ref_id, f"payload.chain must be one of: {allowed}"
+        if not chain:
             return ref_id, "payload.chain is required for web evidence"
+        payload["chain"] = chain
         return str(ref_id).lower(), None
 
     # trace_snapshot — unchanged behavior
@@ -4003,7 +4105,9 @@ def api_cases_artifacts_create(case_id: int):
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "request body must be a JSON object"}), 400
 
     # ── Validation ──────────────────────────────────────────────────
     try:
@@ -4014,7 +4118,10 @@ def api_cases_artifacts_create(case_id: int):
         app.logger.error(f"[api_cases_artifacts_create] case {case_id}: {e}")
         return jsonify({"error": f"Database error: {e}"}), 500
 
-    artifact_type = (data.get("artifact_type") or "").strip()
+    artifact_type = data.get("artifact_type", "")
+    if not isinstance(artifact_type, str):
+        return jsonify({"error": "artifact_type must be a string"}), 400
+    artifact_type = artifact_type.strip()
     if artifact_type not in CASE_ARTIFACT_TYPES:
         return jsonify({
             "error": f"artifact_type must be one of: {', '.join(CASE_ARTIFACT_TYPES)}"
@@ -4088,15 +4195,14 @@ def api_cases_artifacts_create(case_id: int):
                     ):
                         conn.rollback()
                         return jsonify({"error": "Saved web evidence cannot be attached"}), 409
-                    cur.execute(
-                        """
-                        INSERT INTO case_artifacts (case_id, artifact_type, ref_id, payload)
-                        VALUES (%s, %s, %s, %s)
-                        RETURNING id
-                        """,
-                        (case_id, artifact_type, ref_id, json.dumps(canonical_payload)),
+                    new_id = _insert_case_artifact(
+                        cur, case_id, artifact_type, ref_id, canonical_payload
                     )
-                    new_id = cur.fetchone()[0]
+                    if new_id is None:
+                        conn.rollback()
+                        return jsonify({
+                            "error": "case is archived; restore it before adding artifacts"
+                        }), 409
                     cur.execute(
                         """
                         INSERT INTO evidence_links
@@ -4118,15 +4224,14 @@ def api_cases_artifacts_create(case_id: int):
     try:
         with l2_db.get_connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO case_artifacts (case_id, artifact_type, ref_id, payload)
-                    VALUES (%s, %s, %s, %s)
-                    RETURNING id
-                    """,
-                    (case_id, artifact_type, ref_id, json.dumps(payload)),
+                new_id = _insert_case_artifact(
+                    cur, case_id, artifact_type, ref_id, payload
                 )
-                new_id = cur.fetchone()[0]
+                if new_id is None:
+                    conn.rollback()
+                    return jsonify({
+                        "error": "case is archived; restore it before adding artifacts"
+                    }), 409
             conn.commit()
         row = l2_db.fetch_one("SELECT * FROM case_artifacts WHERE id = %s", (new_id,))
     except Exception as e:
@@ -4146,7 +4251,9 @@ def api_cases_artifact_update(case_id: int, artifact_id: int):
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "request body must be a JSON object"}), 400
     payload = data.get("payload")
     if not isinstance(payload, dict):
         return jsonify({"error": "payload must be an object"}), 400
@@ -4170,9 +4277,26 @@ def api_cases_artifact_update(case_id: int, artifact_id: int):
         with l2_db.get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "UPDATE case_artifacts SET payload = %s WHERE id = %s AND case_id = %s",
-                    (json.dumps(payload), artifact_id, case_id),
+                    """
+                    WITH writable_case AS MATERIALIZED (
+                        SELECT id
+                        FROM cases
+                        WHERE id = %s AND archived_at IS NULL
+                        FOR UPDATE
+                    )
+                    UPDATE case_artifacts
+                    SET payload = %s
+                    WHERE id = %s
+                      AND case_id = (SELECT id FROM writable_case)
+                    RETURNING id
+                    """,
+                    (case_id, json.dumps(payload), artifact_id),
                 )
+                if cur.fetchone() is None:
+                    conn.rollback()
+                    return jsonify({
+                        "error": "archived cases are read-only; restore the case first"
+                    }), 409
             conn.commit()
         updated = l2_db.fetch_one("SELECT * FROM case_artifacts WHERE id = %s", (artifact_id,))
     except Exception as e:
@@ -4249,13 +4373,14 @@ def api_address_cases(address):
     fragments, two %s value placeholders — no per-request string building,
     mirroring api_cases_artifacts_list's ?ref_id= filter.
 
-    DB-gated: L2_AVAILABLE=false or any failure -> []. No address-format
-    gate (consistent with /api/node/intelligence's existing convention) —
-    a malformed address just naturally matches zero rows, so there's no
-    separate 400 branch for the panel to special-case."""
+    A malformed address naturally matches zero rows. Storage failures are
+    returned explicitly so they cannot masquerade as an address with no cases.
+    """
     addr = (address or "").strip().lower()
-    if not addr or not L2_AVAILABLE:
+    if not addr:
         return jsonify({"cases": []})
+    if not L2_AVAILABLE:
+        return jsonify({"error": "Case storage is unavailable"}), 503
 
     try:
         rows = l2_db.fetch_all(
@@ -4273,7 +4398,7 @@ def api_address_cases(address):
         )
     except Exception as e:
         app.logger.warning(f"[address/cases] lookup failed for {addr}: {e}")
-        return jsonify({"cases": []})
+        return jsonify({"error": "Could not load connected cases"}), 503
 
     cases = [
         {
@@ -4328,27 +4453,16 @@ def api_cases_timeline(case_id: int):
     case — 'what happened, when', distinct from the trace graph's
     transaction scrubber.
 
-    Sources, exactly: cases.created_at (one case_opened event), one
-    artifact_added event per case_artifacts row (created_at + a short
-    summary derived from its payload — see _artifact_event_summary), and an
-    optional case_updated marker from cases.updated_at — shown only when
-    it's genuinely later than created_at, since updated_at is bumped ONLY
-    by PATCH /api/cases/<id> (title/description/seed_address/status/
-    priority/notes), never by artifact creation, so it's a real "case
-    fields were edited" signal distinct from artifact activity.
+    New case metadata and archive lifecycle events come from the append-only
+    case_audit_events table. Artifact additions remain sourced from the
+    artifact rows themselves, including for cases created before the audit
+    table existed.
 
-    NEW: CaseTimeline — there is no case-audit table, so per-field
-    status/priority CHANGE history isn't reconstructable (e.g. "status went
-    open -> awaiting_action -> closed" with timestamps for each transition).
-    This deliberately does not fake one; case_updated is a single "last
-    edited" marker, not a change log.
-
-    Parameterized SQL only (fixed WHERE fragments, %s values). DB-gated:
-    L2_AVAILABLE=false or any query failure -> clean empty (never 500) — a
-    genuinely unknown case (DB reachable, query succeeds, no matching row)
-    is the one case that 404s, consistent with GET /api/cases/<id>."""
+    Parameterized SQL only. A missing case returns 404; unavailable case
+    storage returns an explicit service error rather than an empty timeline.
+    """
     if not L2_AVAILABLE:
-        return jsonify({"case_id": case_id, "events": []})
+        return jsonify({"error": "Case storage is unavailable"}), 503
 
     try:
         case_row = l2_db.fetch_one(
@@ -4358,43 +4472,106 @@ def api_cases_timeline(case_id: int):
         if case_row is None:
             return jsonify({"error": f"case {case_id} not found"}), 404
 
-        artifact_rows = l2_db.fetch_all(
-            "SELECT artifact_type, ref_id, payload, created_at"
-            " FROM   case_artifacts"
-            " WHERE  case_id = %s"
-            " ORDER  BY created_at ASC, id ASC",
-            (case_id,),
+        event_rows = l2_db.fetch_all(
+            """
+            SELECT 'artifact_added'::text AS event_type,
+                   id::bigint AS source_id,
+                   artifact_type, ref_id, payload AS details, created_at,
+                   NULL::text AS actor
+            FROM case_artifacts
+            WHERE case_id = %s
+            UNION ALL
+            SELECT event_type, id AS source_id, NULL::text AS artifact_type,
+                   NULL::text AS ref_id, details, created_at, actor
+            FROM case_audit_events
+            WHERE case_id = %s
+            ORDER BY created_at ASC, source_id ASC
+            """,
+            (case_id, case_id),
         )
     except Exception as e:
         app.logger.warning(f"[cases/timeline] case {case_id}: {e}")
-        return jsonify({"case_id": case_id, "events": []})
+        return jsonify({"error": "Could not load case activity"}), 503
 
     created_at = case_row.get("created_at")
-    events = [(created_at, {
-        "type":         "case_opened",
-        "summary":      f"Case opened: {case_row.get('title') or 'Untitled case'}",
-        "title":        case_row.get("title"),
-        "seed_address": case_row.get("seed_address"),
-    })]
+    events = []
+    audit_rows = [
+        r for r in (event_rows or [])
+        if r.get("event_type") not in (None, "artifact_added")
+    ]
+    has_audit_events = bool(audit_rows)
+    has_created_event = any(r.get("event_type") == "case_created" for r in audit_rows)
+    if not has_created_event:
+        events.append((created_at, {
+            "type":         "case_opened",
+            "summary":      f"Case opened: {case_row.get('title') or 'Untitled case'}",
+            "title":        case_row.get("title"),
+            "seed_address": case_row.get("seed_address"),
+        }))
 
-    for r in (artifact_rows or []):
-        payload = r.get("payload")
-        if isinstance(payload, str):
+    field_labels = {
+        "title": "title",
+        "description": "description",
+        "seed_address": "seed address",
+        "seed_chain": "seed chain",
+        "status": "status",
+        "priority": "priority",
+        "notes": "notes",
+    }
+    for r in (event_rows or []):
+        event_type = r.get("event_type", "artifact_added")
+        details = r.get("details", r.get("payload"))
+        if isinstance(details, str):
             try:
-                payload = json.loads(payload)
+                details = json.loads(details)
             except Exception:
-                payload = {}
+                details = {}
+        if not isinstance(details, dict):
+            details = {}
+        if event_type == "artifact_added":
+            events.append((r.get("created_at"), {
+                "type":          "artifact_added",
+                "artifact_type": r.get("artifact_type"),
+                "ref_id":        r.get("ref_id"),
+                "summary":       _artifact_event_summary(
+                    r.get("artifact_type"), r.get("ref_id"), details
+                ),
+            }))
+            continue
+
+        if event_type == "case_created":
+            summary = f"Case created: {details.get('title') or 'Untitled case'}"
+        elif event_type == "case_metadata_updated":
+            changed_fields = details.get("changes") or {}
+            labels = [
+                field_labels.get(field, field.replace("_", " "))
+                for field in changed_fields
+            ]
+            summary = "Case details updated"
+            if labels:
+                summary += ": " + ", ".join(labels)
+        elif event_type == "case_archived":
+            summary = "Case archived"
+        elif event_type == "case_restored":
+            summary = "Case restored"
+        else:
+            summary = "Case updated"
         events.append((r.get("created_at"), {
-            "type":          "artifact_added",
-            "artifact_type": r.get("artifact_type"),
-            "ref_id":        r.get("ref_id"),
-            "summary":       _artifact_event_summary(r.get("artifact_type"), r.get("ref_id"), payload),
+            "type": event_type,
+            "summary": summary,
+            "actor": r.get("actor"),
+            "details": details,
         }))
 
     updated_at = case_row.get("updated_at")
-    if updated_at and created_at and updated_at > created_at:
+    if (
+        not has_audit_events
+        and updated_at
+        and created_at
+        and updated_at > created_at
+    ):
         events.append((updated_at, {
-            "type":    "case_updated",
+            "type": "case_updated",
             "summary": "Case details last updated",
         }))
 
@@ -4417,19 +4594,27 @@ def api_cases_update(case_id: int):
     if not L2_AVAILABLE:
         return jsonify({"error": "Layer 2 not available"}), 503
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "request body must be a JSON object"}), 400
 
     # ── Validation ──────────────────────────────────────────────────
     updates = {}
 
     if "title" in data:
-        title = (data.get("title") or "").strip()
+        title = data.get("title")
+        if not isinstance(title, str):
+            return jsonify({"error": "title must be a string"}), 400
+        title = title.strip()
         if not title:
             return jsonify({"error": "title must not be blank"}), 400
         updates["title"] = title
 
     if "status" in data:
-        status = (data.get("status") or "").strip()
+        status = data.get("status")
+        if not isinstance(status, str):
+            return jsonify({"error": "status must be a string"}), 400
+        status = status.strip()
         if status not in CASE_STATUSES:
             return jsonify({
                 "error": f"status must be one of: {', '.join(CASE_STATUSES)}"
@@ -4437,7 +4622,10 @@ def api_cases_update(case_id: int):
         updates["status"] = status
 
     if "priority" in data:
-        priority = (data.get("priority") or "").strip()
+        priority = data.get("priority")
+        if not isinstance(priority, str):
+            return jsonify({"error": "priority must be a string"}), 400
+        priority = priority.strip()
         if priority not in CASE_PRIORITIES:
             return jsonify({
                 "error": f"priority must be one of: {', '.join(CASE_PRIORITIES)}"
@@ -4448,7 +4636,9 @@ def api_cases_update(case_id: int):
         if col in data:
             val = data.get(col)
             if val is not None:
-                val = str(val).strip() or None
+                if not isinstance(val, str):
+                    return jsonify({"error": f"{col} must be a string"}), 400
+                val = val.strip() or None
                 if col == "seed_address" and val:
                     val = val.lower()
             updates[col] = val
@@ -4458,10 +4648,10 @@ def api_cases_update(case_id: int):
             return jsonify({"error": "seed_address must be a valid 0x address"}), 400
 
     if "seed_chain" in data:
-        seed_chain = data.get("seed_chain")
-        updates["seed_chain"] = (
-            str(seed_chain).strip().lower() or None if seed_chain is not None else None
-        )
+        seed_chain, chain_error = _normalize_case_chain(data.get("seed_chain"))
+        if chain_error:
+            return jsonify({"error": f"seed_chain {chain_error}"}), 400
+        updates["seed_chain"] = seed_chain
 
     if not updates:
         return jsonify({
@@ -4469,25 +4659,54 @@ def api_cases_update(case_id: int):
                      + ", ".join(_CASE_PATCHABLE)
         }), 400
 
-    # ── DB write ────────────────────────────────────────────────────
-    # l2_db.execute() commits and returns rowcount (0 ⇒ no such case ⇒ 404);
-    # then read the updated row back with fetch_one (read needs no commit).
+    # Lock the row so the archived check, update, and audit event are atomic.
     set_clause = ", ".join(f"{col} = %({col})s" for col in updates)
+    case_columns = (
+        "title", "description", "seed_address", "seed_chain",
+        "status", "priority", "notes", "archived_at",
+    )
     try:
-        write_error = _case_write_error(case_id)
-        if write_error:
-            return write_error
-        affected = l2_db.execute(
-            f"UPDATE cases SET {set_clause}, updated_at = NOW()"
-            " WHERE id = %(case_id)s",
-            {**updates, "case_id": case_id},
-        )
-        if not affected:
+        with l2_db.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT title, description, seed_address, seed_chain, status, "
+                    "priority, notes, archived_at FROM cases WHERE id = %s FOR UPDATE",
+                    (case_id,),
+                )
+                current_row = cur.fetchone()
+                if current_row is None:
+                    conn.rollback()
+                    return jsonify({"error": f"case {case_id} not found"}), 404
+                current = dict(zip(case_columns, current_row))
+                if current["archived_at"] is not None:
+                    conn.rollback()
+                    return jsonify({
+                        "error": "archived cases are read-only; restore the case first"
+                    }), 409
+
+                changes = {
+                    key: {"before": current[key], "after": value}
+                    for key, value in updates.items()
+                    if current[key] != value
+                }
+                if changes:
+                    cur.execute(
+                        f"UPDATE cases SET {set_clause}, updated_at = NOW() WHERE id = %(case_id)s",
+                        {**updates, "case_id": case_id},
+                    )
+                    _insert_case_audit_event(
+                        cur,
+                        case_id,
+                        "case_metadata_updated",
+                        {"changes": changes},
+                    )
+            conn.commit()
+        if current_row is None:
             return jsonify({"error": f"case {case_id} not found"}), 404
         row = l2_db.fetch_one("SELECT * FROM cases WHERE id = %s", (case_id,))
     except Exception as e:
         app.logger.error(f"[api_cases_update] case {case_id}: {e}")
-        return jsonify({"error": f"Database error: {e}"}), 500
+        return jsonify({"error": "Could not update case"}), 500
 
     return jsonify(dict(row))
 
@@ -4987,9 +5206,10 @@ def serve_spa(path=""):
 
 
 if __name__ == "__main__":
+    dashboard_host = os.getenv("DASHBOARD_HOST", "127.0.0.1").strip() or "127.0.0.1"
     print(f"[dashboard] Project dir : {PROJECT_DIR}")
     print(f"[dashboard] Alerts CSV  : {ALERTS_CSV} ({'found' if os.path.exists(ALERTS_CSV) else 'missing'})")
     print(f"[dashboard] Triage log  : {TRIAGE_LOG} ({'found' if os.path.exists(TRIAGE_LOG) else 'missing'})")
     print(f"[dashboard] Frontend    : {FRONTEND_DIST} ({'built' if (FRONTEND_DIST / 'index.html').exists() else 'NOT BUILT — run: cd frontend && npm install && npm run build'})")
-    print("[dashboard] Starting at http://localhost:5000")
-    app.run(host="0.0.0.0", port=5000, debug=False, threaded=True)
+    print(f"[dashboard] Starting at http://{dashboard_host}:5000")
+    app.run(host=dashboard_host, port=5000, debug=False, threaded=True)

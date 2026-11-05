@@ -237,15 +237,16 @@ function WebEvidenceArtifact({ art }) {
   );
 }
 
-// NEW: CaseTimeline — extends ARTIFACT_TAG with the event kinds a timeline
-// entry can be that aren't a plain artifact card: trace_snapshot (has its
-// own dedicated card renderer above, not ArtifactCardHeader, but still
-// needs a tag here), case_opened, and case_updated.
+// NEW: CaseTimeline — timeline entries that are not plain artifact cards.
 const TIMELINE_TAG = {
   ...ARTIFACT_TAG,
   trace_snapshot: { icon: "🔗", label: "TRACE SNAPSHOT", color: "#22C55E" },
   case_opened:    { icon: "📂", label: "CASE OPENED",    color: "var(--accent-amber)" },
   case_updated:   { icon: "✎",  label: "CASE UPDATED",   color: "var(--text-secondary)" },
+  case_created:   { icon: "＋",  label: "CASE CREATED",   color: "var(--accent-amber)" },
+  case_metadata_updated: { icon: "✎", label: "CASE EDITED", color: "var(--text-secondary)" },
+  case_archived:  { icon: "▣",  label: "CASE ARCHIVED",  color: "var(--text-dim)" },
+  case_restored:  { icon: "↺",  label: "CASE RESTORED",  color: "var(--accent-green)" },
 };
 
 function timelineTagFor(event) {
@@ -253,11 +254,7 @@ function timelineTagFor(event) {
   return TIMELINE_TAG[key] || { icon: "•", label: (key || "").replace(/_/g, " ").toUpperCase(), color: "var(--text-secondary)" };
 }
 
-// NEW: CaseTimeline — vertical, chronological "what happened, when" for one
-// case (GET /api/cases/<id>/timeline). Deliberately does NOT show
-// status/priority change history — there's no audit table to source that
-// from, so this only ever reflects case_opened, artifact activity, and a
-// single "case details last updated" marker, exactly what the backend sends.
+// NEW: CaseTimeline — vertical, chronological "what happened, when" for one case.
 function CaseTimeline({ caseId }) {
   const [events, setEvents] = useState([]);
   const [loaded, setLoaded] = useState(false);
@@ -318,6 +315,18 @@ function CaseTimeline({ caseId }) {
               <div style={{ ...M, fontSize: "0.65rem", color: "var(--text-primary)", marginTop: "3px" }}>
                 {ev.summary}
               </div>
+              {ev.actor && (
+                <div style={{ ...M, fontSize: "0.54rem", color: "var(--text-dim)", marginTop: "2px" }}>
+                  by {ev.actor}
+                </div>
+              )}
+              {Object.entries(ev.details?.changes || {}).map(([field, change]) => (
+                <div key={field} style={{ ...M, fontSize: "0.56rem", color: "var(--text-secondary)", marginTop: "2px" }}>
+                  {field.replace(/_/g, " ")}: {String(change.before ?? "—").slice(0, 160)}
+                  {" → "}
+                  {String(change.after ?? "—").slice(0, 160)}
+                </div>
+              ))}
             </div>
           </div>
         );

@@ -14,7 +14,7 @@
 import { useEffect, useState } from "react";
 import { ShieldCheckIcon, ShieldSlashIcon } from "./Icons.jsx";
 import { fetchInvestigationSummary } from "./graph/investigateResult.js";
-import AddToActiveCaseButton from "./AddToActiveCaseButton.jsx";
+import SaveInvestigationToCase from "./SaveInvestigationToCase.jsx";
 import {
   balanceSheetStatusFields,
   formatEthAmount,
@@ -340,14 +340,12 @@ export default function ScoreCard({
           <div className="text-2xl font-bold">{data.priority}</div>
         </div>
         {effectiveSummary && showAddToCase && (
-          <AddToActiveCaseButton
-            artifactType="investigation_result"
-            refId={jobId}
-            payload={{
-              ...effectiveSummary,
-              address: effectiveSummary.address || address,
-              chain: effectiveSummary.chain || chain,
-            }}
+          <SaveInvestigationToCase
+            summary={effectiveSummary}
+            jobId={jobId}
+            address={address}
+            chain={chain}
+            priority={data.priority}
           />
         )}
         <div className="text-right text-xs text-slate-400">

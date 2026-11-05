@@ -46,15 +46,26 @@ function goToCase(caseId) {
 export default function ConnectedCasesSection({ address }) {
   const [cases, setCases] = useState([]);
   const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!address) { setCases([]); setLoaded(true); return; }
+    if (!address) { setCases([]); setError(""); setLoaded(true); return; }
     let cancelled = false;
     setLoaded(false);
+    setError("");
     fetch(`/api/address/${encodeURIComponent(address)}/cases`)
-      .then((r) => (r.ok ? r.json() : { cases: [] }))
+      .then(async (r) => {
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || "Could not load connected cases");
+        return data;
+      })
       .then((d) => { if (!cancelled) setCases(d.cases || []); })
-      .catch(() => { if (!cancelled) setCases([]); })
+      .catch((e) => {
+        if (!cancelled) {
+          setCases([]);
+          setError(e.message || "Could not load connected cases");
+        }
+      })
       .finally(() => { if (!cancelled) setLoaded(true); });
     return () => { cancelled = true; };
   }, [address]);
@@ -62,7 +73,7 @@ export default function ConnectedCasesSection({ address }) {
   // Hidden entirely when empty — matches how aliases / Top Counterparties
   // degrade elsewhere in NodeIntelPanel.jsx, never a bare "—" placeholder
   // for a whole section.
-  if (!loaded || cases.length === 0) return null;
+  if (!loaded || (!error && cases.length === 0)) return null;
 
   return (
     <div style={{ padding: "12px 16px", borderBottom: `1px solid ${C.borderD}` }}>
@@ -70,7 +81,11 @@ export default function ConnectedCasesSection({ address }) {
         color: C.textS, marginBottom: 8, textTransform: "uppercase" }}>
         Connected Investigations
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+      {error ? (
+        <div role="alert" style={{ fontSize: 11, fontFamily: C.mono, color: "var(--accent-red, #ef4444)" }}>
+          {error}
+        </div>
+      ) : <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
         {cases.map((c) => (
           <button
             key={c.case_id}
@@ -94,7 +109,7 @@ export default function ConnectedCasesSection({ address }) {
             </span>
           </button>
         ))}
-      </div>
+      </div>}
     </div>
   );
 }

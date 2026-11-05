@@ -51,7 +51,10 @@ def _patch_l2(monkeypatch, fetch_all=None, fetch_one=None,
     return ex
 
 
-def _patch_l2_insert(monkeypatch, fetch_one=None, fetch_all=None, new_id=101):
+def _patch_l2_insert(
+    monkeypatch, fetch_one=None, fetch_all=None, new_id=101,
+    fetchone_side_effect=None,
+):
     """Stub l2_db for endpoints that INSERT ... RETURNING id via
     get_connection()/cursor()/commit() (POST /api/cases,
     POST /api/cases/<id>/artifacts) and ALSO call fetch_one/fetch_all
@@ -65,7 +68,10 @@ def _patch_l2_insert(monkeypatch, fetch_one=None, fetch_all=None, new_id=101):
     cur = MagicMock()
     cur.__enter__ = MagicMock(return_value=cur)
     cur.__exit__ = MagicMock(return_value=False)
-    cur.fetchone.return_value = (new_id,)
+    if fetchone_side_effect is not None:
+        cur.fetchone.side_effect = fetchone_side_effect
+    else:
+        cur.fetchone.return_value = (new_id,)
 
     conn = MagicMock()
     conn.cursor.return_value = cur
@@ -2903,17 +2909,15 @@ class TestActiveCaseStateEndpoint:
 class TestCasesListEndpoint:
     """GET /api/cases — list all cases, newest first."""
 
-    def test_l2_unavailable_returns_200_empty_not_503(self, client, monkeypatch):
-        # Same fix and rationale as /api/signals: the Cases tab fetches this
-        # on every visit, and a 503 for the expected "DB down" condition
-        # made the browser log a console error rather than showing the
-        # tab's existing clean "no cases yet" empty state.
+    def test_l2_unavailable_returns_service_unavailable_not_empty_cases(
+        self, client, monkeypatch
+    ):
         monkeypatch.setattr(app_module, "L2_AVAILABLE", False)
         fetch_all = MagicMock(return_value=[{"id": 1, "title": "should not appear"}])
         monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
         resp = client.get("/api/cases")
-        assert resp.status_code == 200
-        assert resp.get_json() == {"count": 0, "cases": []}
+        assert resp.status_code == 503
+        assert resp.get_json() == {"error": "Case storage is unavailable"}
         fetch_all.assert_not_called()
 
     def test_active_cases_are_filtered_from_archived_cases(self, client, monkeypatch):
@@ -2947,27 +2951,43 @@ class TestCaseArchiveEndpoints:
 
     def test_archive_is_reversible_and_preserves_case_row(self, client, monkeypatch):
         row = self._case(archived_at=datetime(2026, 10, 1, tzinfo=timezone.utc))
-        execute = _patch_l2(monkeypatch, fetch_one=row)
+        cur, conn = _patch_l2_insert(
+            monkeypatch, fetch_one=row, fetchone_side_effect=[(None,)]
+        )
         response = client.post(f"/api/cases/{self.CASE_ID}/archive")
         assert response.status_code == 200
         assert response.get_json()["archived_at"] is not None
-        assert "UPDATE cases SET archived_at" in execute.call_args.args[0]
+        sql_calls = [call.args[0] for call in cur.execute.call_args_list]
+        assert any("UPDATE cases SET archived_at" in sql for sql in sql_calls)
+        assert any("INSERT INTO case_audit_events" in sql for sql in sql_calls)
+        conn.commit.assert_called_once()
 
     def test_restore_clears_archive_marker(self, client, monkeypatch):
         row = self._case(archived_at=None)
-        execute = _patch_l2(monkeypatch, fetch_one=row)
+        archived_at = datetime(2026, 10, 1, tzinfo=timezone.utc)
+        cur, conn = _patch_l2_insert(
+            monkeypatch, fetch_one=row, fetchone_side_effect=[(archived_at,)]
+        )
         response = client.post(f"/api/cases/{self.CASE_ID}/restore")
         assert response.status_code == 200
         assert response.get_json()["archived_at"] is None
-        assert "SET archived_at = NULL" in execute.call_args.args[0]
+        sql_calls = [call.args[0] for call in cur.execute.call_args_list]
+        assert any("SET archived_at = NULL" in sql for sql in sql_calls)
+        assert any("INSERT INTO case_audit_events" in sql for sql in sql_calls)
+        conn.commit.assert_called_once()
 
     def test_archive_returns_not_found_for_missing_case(self, client, monkeypatch):
-        _patch_l2(monkeypatch, fetch_one=None, execute_result=0)
+        _patch_l2_insert(monkeypatch, fetchone_side_effect=[None])
         response = client.post(f"/api/cases/{self.CASE_ID}/archive")
         assert response.status_code == 404
 
 
 class TestCaseCreationEndpoint:
+    def test_create_rejects_non_object_json(self, client):
+        response = client.post("/api/cases", json=["not", "an", "object"])
+        assert response.status_code == 400
+        assert response.get_json()["error"] == "request body must be a JSON object"
+
     def test_create_accepts_complete_case_metadata(self, client, monkeypatch):
         created = {
             "id": 31,
@@ -2978,7 +2998,7 @@ class TestCaseCreationEndpoint:
             "priority": "HIGH",
             "notes": "Initial lead",
         }
-        cur, _ = _patch_l2_insert(monkeypatch, fetch_one=created, new_id=31)
+        cur, conn = _patch_l2_insert(monkeypatch, fetch_one=created, new_id=31)
         response = client.post("/api/cases", json={
             "title": "Exchange tracing",
             "description": "Follow the funds",
@@ -2989,10 +3009,19 @@ class TestCaseCreationEndpoint:
         })
         assert response.status_code == 201
         assert response.get_json()["seed_chain"] == "polygon"
-        insert_sql, params = cur.execute.call_args.args
+        insert_sql, params = next(
+            call.args for call in cur.execute.call_args_list
+            if "INSERT INTO cases" in call.args[0]
+        )
         assert "seed_chain" in insert_sql
         assert params["seed_address"] == created["seed_address"]
         assert params["seed_chain"] == "polygon"
+        audit_call = next(
+            call for call in cur.execute.call_args_list
+            if "INSERT INTO case_audit_events" in call.args[0]
+        )
+        assert audit_call.args[1][1] == "case_created"
+        assert conn.commit.call_count == 1
 
     def test_create_rejects_invalid_seed_address(self, client):
         response = client.post("/api/cases", json={
@@ -3001,10 +3030,28 @@ class TestCaseCreationEndpoint:
         })
         assert response.status_code == 400
 
+    def test_create_rejects_unsupported_seed_chain(self, client):
+        response = client.post("/api/cases", json={
+            "title": "Unsupported chain",
+            "seed_chain": "not-a-chain",
+        })
+        assert response.status_code == 400
+        assert "seed_chain" in response.get_json()["error"]
+
+    def test_create_rejects_non_string_title(self, client):
+        response = client.post("/api/cases", json={"title": ["bad"]})
+        assert response.status_code == 400
+        assert response.get_json()["error"] == "title must be a string"
+
 
 class TestCaseMetadataEndpoint:
     CASE_ID = 12
     ADDRESS = "0xABCDEF1234567890abcdef1234567890ABCDEF12"
+
+    def test_patch_rejects_non_object_json(self, client):
+        response = client.patch(f"/api/cases/{self.CASE_ID}", json=["bad"])
+        assert response.status_code == 400
+        assert response.get_json()["error"] == "request body must be a JSON object"
 
     def test_seed_chain_and_case_fields_are_patchable(self, client, monkeypatch):
         updated = {
@@ -3017,7 +3064,15 @@ class TestCaseMetadataEndpoint:
             "status": "awaiting_action",
             "archived_at": None,
         }
-        execute = _patch_l2(monkeypatch, fetch_one=updated)
+        current_row = (
+            "Old title", "Old context", self.ADDRESS.lower(), "ethereum",
+            "open", "REVIEW", None, None,
+        )
+        cur, _ = _patch_l2_insert(
+            monkeypatch,
+            fetch_one=updated,
+            fetchone_side_effect=[current_row],
+        )
         response = client.patch(f"/api/cases/{self.CASE_ID}", json={
             "title": "Updated case",
             "description": " Context ",
@@ -3028,20 +3083,43 @@ class TestCaseMetadataEndpoint:
         })
         assert response.status_code == 200
         assert response.get_json()["seed_chain"] == "arbitrum"
-        params = execute.call_args.args[1]
+        update_call = next(
+            call for call in cur.execute.call_args_list
+            if call.args[0].startswith("UPDATE cases SET")
+        )
+        params = update_call.args[1]
         assert params["seed_address"] == self.ADDRESS.lower()
         assert params["seed_chain"] == "arbitrum"
+        audit_call = next(
+            call for call in cur.execute.call_args_list
+            if "INSERT INTO case_audit_events" in call.args[0]
+        )
+        changes = json.loads(audit_call.args[1][2])["changes"]
+        assert changes["title"] == {"before": "Old title", "after": "Updated case"}
 
     def test_invalid_seed_address_is_rejected(self, client):
         response = client.patch(f"/api/cases/{self.CASE_ID}", json={"seed_address": "not-an-address"})
         assert response.status_code == 400
 
+    def test_unsupported_seed_chain_is_rejected(self, client):
+        response = client.patch(
+            f"/api/cases/{self.CASE_ID}", json={"seed_chain": "not-a-chain"}
+        )
+        assert response.status_code == 400
+        assert "seed_chain" in response.get_json()["error"]
+
     def test_archived_case_metadata_is_read_only(self, client, monkeypatch):
-        archived = {"archived_at": datetime(2026, 10, 1, tzinfo=timezone.utc)}
-        execute = _patch_l2(monkeypatch, fetch_one=archived)
+        archived_at = datetime(2026, 10, 1, tzinfo=timezone.utc)
+        cur, conn = _patch_l2_insert(
+            monkeypatch,
+            fetchone_side_effect=[(
+                "Old title", None, None, None, "open", "REVIEW", None, archived_at
+            )],
+        )
         response = client.patch(f"/api/cases/{self.CASE_ID}", json={"title": "new title"})
         assert response.status_code == 409
-        execute.assert_not_called()
+        assert cur.execute.call_count == 1
+        conn.commit.assert_not_called()
 
 
 class TestCaseArtifactsEndpoint:
@@ -3064,6 +3142,14 @@ class TestCaseArtifactsEndpoint:
 
     def _post(self, client, body):
         return client.post(f"/api/cases/{self.CASE_ID}/artifacts", json=body)
+
+    def test_create_rejects_non_object_json(self, client):
+        response = client.post(
+            f"/api/cases/{self.CASE_ID}/artifacts",
+            json=["not", "an", "object"],
+        )
+        assert response.status_code == 400
+        assert response.get_json()["error"] == "request body must be a JSON object"
 
     def _web_evidence_payload(self, **overrides):
         payload = {
@@ -3113,6 +3199,14 @@ class TestCaseArtifactsEndpoint:
             "web_evidence", payload, self.ADDR
         )
         assert "http or https" in error
+
+    def test_workflow_artifact_rejects_unsupported_chain(self):
+        _, error = app_module._validate_artifact_payload(
+            "investigation_result",
+            {"address": self.ADDR, "chain": "not-a-chain"},
+            "job-1",
+        )
+        assert "payload.chain" in error
 
     def test_web_evidence_attaches_saved_reported_record_and_links_case(
         self, client, monkeypatch
@@ -3539,21 +3633,21 @@ class TestAddressCasesEndpoint:
         assert resp.status_code == 200
         assert resp.get_json() == {"cases": []}
 
-    def test_db_error_returns_200_empty_not_500(self, client, monkeypatch):
+    def test_db_error_is_reported_as_unavailable(self, client, monkeypatch):
         def boom(sql, params=None):
             raise RuntimeError("connection refused")
         monkeypatch.setattr(app_module.l2_db, "fetch_all", boom)
         resp = client.get(f"/api/address/{self.ADDR}/cases")
-        assert resp.status_code == 200
-        assert resp.get_json() == {"cases": []}
+        assert resp.status_code == 503
+        assert resp.get_json() == {"error": "Could not load connected cases"}
 
-    def test_l2_unavailable_returns_empty_list_without_querying(self, client, monkeypatch):
+    def test_l2_unavailable_returns_error_without_querying(self, client, monkeypatch):
         monkeypatch.setattr(app_module, "L2_AVAILABLE", False)
         fetch_all = MagicMock(return_value=[self._row()])
         monkeypatch.setattr(app_module.l2_db, "fetch_all", fetch_all)
         resp = client.get(f"/api/address/{self.ADDR}/cases")
-        assert resp.status_code == 200
-        assert resp.get_json() == {"cases": []}
+        assert resp.status_code == 503
+        assert resp.get_json() == {"error": "Case storage is unavailable"}
         fetch_all.assert_not_called()
 
 
@@ -3688,10 +3782,52 @@ class TestCaseTimelineEndpoint:
         monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._case_row())
         monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: [])
         data = self._get(client).get_json()
-        # No case_updated marker, and no per-field status/priority change
-        # events of any kind — there's no audit table to source those from,
-        # so this route must not fabricate them.
         assert [e["type"] for e in data["events"]] == ["case_opened"]
+
+    def test_audit_events_show_case_changes_and_lifecycle(self, client, monkeypatch):
+        created_at = datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc)
+        changed_at = datetime(2026, 1, 2, 9, 0, tzinfo=timezone.utc)
+        event_rows = [
+            {
+                "event_type": "case_created",
+                "details": {"title": "Investigation Alpha"},
+                "created_at": created_at,
+                "actor": "local_analyst",
+            },
+            {
+                "event_type": "case_metadata_updated",
+                "details": {"changes": {
+                    "status": {"before": "open", "after": "closed"},
+                    "priority": {"before": "REVIEW", "after": "HIGH"},
+                }},
+                "created_at": changed_at,
+                "actor": "local_analyst",
+            },
+            {
+                "event_type": "case_archived",
+                "details": {"archived": True},
+                "created_at": datetime(2026, 1, 3, 9, 0, tzinfo=timezone.utc),
+                "actor": "local_analyst",
+            },
+            {
+                "event_type": "case_restored",
+                "details": {"archived": False},
+                "created_at": datetime(2026, 1, 4, 9, 0, tzinfo=timezone.utc),
+                "actor": "local_analyst",
+            },
+        ]
+        monkeypatch.setattr(app_module.l2_db, "fetch_one", lambda sql, params=None: self._case_row())
+        monkeypatch.setattr(app_module.l2_db, "fetch_all", lambda sql, params=None: event_rows)
+        events = self._get(client).get_json()["events"]
+        assert [event["type"] for event in events] == [
+            "case_created",
+            "case_metadata_updated",
+            "case_archived",
+            "case_restored",
+        ]
+        assert "status, priority" in events[1]["summary"]
+        assert events[1]["details"]["changes"]["status"]["before"] == "open"
+        assert events[1]["actor"] == "local_analyst"
 
     # ── unknown case / errors / DB gating ─────────────────────────────
 
@@ -3702,22 +3838,22 @@ class TestCaseTimelineEndpoint:
         assert resp.status_code == 404
         assert "error" in resp.get_json()
 
-    def test_db_error_returns_clean_not_500(self, client, monkeypatch):
+    def test_db_error_is_reported_as_unavailable(self, client, monkeypatch):
         def boom(sql, params=None):
             raise RuntimeError("connection refused")
         monkeypatch.setattr(app_module.l2_db, "fetch_one", boom)
         monkeypatch.setattr(app_module.l2_db, "fetch_all", boom)
         resp = self._get(client)
-        assert resp.status_code == 200
-        assert resp.get_json() == {"case_id": self.CASE_ID, "events": []}
+        assert resp.status_code == 503
+        assert resp.get_json() == {"error": "Could not load case activity"}
 
-    def test_l2_unavailable_returns_clean_empty_without_querying(self, client, monkeypatch):
+    def test_l2_unavailable_returns_error_without_querying(self, client, monkeypatch):
         monkeypatch.setattr(app_module, "L2_AVAILABLE", False)
         fetch_one = MagicMock(return_value=self._case_row())
         monkeypatch.setattr(app_module.l2_db, "fetch_one", fetch_one)
         resp = self._get(client)
-        assert resp.status_code == 200
-        assert resp.get_json() == {"case_id": self.CASE_ID, "events": []}
+        assert resp.status_code == 503
+        assert resp.get_json() == {"error": "Case storage is unavailable"}
         fetch_one.assert_not_called()
 
     # ── SQL is parameterized ──────────────────────────────────────────
@@ -3735,8 +3871,8 @@ class TestCaseTimelineEndpoint:
         assert str(self.CASE_ID) not in sql1
 
         sql2, params2 = fetch_all.call_args[0]
-        assert "WHERE  case_id = %s" in sql2
-        assert params2 == (self.CASE_ID,)
+        assert sql2.count("WHERE case_id = %s") == 2
+        assert params2 == (self.CASE_ID, self.CASE_ID)
         assert str(self.CASE_ID) not in sql2
 
 
@@ -3750,6 +3886,11 @@ class TestCaseArtifactUpdateEndpoint:
                "ref_id": None, "payload": {"address": "0xabc"}}
         row.update(over)
         return row
+
+    def test_update_rejects_non_object_json(self, client):
+        response = client.put("/api/cases/1/artifacts/5", json=["bad"])
+        assert response.status_code == 400
+        assert response.get_json()["error"] == "request body must be a JSON object"
 
     def test_update_trace_snapshot_in_place(self, client, monkeypatch):
         _patch_l2_insert(monkeypatch, fetch_one=self._snap())
